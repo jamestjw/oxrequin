@@ -49,13 +49,15 @@ let parse_position args =
     | None -> Error ("Illegal move " ^ word))
 ;;
 
+let score_to_centipawn score = score * 100 / T.pawn_value
+
 let format_uci_score score =
   if Int.abs score > T.value_mate_in_max_ply
   then (
     let mate_plies = T.value_mate - Int.abs score in
     let mate_moves = (mate_plies + 1) / 2 in
     Printf.sprintf "score mate %d" (if score > 0 then mate_moves else -mate_moves))
-  else Printf.sprintf "score cp %d" (score * 100 / T.pawn_value)
+  else Printf.sprintf "score cp %d" (score_to_centipawn score)
 ;;
 
 type go_args =
