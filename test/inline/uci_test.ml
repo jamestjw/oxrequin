@@ -1,6 +1,16 @@
 open Base
 open Requin
 
+let%test_unit "format_uci_score converts internal scores to centipawns" =
+  [%test_eq: string] (Uci.format_uci_score 208) "score cp 100";
+  [%test_eq: string] (Uci.format_uci_score (-208)) "score cp -100"
+;;
+
+let%test_unit "format_uci_score leaves mate scores unscaled" =
+  [%test_eq: string] (Uci.format_uci_score 31998) "score mate 1";
+  [%test_eq: string] (Uci.format_uci_score (-31998)) "score mate -1"
+;;
+
 let%test_unit "parse_go reads lichess-bot clock fields" =
   let { Uci.clock; depth } =
     Uci.parse_go
