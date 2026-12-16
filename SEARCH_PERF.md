@@ -98,12 +98,13 @@ After the change, use the same shell and compiler switch:
 opam exec -- dune runtest
 opam exec -- dune build --profile release bin/bench.exe bin/perft.exe
 _build/default/bin/perft.exe suite 4
-for run in 1 2 3 4 5; do
-  "$baseline/bench.exe" > "$baseline/before-$run.txt" || break
-  _build/default/bin/bench.exe > "$baseline/after-$run.txt" || break
-  grep '^total nodes=' "$baseline/before-$run.txt" "$baseline/after-$run.txt"
-done
+python3 bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/main"
+python3 bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/rule50" --rule50
 ```
+
+The script runs six pairs and swaps the order after each pair. It writes raw
+output to a new directory and stops if any position's result or node count
+changes. Use it for changes that preserve the search tree.
 
 - Run tests in the development profile so assertions execute. Use release
   binaries for timing. Profile in a separate run.
@@ -118,7 +119,51 @@ done
   Compare time to the same depth and check tactical results. Use controlled
   games to assess playing strength. NPS alone cannot establish an Elo gain.
 
+## Compare evaluation or pruning changes
+
+Before changing a parameter, save a baseline UCI engine:
+
+```sh
+baseline=$(mktemp -d)
+opam exec -- dune build --profile release bin/main.exe
+cp _build/default/bin/main.exe "$baseline/main.exe"
+```
+
+After the change, build the candidate with the same compiler and profile.
+Run both engines with Python 3.10 or later and the `chess` package:
+
+```sh
+opam exec -- dune build --profile release bin/main.exe
+python3 -m venv "$baseline/venv"
+"$baseline/venv/bin/pip" install chess==1.11.2
+"$baseline/venv/bin/python" bin/selfplay.py "$baseline/main.exe" _build/default/bin/main.exe --depth 8 > games.jsonl
+tail -1 games.jsonl
+```
+
+The candidate plays both colors in each of [24 openings](bin/openings.txt).
+The default and minimum depth is 8. Only a mate score can end a search
+early. Each game records its moves, completed depths, and candidate score.
+The runner claims available draws and stops with an error if a game
+has no result after 300 plies.
+Use this as a quick check. Fixed depth gives a slower evaluation more time.
+Confirm promising changes with fresh openings and equal clocks before
+drawing conclusions about strength.
+
 ## Earlier experiments worth remembering
+
+Against `simplify-engine` at `e2c9cd5`, computing piece counts and slider
+masks from bitboards, assembling check information once per move, and
+inlining the per-piece evaluation loop reduced median search CPU time.
+Six pairs of release runs on one Linux x86-64 core gave these results:
+
+| Suite | Baseline, ms (range) | Optimized, ms (range) |
+| --- | ---: | ---: |
+| Main | 250.9 (249.3 to 253.4) | 210.9 (210.3 to 212.1) |
+| Rule 50 | 181.9 (181.0 to 182.8) | 156.8 (156.0 to 157.2) |
+
+All 38 positions kept the same move, score, depth, and node count.
+The post-change CPU profile still showed piece evaluation, move execution,
+and garbage collection as major costs.
 
 The original Requin experiments reported regressions from stopping the root
 scout loop on the first aspiration fail-high and from depth-one late-move
