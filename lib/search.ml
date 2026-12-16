@@ -1127,6 +1127,8 @@ let get_best_move
         instrumentation.on_pv { depth = curr_depth + 1; pv };
         let sorted_moves = sorted_moves |> List.map ~f:fst in
         best_so_far := best_move;
+        (* The next depth costs about as much as all earlier depths combined, so
+           it cannot finish inside the soft limit once half of it is spent. *)
         if
           score_is_resolved_mate best_score (curr_depth + 1)
           || Float.(2. *. (Unix.gettimeofday () -. wall_start) >= soft_s)
