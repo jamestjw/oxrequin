@@ -25,8 +25,6 @@ let format_depth_counts counts =
   |> String.concat ~sep:","
 ;;
 
-let copy_counts counts = Array.init (Array.length counts) ~f:(fun idx -> counts.(idx))
-
 let add_counts_into acc counts =
   Array.iteri counts ~f:(fun idx count -> acc.(idx) <- acc.(idx) + count)
 ;;
@@ -147,21 +145,7 @@ let run_case { name; fen; depth } =
   let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start) in
   match !last_info with
   | Some info ->
-    let fh_stage =
-      format_counts
-        (fun idx ->
-           S.move_stage_name
-           @@
-           match idx with
-           | 0 -> S.Stage_hash
-           | 1 -> S.Stage_evasions
-           | 2 -> S.Stage_good_captures
-           | 3 -> S.Stage_killers
-           | 4 -> S.Stage_quiets
-           | 5 -> S.Stage_bad_captures
-           | _ -> invalid_arg "unknown stage index")
-        info.fh_stage
-    in
+    let fh_stage = format_counts Move_picker.stage_name_by_index info.fh_stage in
     let fh_index = format_counts S.fail_high_index_bucket_name info.fh_index in
     let fh_depth = format_depth_counts info.fh_depth in
     Stdlib.Printf.printf
@@ -226,7 +210,7 @@ let () =
       let info, elapsed = run_case case in
       let add_counts previous counts =
         if Array.length previous = 0
-        then copy_counts counts
+        then Array.copy counts
         else (
           add_counts_into previous counts;
           previous)
@@ -254,19 +238,7 @@ let () =
     totals.time;
   Stdlib.Printf.printf
     "total fh_stage: %s\n"
-    (format_counts
-       (fun idx ->
-          S.move_stage_name
-          @@
-          match idx with
-          | 0 -> S.Stage_hash
-          | 1 -> S.Stage_evasions
-          | 2 -> S.Stage_good_captures
-          | 3 -> S.Stage_killers
-          | 4 -> S.Stage_quiets
-          | 5 -> S.Stage_bad_captures
-          | _ -> invalid_arg "unknown stage index")
-       totals.fh_stage);
+    (format_counts Move_picker.stage_name_by_index totals.fh_stage);
   Stdlib.Printf.printf
     "total fh_index: %s\n"
     (format_counts S.fail_high_index_bucket_name totals.fh_index);

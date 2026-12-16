@@ -85,7 +85,7 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
       let pos = P.from_fen fen |> Stdlib.Result.get_ok in
       assert (not (P.is_in_check pos));
       let has_move = not (List.is_empty (M.generate_legal pos)) in
-      [%test_result: bool] (S.has_legal_non_check_move pos) ~expect:has_move;
+      [%test_result: bool] (M.has_legal_non_check_move pos) ~expect:has_move;
       (* An exhausted non-terminal node must retain its window bound rather
          than treating the absence of tactical moves as stalemate. *)
       let score =
@@ -509,7 +509,7 @@ let%test_unit "capture_order_score prefers more valuable victims" =
   in
   let take_pawn = T.mk_move T.C5 T.E4 in
   let take_queen = T.mk_move T.F6 T.E4 in
-  assert (S.capture_order_score pos take_queen > S.capture_order_score pos take_pawn)
+  assert (Move_picker.capture_order_score pos take_queen > Move_picker.capture_order_score pos take_pawn)
 ;;
 
 let%test_unit "capture_order_score prefers cheaper attackers for the same victim" =
@@ -521,8 +521,8 @@ let%test_unit "capture_order_score prefers cheaper attackers for the same victim
   let pawn_takes_queen = T.mk_move T.D5 T.E4 in
   let queen_takes_queen = T.mk_move T.D5 T.A4 in
   assert (
-    S.capture_order_score pos pawn_takes_queen
-    > S.capture_order_score pos queen_takes_queen)
+    Move_picker.capture_order_score pos pawn_takes_queen
+    > Move_picker.capture_order_score pos queen_takes_queen)
 ;;
 
 let%test_unit "capture_order_score gives promotions an extra boost" =
@@ -533,5 +533,5 @@ let%test_unit "capture_order_score gives promotions an extra boost" =
   in
   let promote = T.mk_move ~move_type:T.PROMOTION ~ppt:(Some T.QUEEN) T.E8 T.E7 in
   let capture_pawn = T.mk_move T.D6 T.C4 in
-  assert (S.capture_order_score pos promote > S.capture_order_score pos capture_pawn)
+  assert (Move_picker.capture_order_score pos promote > Move_picker.capture_order_score pos capture_pawn)
 ;;

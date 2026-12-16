@@ -13,10 +13,7 @@ module MoveGen = struct
     | QUIET_CHECKS
     | EVASIONS (* Generates all pseudo-legal check evasions *)
     | NON_EVASIONS (* Generates all pseudo-legal captures and non-captures *)
-    | LEGAL (* Generates all the legal moves in the given position *)
   [@@deriving eq]
-
-  (* type move_list = Types.move list *)
 
   (* `enemy` means that we are capturing a piece while promoting *)
   (* gt:
@@ -281,7 +278,6 @@ module MoveGen = struct
   ;;
 
   let generate_all us gt pos =
-    assert (not @@ equal_gen_type gt LEGAL);
     let them = Types.other_colour us in
     let checks = equal_gen_type gt QUIET_CHECKS in
     let king_sq = P.square_of_pt_and_colour pos Types.KING us in
@@ -300,7 +296,6 @@ module MoveGen = struct
           | NON_EVASIONS -> BB.bb_not @@ P.pieces_of_colour pos us
           | CAPTURES -> P.pieces_of_colour pos them
           | QUIETS | QUIET_CHECKS -> BB.bb_not @@ P.pieces pos
-          | LEGAL -> failwith "impossible"
         in
         (* TODO: this feels a bit redundant, am I not checking this somewhere else? *)
         let target = target |> BB.bb_and @@ BB.bb_not @@ BB.square_bb their_king_sq in
@@ -362,39 +357,50 @@ module MoveGen = struct
     else res
   ;;
 
-  (* Check the definition of `gen_type` to see how it influences the moves
-     produced by this function. *)
-  let rec generate_type gt pos =
-    assert (not @@ equal_gen_type LEGAL gt);
-    assert (Bool.equal (equal_gen_type EVASIONS gt) (BB.bb_not_zero @@ P.checkers pos));
-    generate_all (P.side_to_move pos) gt pos
-
-  and generate_legal pos =
+  let generate_legal_for gt pos =
+    assert (Bool.equal (equal_gen_type gt EVASIONS) (P.is_in_check pos));
     let us = P.side_to_move pos in
-    let pinned = P.blockers_for_king pos us |> BB.bb_and @@ P.pieces_of_colour pos us in
+    let pinned = BB.bb_and (P.blockers_for_king pos us) (P.pieces_of_colour pos us) in
     let king_sq = P.square_of_pt_and_colour pos Types.KING us in
-    let is_legal m =
-      let src_sq = Types.move_src m in
-      not (* The following conditions give us a move that is not legal *)
-      @@ (((* Moving a pinned piece *)
-           (BB.bb_not_zero @@ BB.sq_and_bb src_sq pinned)
-           (* Moving the king*)
-           || Types.equal_square src_sq king_sq
-           (* Doing en passant *)
-           || Types.equal_move_type (Types.get_move_type m) Types.EN_PASSANT)
-          (* But is not legal *)
-          && (not @@ P.legal pos m))
-    in
-    let move_list =
-      if BB.bb_not_zero @@ P.checkers pos
-      then generate EVASIONS pos
-      else generate NON_EVASIONS pos
-    in
-    List.filter move_list ~f:is_legal
+    generate_all us gt pos
+    |> List.filter ~f:(fun move ->
+      let src = Types.move_src move in
+      let needs_check =
+        BB.bb_not_zero (BB.sq_and_bb src pinned)
+        || Types.equal_square src king_sq
+        || Types.equal_move_type (Types.get_move_type move) Types.EN_PASSANT
+      in
+      (not needs_check) || P.legal pos move)
+  ;;
 
-  and generate gt pos =
-    match gt with
-    | LEGAL -> generate_legal pos
-    | _ -> generate_type gt pos
+  let generate_legal pos =
+    generate_legal_for (if P.is_in_check pos then EVASIONS else NON_EVASIONS) pos
+  ;;
+
+  let has_legal_non_check_move pos =
+    assert (not (P.is_in_check pos));
+    let us = P.side_to_move pos in
+    (* Most non-check nodes have a legal pawn push. Proving that cheaply avoids
+     allocating a full move list merely to rule out stalemate. *)
+    let unpinned_pawns =
+      BB.bb_and
+        (P.pieces_of_colour_and_pt pos us Types.PAWN)
+        (BB.bb_not (P.blockers_for_king pos us))
+    in
+    let pawn_pushes =
+      BB.bb_and
+        (BB.shift unpinned_pawns (Types.pawn_push_direction us))
+        (BB.bb_not (P.pieces pos))
+    in
+    BB.bb_not_zero pawn_pushes
+    ||
+    (* King mobility is a useful fast path in pawnless endgames. *)
+    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
+    let king_targets =
+      BB.bb_and (BB.attacks_bb Types.KING king_sq) (BB.bb_not (P.pieces_of_colour pos us))
+    in
+    BB.fold_sq king_targets ~init:false ~f:(fun found dst ->
+      found || P.legal pos (Types.mk_move dst king_sq))
+    || not (List.is_empty (generate_legal pos))
   ;;
 end

@@ -1,5 +1,4 @@
 open Base
-module BB = Bitboard.Bitboard
 module P = Position.Position
 module M = Movegen.MoveGen
 module T = Types.Types
@@ -46,34 +45,6 @@ let lmp_move_threshold = function
 let aspiration_window = 100
 let initial_alpha = -T.value_mate - 1
 let initial_beta = T.value_mate + 1
-let generate_moves pos = M.generate_legal pos
-
-let has_legal_non_check_move pos =
-  assert (not (P.is_in_check pos));
-  let us = P.side_to_move pos in
-  (* Most non-check nodes have a legal pawn push. Proving that cheaply avoids
-     allocating a full move list merely to rule out stalemate. *)
-  let unpinned_pawns =
-    BB.bb_and
-      (P.pieces_of_colour_and_pt pos us T.PAWN)
-      (BB.bb_not (P.blockers_for_king pos us))
-  in
-  let pawn_pushes =
-    BB.bb_and
-      (BB.shift unpinned_pawns (T.pawn_push_direction us))
-      (BB.bb_not (P.pieces pos))
-  in
-  BB.bb_not_zero pawn_pushes
-  ||
-  (* King mobility is a useful fast path in pawnless endgames. *)
-  let king_sq = P.square_of_pt_and_colour pos T.KING us in
-  let king_targets =
-    BB.bb_and (BB.attacks_bb T.KING king_sq) (BB.bb_not (P.pieces_of_colour pos us))
-  in
-  BB.fold_sq king_targets ~init:false ~f:(fun found dst ->
-    found || P.legal pos (T.mk_move dst king_sq))
-  || not (List.is_empty (generate_moves pos))
-;;
 
 let static_eval pos is_white =
   let offset = if is_white then 1 else -1 in
@@ -83,23 +54,6 @@ let static_eval pos is_white =
 let score_is_resolved_mate score completed_depth =
   let mate_distance = T.value_mate - Int.abs score in
   Int.abs score > T.value_mate_in_max_ply && mate_distance <= completed_depth
-;;
-
-let capture_order_score pos move =
-  let victim_value =
-    match P.piece_on pos (T.move_dst move) with
-    | Some piece -> T.piece_value piece
-    | None -> 0
-  in
-  let attacker_value = P.piece_on_exn pos (T.move_src move) |> T.piece_value in
-  let promotion_bonus = if T.is_promotion move then T.queen_value else 0 in
-  (victim_value * 16) - attacker_value + promotion_bonus
-;;
-
-let ordered_moves_by_score moves ~score =
-  List.map moves ~f:(fun move -> move, score move)
-  |> List.sort ~compare:(fun (_, s1) (_, s2) -> Int.compare s2 s1)
-  |> List.map ~f:fst
 ;;
 
 type stats =
@@ -146,52 +100,6 @@ type instrumentation =
   ; on_pv : pv_info -> unit
   }
 
-type move_stage =
-  | Stage_hash
-  | Stage_evasions
-  | Stage_good_captures
-  | Stage_killers
-  | Stage_quiets
-  | Stage_bad_captures
-  | Stage_done
-
-type move_picker =
-  { pos : P.t
-  ; in_check : bool
-  ; history_tbl : History.t
-  ; hash_move : T.move option
-  ; killer_moves : T.move list
-  ; mutable stage : move_stage
-  ; mutable evasions : T.move list option
-  ; mutable good_captures : T.move list option
-  ; mutable quiets : T.move list option
-  ; mutable bad_captures : T.move list option
-  ; mutable current_stage : move_stage
-  ; mutable stage_moves : T.move list
-  }
-
-let searchable_stage_count = 6
-
-let move_stage_to_index = function
-  | Stage_hash -> 0
-  | Stage_evasions -> 1
-  | Stage_good_captures -> 2
-  | Stage_killers -> 3
-  | Stage_quiets -> 4
-  | Stage_bad_captures -> 5
-  | Stage_done -> invalid_arg "Stage_done has no fail-high bucket"
-;;
-
-let move_stage_name = function
-  | Stage_hash -> "hash"
-  | Stage_evasions -> "evasions"
-  | Stage_good_captures -> "good_caps"
-  | Stage_killers -> "killers"
-  | Stage_quiets -> "quiets"
-  | Stage_bad_captures -> "bad_caps"
-  | Stage_done -> "done"
-;;
-
 let fail_high_index_bucket_count = 6
 
 let fail_high_index_bucket idx =
@@ -219,8 +127,8 @@ let fail_high_index_bucket_name = function
 ;;
 
 let record_search_fail_high stats stage idx remaining_depth =
-  stats.search_fail_high_stage.(move_stage_to_index stage)
-  <- stats.search_fail_high_stage.(move_stage_to_index stage) + 1;
+  stats.search_fail_high_stage.(Move_picker.stage_to_enum stage)
+  <- stats.search_fail_high_stage.(Move_picker.stage_to_enum stage) + 1;
   let index_bucket = fail_high_index_bucket idx in
   stats.search_fail_high_index.(index_bucket)
   <- stats.search_fail_high_index.(index_bucket) + 1;
@@ -237,7 +145,7 @@ let mk_stats () =
   ; tt_hits = 0
   ; lmr_attempts = 0
   ; lmr_reruns = 0
-  ; search_fail_high_stage = Array.create ~len:searchable_stage_count 0
+  ; search_fail_high_stage = Array.create ~len:Move_picker.stage_count 0
   ; search_fail_high_index = Array.create ~len:fail_high_index_bucket_count 0
   ; search_fail_high_depth = Array.create ~len:(T.max_ply + 1) 0
   }
@@ -245,166 +153,6 @@ let mk_stats () =
 
 let default_instrumentation =
   { on_info = (fun (_ : info) -> ()); on_pv = (fun (_ : pv_info) -> ()) }
-;;
-
-let killer_is_usable pos hash_move move =
-  T.move_is_ok move
-  && (not (Option.value_map hash_move ~default:false ~f:(T.equal_move move)))
-  && (not (P.is_capture pos move))
-  && (not (T.is_promotion move))
-  && P.pseudo_legal pos move
-  && P.legal pos move
-;;
-
-let is_legal_generated_move pos =
-  let us = P.side_to_move pos in
-  let pinned = P.blockers_for_king pos us |> BB.bb_and @@ P.pieces_of_colour pos us in
-  let king_sq = P.square_of_pt_and_colour pos T.KING us in
-  fun move ->
-    let src_sq = T.move_src move in
-    not
-    @@ (((BB.bb_not_zero @@ BB.sq_and_bb src_sq pinned)
-         || T.equal_square src_sq king_sq
-         || T.equal_move_type (T.get_move_type move) T.EN_PASSANT)
-        && not (P.legal pos move))
-;;
-
-let generated_capture_moves pos =
-  let is_legal = is_legal_generated_move pos in
-  assert (not (BB.bb_not_zero @@ P.checkers pos));
-  M.generate M.CAPTURES pos |> List.filter ~f:is_legal
-;;
-
-let generated_quiet_moves pos =
-  generate_moves pos |> List.filter ~f:(fun move -> not (P.is_capture pos move))
-;;
-
-let get_evasions picker =
-  match picker.evasions with
-  | Some moves -> moves
-  | None ->
-    let moves =
-      generate_moves picker.pos
-      |> List.filter ~f:(fun move ->
-        not (Option.value_map picker.hash_move ~default:false ~f:(T.equal_move move)))
-      |> ordered_moves_by_score ~score:(fun move ->
-        if P.is_capture picker.pos move
-        then
-          if T.is_promotion move || P.see_ge picker.pos move 1
-          then 2000000 + capture_order_score picker.pos move
-          else -2000000 + capture_order_score picker.pos move
-        else History.get picker.history_tbl move (P.moved_piece_exn picker.pos move))
-    in
-    picker.evasions <- Some moves;
-    moves
-;;
-
-let populate_capture_buckets picker =
-  match picker.good_captures, picker.bad_captures with
-  | Some _, Some _ -> ()
-  | _ ->
-    let good_captures, bad_captures =
-      generated_capture_moves picker.pos
-      |> List.filter ~f:(fun move ->
-        not (Option.value_map picker.hash_move ~default:false ~f:(T.equal_move move)))
-      |> List.fold ~init:([], []) ~f:(fun (good_acc, bad_acc) move ->
-        if T.is_promotion move || P.see_ge picker.pos move 1
-        then move :: good_acc, bad_acc
-        else good_acc, move :: bad_acc)
-    in
-    picker.good_captures
-    <- Some (ordered_moves_by_score good_captures ~score:(capture_order_score picker.pos));
-    picker.bad_captures
-    <- Some
-         (ordered_moves_by_score bad_captures ~score:(fun move ->
-            -2000000 + capture_order_score picker.pos move))
-;;
-
-let get_good_captures picker =
-  populate_capture_buckets picker;
-  Option.value_exn picker.good_captures
-;;
-
-let get_quiets picker =
-  match picker.quiets with
-  | Some moves -> moves
-  | None ->
-    let moves =
-      generated_quiet_moves picker.pos
-      |> List.filter ~f:(fun move ->
-        (not (List.exists picker.killer_moves ~f:(T.equal_move move)))
-        && not (Option.value_map picker.hash_move ~default:false ~f:(T.equal_move move)))
-      |> ordered_moves_by_score ~score:(fun move ->
-        History.get picker.history_tbl move (P.moved_piece_exn picker.pos move))
-    in
-    picker.quiets <- Some moves;
-    moves
-;;
-
-let get_bad_captures picker =
-  populate_capture_buckets picker;
-  Option.value_exn picker.bad_captures
-;;
-
-let refill_move_picker picker =
-  match picker.stage with
-  | Stage_hash ->
-    picker.stage <- (if picker.in_check then Stage_evasions else Stage_good_captures);
-    picker.current_stage <- Stage_hash;
-    picker.stage_moves <- Option.to_list picker.hash_move
-  | Stage_evasions ->
-    picker.stage <- Stage_done;
-    picker.current_stage <- Stage_evasions;
-    picker.stage_moves <- get_evasions picker
-  | Stage_good_captures ->
-    picker.stage <- Stage_killers;
-    picker.current_stage <- Stage_good_captures;
-    picker.stage_moves <- get_good_captures picker
-  | Stage_killers ->
-    picker.stage <- Stage_quiets;
-    picker.current_stage <- Stage_killers;
-    picker.stage_moves
-    <- List.filter picker.killer_moves ~f:(killer_is_usable picker.pos picker.hash_move)
-  | Stage_quiets ->
-    picker.stage <- Stage_bad_captures;
-    picker.current_stage <- Stage_quiets;
-    picker.stage_moves <- get_quiets picker
-  | Stage_bad_captures ->
-    picker.stage <- Stage_done;
-    picker.current_stage <- Stage_bad_captures;
-    picker.stage_moves <- get_bad_captures picker
-  | Stage_done ->
-    picker.current_stage <- Stage_done;
-    picker.stage_moves <- []
-;;
-
-let rec next_move picker =
-  match picker.stage_moves with
-  | move :: rest ->
-    picker.stage_moves <- rest;
-    Some (picker.current_stage, move)
-  | [] ->
-    if Poly.(picker.stage = Stage_done)
-    then None
-    else (
-      refill_move_picker picker;
-      next_move picker)
-;;
-
-let mk_move_picker pos ~history_tbl ~hash_move ~killer_moves =
-  { pos
-  ; in_check = P.is_in_check pos
-  ; history_tbl
-  ; hash_move
-  ; killer_moves
-  ; stage = Stage_hash
-  ; evasions = None
-  ; good_captures = None
-  ; quiets = None
-  ; bad_captures = None
-  ; current_stage = Stage_done
-  ; stage_moves = []
-  }
 ;;
 
 let pv_from_tt (pos : P.t) tt max_len =
@@ -432,9 +180,9 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
     let in_check = P.is_in_check pos in
     (* Terminal positions take precedence over search budgets and stand pat:
        neither a static eval nor a window bound is valid for mate/stalemate. *)
-    let evasions = if in_check then generate_moves pos else [] in
+    let evasions = if in_check then M.generate_legal pos else [] in
     let has_legal_move =
-      if in_check then not (List.is_empty evasions) else has_legal_non_check_move pos
+      if in_check then not (List.is_empty evasions) else M.has_legal_non_check_move pos
     in
     if not has_legal_move
     then if in_check then -(T.value_mate - ply) else T.value_draw
@@ -444,10 +192,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
     then (
       (* In-check path: don't compute stand_pat — none of the branches below use
        it when in_check, so the eval call would be wasted. *)
-      let sorted_moves =
-        ordered_moves_by_score evasions ~score:(fun m ->
-          2000000 + capture_order_score pos m)
-      in
+      let sorted_moves = Move_picker.order_captures pos evasions in
       let rec loop alpha = function
         | [] -> alpha
         | m :: rest ->
@@ -478,7 +223,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
       then alpha
       else (
         let captures =
-          generated_capture_moves pos
+          M.generate_legal_for M.CAPTURES pos
           |> List.filter ~f:(fun move ->
             match T.get_ppt move with
             | Some T.QUEEN -> true
@@ -491,8 +236,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
            past a forced mate (zugzwang-style positions). *)
         let quiet_checks =
           if qdepth = qsearch_max_depth
-          then
-            M.generate M.QUIET_CHECKS pos |> List.filter ~f:(is_legal_generated_move pos)
+          then M.generate_legal_for M.QUIET_CHECKS pos
           else []
         in
         let moves =
@@ -511,10 +255,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
         if List.is_empty moves
         then alpha
         else (
-          let sorted_moves =
-            ordered_moves_by_score moves ~score:(fun m ->
-              2000000 + capture_order_score pos m)
-          in
+          let sorted_moves = Move_picker.order_captures pos moves in
           let rec loop alpha = function
             | [] -> alpha
             | m :: rest ->
@@ -777,9 +518,6 @@ let rec pv_search
         then Continue_or_stop.Continue (alpha, best_move, idx + 1, quiet_moves)
         else Continue_or_stop.Continue (alpha, best_move, idx + 1, move :: quiet_moves))
     in
-    (* Try to get an early-exit score from the TT entry. The hash move itself
-       is searched by the move picker (Stage_hash), which is the single path
-       responsible for searching ordered moves. *)
     let process_tt_entry depth (tt_entry : TT.entry option) =
       match tt_entry with
       | Some tt_entry ->
@@ -827,32 +565,11 @@ let rec pv_search
               then Some entry.move
               else None)
           in
-          let move_picker =
-            mk_move_picker
-              pos
-              ~history_tbl
-              ~hash_move
-              ~killer_moves:(K.get_killers killers ply)
-          in
-          (match next_move move_picker with
-           | None ->
-             (* Either draw or mate *)
-             if P.is_in_check pos then -(T.value_mate - ply) else T.value_draw
-           | Some (first_stage, first_move) ->
-             let rec loop_moves acc stage move =
-               match do_move acc stage move with
-               | Continue_or_stop.Stop score -> score, None, true
-               | Continue_or_stop.Continue ((score, best_move, _, _) as next_acc) ->
-                 (match next_move move_picker with
-                  | None -> score, best_move, false
-                  | Some (stage, move) -> loop_moves next_acc stage move)
-             in
-             let score, best_move, is_cut =
-               loop_moves (alpha, None, 0, []) first_stage first_move
-             in
-             if not is_cut
-             then (
-               match best_move, is_null_window with
+          let finish (score, best_move, count, _) =
+            if count = 0
+            then if is_in_check then -(T.value_mate - ply) else T.value_draw
+            else (
+              (match best_move, is_null_window with
                | Some m, false ->
                  ignore
                  @@ TT.store
@@ -875,7 +592,16 @@ let rec pv_search
                       ~value:(value_to_tt score ply)
                       ~bound:TT.BOUND_UPPER
                | _ -> ());
-             score)))
+              score)
+          in
+          Move_picker.fold_until
+            pos
+            ~history_tbl
+            ~hash_move
+            ~killer_moves:(K.get_killers killers ply)
+            ~init:(alpha, None, 0, [])
+            ~f:do_move
+            ~finish))
 ;;
 
 let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_depth
@@ -996,7 +722,7 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
             (Some best_score)))
     else List.hd_exn moves
   in
-  let moves = generate_moves pos in
+  let moves = M.generate_legal pos in
   if max_depth <= 0 then invalid_arg "depth needs to be > 0";
   if List.is_empty moves
   then T.none_move
