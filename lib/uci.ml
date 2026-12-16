@@ -58,21 +58,47 @@ let format_uci_score score =
   else Printf.sprintf "score cp %d" score
 ;;
 
+type go_args =
+  { clock : Time_control.clock
+  ; depth : int option
+  }
+
+let parse_go args =
+  let rec scan (clock : Time_control.clock) depth = function
+    | key :: (value :: rest as tail) ->
+      let n = Int.of_string_opt value in
+      let inc = Option.value n ~default:0 in
+      (match key with
+       | "wtime" -> scan { clock with wtime = n } depth rest
+       | "btime" -> scan { clock with btime = n } depth rest
+       | "winc" -> scan { clock with winc = inc } depth rest
+       | "binc" -> scan { clock with binc = inc } depth rest
+       | "movestogo" -> scan { clock with movestogo = n } depth rest
+       | "movetime" -> scan { clock with movetime = n } depth rest
+       | "depth" ->
+         scan clock (Option.filter n ~f:(fun n -> n > 0 && n <= T.max_ply)) rest
+       | _ -> scan clock depth tail)
+    | [] | [ _ ] -> { clock; depth }
+  in
+  scan
+    { wtime = None; btime = None; winc = 0; binc = 0; movestogo = None; movetime = None }
+    None
+    args
+;;
+
 let handle_go { pos; max_depth; move_overhead } args =
+  let { clock; depth } = parse_go args in
   let budget =
     Time_control.budget
-      (Time_control.parse_go args)
+      clock
       ~white_to_move:(P.is_white_to_move pos)
       ~move_overhead_ms:move_overhead
   in
-  let max_depth = if Option.is_some budget then 64 else max_depth in
-  let rec depth = function
-    | "depth" :: n :: _ ->
-      (match Int.of_string_opt n with
-       | Some n when n > 0 && n <= T.max_ply -> n
-       | _ -> max_depth)
-    | _ :: rest -> depth rest
-    | [] -> max_depth
+  let max_depth =
+    match depth, budget with
+    | Some depth, _ -> depth
+    | None, Some _ -> 64
+    | None, None -> max_depth
   in
   let last_info : S.info option ref = ref None in
   let on_info info = last_info := Some info in
@@ -95,7 +121,7 @@ let handle_go { pos; max_depth; move_overhead } args =
     | _ -> send_response (Printf.sprintf "info depth %d pv %s" depth pv_str)
   in
   let instrumentation = { S.on_info; S.on_pv } in
-  let best_move = S.get_best_move ~instrumentation ?budget pos (depth args) in
+  let best_move = S.get_best_move ~instrumentation ?budget pos max_depth in
   send_response (Printf.sprintf "bestmove %s" (format_move best_move))
 ;;
 
