@@ -23,7 +23,14 @@ jobs:
             ox: git+https://github.com/oxcaml/opam-repository.git
             default: https://opam.ocaml.org
           opam-disable-sandboxing: true
-          dune-cache: true
+
+      - name: "Restore Dune cache"
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dune
+          key: ${{ runner.os }}-${{ runner.arch }}-dune-ocaml-5.4.0+ox-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-dune-ocaml-5.4.0+ox-
 
       - name: "Install dependencies"
         run: |
@@ -37,3 +44,6 @@ jobs:
 
       - name: "Run perft suite (depth 4)"
         run: opam exec -- dune exec bin/perft.exe --profile=release -- suite 4
+
+      - name: "Trim Dune cache"
+        run: opam exec -- dune cache trim --size=5000MB
