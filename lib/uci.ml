@@ -6,6 +6,7 @@ module S = Search
 type t =
   { pos : P.t
   ; max_depth : int
+  ; move_overhead : int
   }
 
 let send_response msg =
@@ -57,7 +58,14 @@ let format_uci_score score =
   else Printf.sprintf "score cp %d" score
 ;;
 
-let handle_go { pos; max_depth } args =
+let handle_go { pos; max_depth; move_overhead } args =
+  let budget =
+    Time_control.budget
+      (Time_control.parse_go args)
+      ~white_to_move:(P.is_white_to_move pos)
+      ~move_overhead_ms:move_overhead
+  in
+  let max_depth = if Option.is_some budget then 64 else max_depth in
   let rec depth = function
     | "depth" :: n :: _ ->
       (match Int.of_string_opt n with
@@ -87,8 +95,21 @@ let handle_go { pos; max_depth } args =
     | _ -> send_response (Printf.sprintf "info depth %d pv %s" depth pv_str)
   in
   let instrumentation = { S.on_info; S.on_pv } in
-  let best_move = S.get_best_move ~instrumentation pos (depth args) in
+  let best_move = S.get_best_move ~instrumentation ?budget pos (depth args) in
   send_response (Printf.sprintf "bestmove %s" (format_move best_move))
+;;
+
+let handle_setoption state args =
+  let name, value =
+    List.split_while args ~f:(fun word -> not (String.equal word "value"))
+  in
+  match name, value with
+  | "name" :: name, [ "value"; n ]
+    when String.equal (String.concat ~sep:" " name) "Move Overhead" ->
+    (match Int.of_string_opt n with
+     | Some n -> { state with move_overhead = Int.clamp_exn n ~min:0 ~max:5000 }
+     | None -> state)
+  | _ -> state
 ;;
 
 let handle_line state line =
@@ -107,6 +128,7 @@ let handle_line state line =
      | Error message ->
        send_response ("info string " ^ message);
        state)
+  | "setoption" :: args -> handle_setoption state args
   | "go" :: args ->
     handle_go state args;
     state
@@ -117,7 +139,7 @@ let handle_line state line =
 ;;
 
 let run () =
-  let initial_state = { pos = P.from_start_pos; max_depth = 5 } in
+  let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 } in
   let rec loop state =
     match Stdlib.read_line () with
     | line ->
