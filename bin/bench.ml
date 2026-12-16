@@ -135,13 +135,9 @@ let rule50_cases =
 let run_case { name; fen; depth } =
   let pos = P.from_fen fen |> Stdlib.Result.get_ok in
   let last_info : S.info option ref = ref None in
-  let instrumentation =
-    { S.on_info = (fun info -> last_info := Some info)
-    ; on_pv = (fun (_ : S.pv_info) -> ())
-    }
-  in
+  let on_info info = last_info := Some info in
   let start = Stdlib.Sys.time () in
-  let best_move = S.get_best_move ~instrumentation pos depth in
+  let best_move = S.get_best_move ~on_info pos depth in
   let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start) in
   match !last_info with
   | Some info ->

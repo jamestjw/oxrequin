@@ -71,6 +71,7 @@ type stats =
 
 type info =
   { depth : int
+  ; pv : T.move list
   ; score : int
     (* Cumulative work for this search, including failed aspiration attempts.
      [nodes] counts both main-search and quiescence function entries. *)
@@ -88,16 +89,6 @@ type info =
   ; fh_stage : int array
   ; fh_index : int array
   ; fh_depth : int array
-  }
-
-type pv_info =
-  { depth : int
-  ; pv : T.move list
-  }
-
-type instrumentation =
-  { on_info : info -> unit
-  ; on_pv : pv_info -> unit
   }
 
 let fail_high_index_bucket_count = 6
@@ -149,10 +140,6 @@ let mk_stats () =
   ; search_fail_high_index = Array.create ~len:fail_high_index_bucket_count 0
   ; search_fail_high_depth = Array.create ~len:(T.max_ply + 1) 0
   }
-;;
-
-let default_instrumentation =
-  { on_info = (fun (_ : info) -> ()); on_pv = (fun (_ : pv_info) -> ()) }
 ;;
 
 let pv_from_tt (pos : P.t) tt max_len =
@@ -604,9 +591,7 @@ let rec pv_search
             ~finish))
 ;;
 
-let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_depth
-  : T.move
-  =
+let get_best_move ?(on_info : info -> unit = ignore) (pos : P.t) max_depth : T.move =
   let start_time = Stdlib.Sys.time () in
   let stats = mk_stats () in
   let nodes () = stats.nodes + stats.qnodes in
@@ -687,8 +672,10 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
           if stats.tt_probes = 0 then 0 else stats.tt_hits * 100 / stats.tt_probes
         in
         let cut = if total_nodes = 0 then 0 else stats.cutoffs * 100 / total_nodes in
-        instrumentation.on_info
+        let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
+        on_info
           { depth = curr_depth + 1
+          ; pv
           ; score = best_score
           ; nodes = total_nodes
           ; main_nodes = stats.nodes
@@ -705,10 +692,6 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
           ; fh_index = Array.copy stats.search_fail_high_index
           ; fh_depth = Array.copy stats.search_fail_high_depth
           };
-        (* Seed PV with the root best move since TT entries at the root can be
-           missing (e.g., upper-bound stores use none_move). *)
-        let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
-        instrumentation.on_pv { depth = curr_depth + 1; pv };
         let sorted_moves = sorted_moves |> List.map ~f:fst in
         if score_is_resolved_mate best_score (curr_depth + 1)
         then best_move

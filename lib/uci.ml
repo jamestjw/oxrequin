@@ -3,24 +3,18 @@ module P = Position.Position
 module T = Types.Types
 module S = Search
 
-type t =
-  { pos : P.t
-  ; max_depth : int
-  }
-
-let send_response msg =
-  Stdlib.print_endline msg;
-  Stdlib.flush Stdlib.stdout
-;;
-
-let handle_uci () =
-  send_response "id name requin";
-  send_response "id author James Tan";
-  send_response "uciok"
-;;
-
-let handle_isready () = send_response "readyok"
+let default_depth = 5
 let format_move m = if T.move_is_none m then "0000" else T.show_move m
+
+let play_moves pos moves =
+  List.fold_result moves ~init:pos ~f:(fun pos word ->
+    match
+      List.find (Movegen.MoveGen.generate_legal pos) ~f:(fun m ->
+        String.equal word (T.show_move m))
+    with
+    | Some move -> Ok (P.do_move' pos move)
+    | None -> Error ("Illegal move " ^ word))
+;;
 
 let parse_position args =
   let open Result.Let_syntax in
@@ -34,13 +28,7 @@ let parse_position args =
     | _ -> Error "Invalid position"
   in
   let moves = List.drop rest 1 in
-  List.fold_result moves ~init:pos ~f:(fun pos word ->
-    match
-      List.find (Movegen.MoveGen.generate_legal pos) ~f:(fun m ->
-        String.equal word (T.show_move m))
-    with
-    | Some move -> Ok (P.do_move' pos move)
-    | None -> Error ("Illegal move " ^ word))
+  play_moves pos moves
 ;;
 
 let format_uci_score score =
@@ -52,73 +40,61 @@ let format_uci_score score =
   else Printf.sprintf "score cp %d" score
 ;;
 
-let handle_go { pos; max_depth } args =
-  let rec depth = function
-    | "depth" :: n :: _ ->
-      (match Int.of_string_opt n with
-       | Some n when n > 0 && n <= T.max_ply -> n
-       | _ -> max_depth)
-    | _ :: rest -> depth rest
-    | [] -> max_depth
-  in
-  let last_info : S.info option ref = ref None in
-  let on_info info = last_info := Some info in
-  let on_pv pv_info =
-    let { S.depth; S.pv } = pv_info in
-    let pv_str = String.concat ~sep:" " @@ List.map pv ~f:T.show_move in
-    match !last_info with
-    | Some { depth = info_depth; score; nodes; nps; tthit; cut; _ }
-      when info_depth = depth ->
-      send_response
-        (Printf.sprintf
-           "info depth %d %s nodes %d nps %d tthit %d cut %d pv %s"
-           depth
-           (format_uci_score score)
-           nodes
-           nps
-           tthit
-           cut
-           pv_str)
-    | _ -> send_response (Printf.sprintf "info depth %d pv %s" depth pv_str)
-  in
-  let instrumentation = { S.on_info; S.on_pv } in
-  let best_move = S.get_best_move ~instrumentation pos (depth args) in
-  send_response (Printf.sprintf "bestmove %s" (format_move best_move))
+let rec search_depth = function
+  | "depth" :: n :: _ ->
+    (match Int.of_string_opt n with
+     | Some n when n > 0 && n <= T.max_ply -> n
+     | _ -> default_depth)
+  | _ :: rest -> search_depth rest
+  | [] -> default_depth
 ;;
 
-let handle_line state line =
-  let parts = Utils.words line in
-  match parts with
+let format_info ({ depth; score; nodes; nps; tthit; cut; pv; _ } : S.info) =
+  Printf.sprintf
+    "info depth %d %s nodes %d nps %d tthit %d cut %d pv %s"
+    depth
+    (format_uci_score score)
+    nodes
+    nps
+    tthit
+    cut
+    (String.concat ~sep:" " (List.map pv ~f:T.show_move))
+;;
+
+let handle_line ~send pos line =
+  match Utils.words line with
   | "uci" :: _ ->
-    handle_uci ();
-    state
+    send "id name requin";
+    send "id author James Tan";
+    send "uciok";
+    Some pos
   | "isready" :: _ ->
-    handle_isready ();
-    state
-  | "ucinewgame" :: _ -> { state with pos = P.from_start_pos }
+    send "readyok";
+    Some pos
+  | "ucinewgame" :: _ -> Some P.from_start_pos
   | "position" :: args ->
     (match parse_position args with
-     | Ok pos -> { state with pos }
+     | Ok next -> Some next
      | Error message ->
-       send_response ("info string " ^ message);
-       state)
+       send ("info string " ^ message);
+       Some pos)
   | "go" :: args ->
-    handle_go state args;
-    state
-  | "quit" :: _ -> Stdlib.exit 0
-  | _ ->
-    (* Silently ignore unknown commands as per UCI spec *)
-    state
+    let on_info info = send (format_info info) in
+    let best_move = S.get_best_move ~on_info pos (search_depth args) in
+    send ("bestmove " ^ format_move best_move);
+    Some pos
+  | "quit" :: _ -> None
+  | _ -> Some pos
 ;;
 
 let run () =
-  let initial_state = { pos = P.from_start_pos; max_depth = 5 } in
-  let rec loop state =
+  let rec loop pos =
     match Stdlib.read_line () with
     | line ->
-      let new_state = handle_line state line in
-      loop new_state
-    | exception End_of_file -> Stdlib.exit 0
+      (match handle_line ~send:Stdlib.print_endline pos line with
+       | Some next -> loop next
+       | None -> ())
+    | exception End_of_file -> ()
   in
-  loop initial_state
+  loop P.from_start_pos
 ;;
