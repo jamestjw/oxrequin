@@ -1,0 +1,87 @@
+# OxRequin
+
+OxRequin is a standalone OxCaml port of [Requin](https://github.com/jamestjw/requin_ocaml/tree/ffee5e9fb51e44ac4c92076a90e9293875a61825).
+Positions are immutable board snapshots. The engine keeps search tables local
+to each search. Rook and bishop attack tables use unboxed `int64_u` arrays.
+
+## Build and run
+
+With opam initialized, create the switch once. Skip `switch create` if you
+already have `5.4.0+ox`.
+
+```sh
+opam update default
+opam switch create 5.4.0+ox --repos ox=git+https://github.com/oxcaml/opam-repository.git,default
+opam switch link 5.4.0+ox .
+opam install . --deps-only --with-test
+opam exec -- dune build --profile release
+opam exec -- dune exec --profile release oxrequin
+```
+
+Send `uci`, `isready`, `position startpos`, and `go depth 5` on separate
+lines. The engine prints a `bestmove` line after searching. Send `quit` to exit.
+
+## Check correctness
+
+```sh
+opam exec -- dune runtest
+opam exec -- dune exec --profile release bin/perft.exe -- suite 4
+```
+
+## Compare search performance
+
+Run the 22-position suite with the release build:
+
+```sh
+opam exec -- dune exec --profile release bin/bench.exe
+```
+
+See [Search performance](SEARCH_PERF.md) for experiments and how to compare builds.
+
+- `depth` is the actual completed depth; `requested_depth` is the configured limit.
+  Forced mates can finish before that limit.
+- All counters are cumulative for the entire search, including earlier depths
+  and failed aspiration-window attempts. `nodes = main_nodes + qnodes` counts
+  function entries in main search and quiescence search.
+- `aspiration_retries` counts failed root aspiration attempts; `aspiration_nodes`
+  is the subset of total nodes spent in those attempts (not an additional count).
+- Benchmark `time` / `total_time` are CPU seconds for complete searches, including
+  setup. NPS divides cumulative nodes by that same interval; suite NPS is total
+  nodes divided by total time, not an average of per-position rates.
+- Search `info` callbacks likewise report cumulative counters and CPU time since
+  search entry. Do not sum successive callbacks; the last one contains the totals.
+- The suite intentionally mixes tactical middlegames, quieter middlegames, endgames, promotions, and in-check positions.
+- Search instrumentation reports fail-highs by stage, move-index bucket, and remaining depth.
+- On the current suite, most fail-highs come from move index `0`, and mostly from `hash`, `good_caps`, and `killers`.
+
+### Port results
+
+The original Requin release build used OCaml 5.3 with Flambda. OxRequin used
+OxCaml 5.4.0-ox9. Five alternating runs on the same Linux x86-64 host produced
+the following CPU times for all 22 positions, including search setup.
+
+| Build | Median | Range |
+| --- | ---: | ---: |
+| Requin `ffee5e9` with Flambda | 2.161 s | 2.152 to 2.233 s |
+| OxRequin | 0.252 s | 0.250 to 0.254 s |
+
+Both builds searched 676,278 nodes and returned the same moves, scores, and
+depths. The 8.58x speedup measures the whole port, including compiler changes.
+The original profile spent much of its time shifting bits to find square
+indices and looking up tree maps. The port uses trailing-zero counts and
+fixed-size board lookups. In the new profile, piece evaluation, transposition
+table probes, and making moves account for much of the remaining CPU time.
+
+### Rule-50 hashing benchmarks
+
+```sh
+# Search 16 endgame cases at depth 8, with halfmove clocks 14, 22, 54, and 94.
+opam exec -- dune exec --profile=release bin/bench.exe -- rule50
+```
+
+For search comparisons, build/copy a baseline executable before changing the mixer,
+then run both executables with `rule50` several times, alternating run order.
+Compare cumulative nodes, completed depth, best move/score, and median CPU time.
+The output includes the parsed starting `rule50` clock so it can be checked.
+Small searches may not put enough pressure on the TT to show a speed or node-count
+gain; improved hash distribution alone is not evidence of an Elo improvement.

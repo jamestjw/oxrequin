@@ -1,0 +1,12 @@
+(executable
+ (public_name oxrequin)
+ (name main)
+ (libraries requin))
+
+(executable
+ (name bench)
+ (libraries requin))
+
+(executable
+ (name perft)
+ (libraries requin))

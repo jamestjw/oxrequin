@@ -1,0 +1,124 @@
+open Base
+module P = Position.Position
+module T = Types.Types
+module S = Search
+
+type t =
+  { pos : P.t
+  ; max_depth : int
+  }
+
+let send_response msg =
+  Stdlib.print_endline msg;
+  Stdlib.flush Stdlib.stdout
+;;
+
+let handle_uci () =
+  send_response "id name requin";
+  send_response "id author James Tan";
+  send_response "uciok"
+;;
+
+let handle_isready () = send_response "readyok"
+let format_move m = if T.move_is_none m then "0000" else T.show_move m
+
+let parse_position args =
+  let open Result.Let_syntax in
+  let fields, rest =
+    List.split_while args ~f:(fun word -> not (String.equal word "moves"))
+  in
+  let%bind pos =
+    match fields with
+    | [ "startpos" ] -> Ok P.from_start_pos
+    | "fen" :: fen -> P.from_fen (String.concat ~sep:" " fen)
+    | _ -> Error "Invalid position"
+  in
+  let moves = List.drop rest 1 in
+  List.fold_result moves ~init:pos ~f:(fun pos word ->
+    match
+      List.find (Movegen.MoveGen.generate_legal pos) ~f:(fun m ->
+        String.equal word (T.show_move m))
+    with
+    | Some move -> Ok (P.do_move' pos move)
+    | None -> Error ("Illegal move " ^ word))
+;;
+
+let format_uci_score score =
+  if Int.abs score > T.value_mate_in_max_ply
+  then (
+    let mate_plies = T.value_mate - Int.abs score in
+    let mate_moves = (mate_plies + 1) / 2 in
+    Printf.sprintf "score mate %d" (if score > 0 then mate_moves else -mate_moves))
+  else Printf.sprintf "score cp %d" score
+;;
+
+let handle_go { pos; max_depth } args =
+  let rec depth = function
+    | "depth" :: n :: _ ->
+      (match Int.of_string_opt n with
+       | Some n when n > 0 && n <= T.max_ply -> n
+       | _ -> max_depth)
+    | _ :: rest -> depth rest
+    | [] -> max_depth
+  in
+  let last_info : S.info option ref = ref None in
+  let on_info info = last_info := Some info in
+  let on_pv pv_info =
+    let { S.depth; S.pv } = pv_info in
+    let pv_str = String.concat ~sep:" " @@ List.map pv ~f:T.show_move in
+    match !last_info with
+    | Some { depth = info_depth; score; nodes; nps; tthit; cut; _ }
+      when info_depth = depth ->
+      send_response
+        (Printf.sprintf
+           "info depth %d %s nodes %d nps %d tthit %d cut %d pv %s"
+           depth
+           (format_uci_score score)
+           nodes
+           nps
+           tthit
+           cut
+           pv_str)
+    | _ -> send_response (Printf.sprintf "info depth %d pv %s" depth pv_str)
+  in
+  let instrumentation = { S.on_info; S.on_pv } in
+  let best_move = S.get_best_move ~instrumentation pos (depth args) in
+  send_response (Printf.sprintf "bestmove %s" (format_move best_move))
+;;
+
+let handle_line state line =
+  let parts = Utils.words line in
+  match parts with
+  | "uci" :: _ ->
+    handle_uci ();
+    state
+  | "isready" :: _ ->
+    handle_isready ();
+    state
+  | "ucinewgame" :: _ -> { state with pos = P.from_start_pos }
+  | "position" :: args ->
+    (match parse_position args with
+     | Ok pos -> { state with pos }
+     | Error message ->
+       send_response ("info string " ^ message);
+       state)
+  | "go" :: args ->
+    handle_go state args;
+    state
+  | "quit" :: _ -> Stdlib.exit 0
+  | _ ->
+    (* Silently ignore unknown commands as per UCI spec *)
+    state
+;;
+
+let run () =
+  let initial_state = { pos = P.from_start_pos; max_depth = 5 } in
+  let rec loop state =
+    match Stdlib.read_line () with
+    | line ->
+      let new_state = handle_line state line in
+      loop new_state
+    | exception End_of_file -> Stdlib.exit 0
+  in
+  loop initial_state
+;;

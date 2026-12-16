@@ -1,0 +1,63 @@
+open Base
+open Requin
+module P = Position.Position
+module T = Types.Types
+module TT = Transposition_table
+
+let position fen = Stdlib.Result.get_ok (P.from_fen fen)
+
+let%test_unit "UCI accepts legal castling and rejects illegal moves and malformed boards" =
+  let parse s = Uci.parse_position (Utils.words s) in
+  let pos =
+    parse "fen r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1 moves e1g1 e8c8"
+    |> Stdlib.Result.get_ok
+  in
+  assert (T.equal_piece (P.piece_on_exn pos T.G1) T.W_KING);
+  assert (T.equal_piece (P.piece_on_exn pos T.C8) T.B_KING);
+  List.iter
+    [ "startpos moves e2e5"
+    ; "startpos moves e1g1"
+    ; "fen 8/8/8/8/8/8/8/8 w - - 0 1"
+    ; "fen 7k/8/8/8/8/8/8/8K w - - 0 1"
+    ]
+    ~f:(fun command -> assert (Result.is_error (parse command)))
+;;
+
+let%test_unit "promotion hashes match a freshly loaded position" =
+  let pos = position "7k/P7/8/8/8/8/8/4K3 w - - 0 1" in
+  let promoted = position "Q6k/8/8/8/8/8/8/4K3 b - - 0 1" in
+  let move = T.mk_move ~move_type:T.PROMOTION ~ppt:(Some T.QUEEN) T.A8 T.A7 in
+  let child = P.do_move' pos move in
+  List.iter [ P.key; P.pawn_key; P.material_key ] ~f:(fun key ->
+    [%test_result: int64] (key child) ~expect:(key promoted));
+  assert (Option.equal T.equal_piece (P.piece_on pos T.A7) (Some T.W_PAWN));
+  assert (P.is_empty pos T.A8)
+;;
+
+let%test_unit "zero is a valid transposition key" =
+  let table = TT.mk () in
+  assert (Option.is_none (TT.probe table 0L));
+  let store key =
+    ignore
+      (TT.store
+         table
+         ~key
+         ~m:T.none_move
+         ~depth:1
+         ~bound:TT.BOUND_EXACT
+         ~value:7
+         ~eval_value:0
+       : TT.entry)
+  in
+  store 0L;
+  store 0x100000000L;
+  [%test_result: int] (Option.value_exn (TT.probe table 0L)).value ~expect:7;
+  TT.clear table;
+  assert (Option.is_none (TT.probe table 0L))
+;;
+
+let%test_unit "finished games have no best move" =
+  List.iter
+    [ "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1"; "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1" ]
+    ~f:(fun fen -> assert (T.move_is_none (Search.get_best_move (position fen) 1)))
+;;
