@@ -1005,7 +1005,7 @@ let get_best_move
   let cumulative_stats = mk_stats () in
   let aspiration_retries = ref 0 in
   let aspiration_nodes = ref 0 in
-  let best_so_far = ref T.none_move in
+  let best_so_far = ref None in
   let rec iterative_deepening curr_depth moves tt killers history_tbl prev_score =
     if curr_depth < max_depth
     then (
@@ -1126,7 +1126,7 @@ let get_best_move
         let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
         instrumentation.on_pv { depth = curr_depth + 1; pv };
         let sorted_moves = sorted_moves |> List.map ~f:fst in
-        best_so_far := best_move;
+        best_so_far := Some best_move;
         (* The next depth costs about as much as all earlier depths combined, so
            it cannot finish inside the soft limit once half of it is spent. *)
         if
@@ -1148,8 +1148,7 @@ let get_best_move
   if List.is_empty moves
   then T.none_move
   else (
-    best_so_far := List.hd_exn moves;
     match iterative_deepening 0 moves (TT.mk ()) (Killer.mk ()) (History.mk ()) None with
     | move -> move
-    | exception Stop.Out_of_time -> !best_so_far)
+    | exception Stop.Out_of_time -> Option.value !best_so_far ~default:(List.hd_exn moves))
 ;;
