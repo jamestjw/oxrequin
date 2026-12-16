@@ -6,6 +6,21 @@ module TT = Transposition_table
 
 let position fen = Stdlib.Result.get_ok (P.from_fen fen)
 
+let%test_unit "UCI rejects a whole invalid position command and keeps the previous game" =
+  let replies = ref [] in
+  let send line = replies := line :: !replies in
+  let command pos line = Uci.handle_line ~send pos line |> Option.value_exn in
+  let finished = command Uci.initial_state "position fen 7k/6Q1/6K1/8/8/8/8/8 b - - 0 1" in
+  let pos = command finished "position startpos moves e2e4 e7e4" in
+  let pos = command pos "go depth 1" in
+  [%test_result: string list]
+    (List.rev !replies)
+    ~expect:[ "info string Illegal move e7e4"; "bestmove 0000" ];
+  let next = command pos "ucinewgame" in
+  [%test_result: int64] (P.key next.pos) ~expect:(P.key P.from_start_pos);
+  assert (Option.is_none (Uci.handle_line ~send next "quit"))
+;;
+
 let%test_unit "UCI accepts legal castling and rejects illegal moves and malformed boards" =
   let parse s = Uci.parse_position (Utils.words s) in
   let pos =

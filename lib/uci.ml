@@ -9,24 +9,19 @@ type t =
   ; move_overhead : int
   }
 
-let send_response msg =
-  Stdlib.print_endline msg;
-  Stdlib.flush Stdlib.stdout
-;;
+let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 }
 
-let handle_uci () =
-  send_response "id name requin";
-  send_response "id author James Tan";
-  send_response "option name Move Overhead type spin default 30 min 0 max 5000";
-  send_response "option name Threads type spin default 1 min 1 max 1024";
-  send_response "option name Hash type spin default 16 min 1 max 33554432";
-  send_response "option name SyzygyPath type string default <empty>";
-  send_response "option name UCI_ShowWDL type check default false";
-  send_response "uciok"
-;;
-
-let handle_isready () = send_response "readyok"
 let format_move m = if T.move_is_none m then "0000" else T.show_move m
+
+let play_moves pos moves =
+  List.fold_result moves ~init:pos ~f:(fun pos word ->
+    match
+      List.find (Movegen.MoveGen.generate_legal pos) ~f:(fun m ->
+        String.equal word (T.show_move m))
+    with
+    | Some move -> Ok (P.do_move' pos move)
+    | None -> Error ("Illegal move " ^ word))
+;;
 
 let parse_position args =
   let open Result.Let_syntax in
@@ -40,13 +35,7 @@ let parse_position args =
     | _ -> Error "Invalid position"
   in
   let moves = List.drop rest 1 in
-  List.fold_result moves ~init:pos ~f:(fun pos word ->
-    match
-      List.find (Movegen.MoveGen.generate_legal pos) ~f:(fun m ->
-        String.equal word (T.show_move m))
-    with
-    | Some move -> Ok (P.do_move' pos move)
-    | None -> Error ("Illegal move " ^ word))
+  play_moves pos moves
 ;;
 
 let format_uci_score score =
@@ -86,7 +75,19 @@ let parse_go args =
     args
 ;;
 
-let handle_go { pos; max_depth; move_overhead } args =
+let format_info ({ depth; score; nodes; nps; tthit; cut; pv; _ } : S.info) =
+  Printf.sprintf
+    "info depth %d %s nodes %d nps %d tthit %d cut %d pv %s"
+    depth
+    (format_uci_score score)
+    nodes
+    nps
+    tthit
+    cut
+    (String.concat ~sep:" " (List.map pv ~f:T.show_move))
+;;
+
+let handle_go ~send { pos; max_depth; move_overhead } args =
   let { clock; depth } = parse_go args in
   let budget =
     Time_control.budget
@@ -100,29 +101,9 @@ let handle_go { pos; max_depth; move_overhead } args =
     | None, Some _ -> 64
     | None, None -> max_depth
   in
-  let last_info : S.info option ref = ref None in
-  let on_info info = last_info := Some info in
-  let on_pv pv_info =
-    let { S.depth; S.pv } = pv_info in
-    let pv_str = String.concat ~sep:" " @@ List.map pv ~f:T.show_move in
-    match !last_info with
-    | Some { depth = info_depth; score; nodes; nps; tthit; cut; _ }
-      when info_depth = depth ->
-      send_response
-        (Printf.sprintf
-           "info depth %d %s nodes %d nps %d tthit %d cut %d pv %s"
-           depth
-           (format_uci_score score)
-           nodes
-           nps
-           tthit
-           cut
-           pv_str)
-    | _ -> send_response (Printf.sprintf "info depth %d pv %s" depth pv_str)
-  in
-  let instrumentation = { S.on_info; S.on_pv } in
-  let best_move = S.get_best_move ~instrumentation ?budget pos max_depth in
-  send_response (Printf.sprintf "bestmove %s" (format_move best_move))
+  let on_info info = send (format_info info) in
+  let best_move = S.get_best_move ~on_info ?budget pos max_depth in
+  send ("bestmove " ^ format_move best_move)
 ;;
 
 let handle_setoption state args =
@@ -138,40 +119,44 @@ let handle_setoption state args =
   | _ -> state
 ;;
 
-let handle_line state line =
-  let parts = Utils.words line in
-  match parts with
+let handle_line ~send state line =
+  match Utils.words line with
   | "uci" :: _ ->
-    handle_uci ();
-    state
+    send "id name requin";
+    send "id author James Tan";
+    send "option name Move Overhead type spin default 30 min 0 max 5000";
+    send "option name Threads type spin default 1 min 1 max 1024";
+    send "option name Hash type spin default 16 min 1 max 33554432";
+    send "option name SyzygyPath type string default <empty>";
+    send "option name UCI_ShowWDL type check default false";
+    send "uciok";
+    Some state
   | "isready" :: _ ->
-    handle_isready ();
-    state
-  | "ucinewgame" :: _ -> { state with pos = P.from_start_pos }
+    send "readyok";
+    Some state
+  | "ucinewgame" :: _ -> Some { state with pos = P.from_start_pos }
   | "position" :: args ->
     (match parse_position args with
-     | Ok pos -> { state with pos }
+     | Ok pos -> Some { state with pos }
      | Error message ->
-       send_response ("info string " ^ message);
-       state)
-  | "setoption" :: args -> handle_setoption state args
+       send ("info string " ^ message);
+       Some state)
+  | "setoption" :: args -> Some (handle_setoption state args)
   | "go" :: args ->
-    handle_go state args;
-    state
-  | "quit" :: _ -> Stdlib.exit 0
-  | _ ->
-    (* Silently ignore unknown commands as per UCI spec *)
-    state
+    handle_go ~send state args;
+    Some state
+  | "quit" :: _ -> None
+  | _ -> Some state
 ;;
 
 let run () =
-  let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 } in
   let rec loop state =
     match Stdlib.read_line () with
     | line ->
-      let new_state = handle_line state line in
-      loop new_state
-    | exception End_of_file -> Stdlib.exit 0
+      (match handle_line ~send:Stdlib.print_endline state line with
+       | Some next -> loop next
+       | None -> ())
+    | exception End_of_file -> ()
   in
   loop initial_state
 ;;
