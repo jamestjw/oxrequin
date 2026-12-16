@@ -184,22 +184,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
   if P.is_draw pos ply
   then T.value_draw
   else (
-    let in_check = P.is_in_check pos in
-    (* Terminal positions take precedence over search budgets and stand pat:
-       neither a static eval nor a window bound is valid for mate/stalemate. *)
-    let evasions = if in_check then M.generate_legal pos else [] in
-    let has_legal_move =
-      if in_check then not (List.is_empty evasions) else M.has_legal_non_check_move pos
-    in
-    if not has_legal_move
-    then if in_check then -(T.value_mate - ply) else T.value_draw
-    else if qdepth <= 0 || (in_check && check_depth <= 0)
-    then if in_check then static_eval pos is_white else alpha
-    else if in_check
-    then (
-      (* In-check path: don't compute stand_pat — none of the branches below use
-       it when in_check, so the eval call would be wasted. *)
-      let sorted_moves = Move_picker.order_captures pos evasions in
+    let search_moves ~check_depth alpha moves =
       let rec loop alpha = function
         | [] -> alpha
         | m :: rest ->
@@ -212,7 +197,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
                (ply + 1)
                ~stats
                ~qdepth:(qdepth - 1)
-               ~check_depth:(check_depth - 1)
+               ~check_depth
           in
           if score >= beta
           then (
@@ -220,7 +205,18 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
             beta)
           else loop (Int.max alpha score) rest
       in
-      loop alpha sorted_moves)
+      loop alpha moves
+    in
+    if P.is_in_check pos
+    then (
+      match Move_picker.qsearch_evasions pos with
+      | [] -> -(T.value_mate - ply)
+      | _ when qdepth <= 0 || check_depth <= 0 -> static_eval pos is_white
+      | moves -> search_moves ~check_depth:(check_depth - 1) alpha moves)
+    else if not (M.has_legal_non_check_move pos)
+    then T.value_draw
+    else if qdepth <= 0
+    then alpha
     else (
       let stand_pat = static_eval pos is_white in
       let alpha = if stand_pat > alpha then stand_pat else alpha in
@@ -229,61 +225,15 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
       else if stand_pat + qsearch_delta_margin <= alpha
       then alpha
       else (
-        let captures =
-          M.generate_legal_for M.CAPTURES pos
-          |> List.filter ~f:(fun move ->
-            match T.get_ppt move with
-            | Some T.QUEEN -> true
-            | Some _ -> false
-            | None -> P.see_ge pos move qsearch_see_threshold)
-        in
         (* Quiet checks at the first qsearch ply only: a null-move search that
            lands directly in qsearch is otherwise blind to mating threats
            delivered by quiet moves, so the side to move can stand pat its way
            past a forced mate (zugzwang-style positions). *)
-        let quiet_checks =
-          if qdepth = qsearch_max_depth
-          then M.generate_legal_for M.QUIET_CHECKS pos
-          else []
-        in
-        let moves =
-          captures @ quiet_checks
-          |> List.filter ~f:(fun move ->
-            let move_gain =
-              match P.piece_on pos (T.move_dst move) with
-              | Some p -> T.piece_value p
-              | None ->
-                (match T.get_ppt move with
-                 | Some ppt -> T.piece_type_value ppt
-                 | None -> 0)
-            in
-            stand_pat + move_gain + qsearch_delta_margin > alpha)
-        in
-        if List.is_empty moves
-        then alpha
-        else (
-          let sorted_moves = Move_picker.order_captures pos moves in
-          let rec loop alpha = function
-            | [] -> alpha
-            | m :: rest ->
-              let score =
-                -qsearch
-                   (P.do_move' pos m)
-                   (-beta)
-                   (-alpha)
-                   (not is_white)
-                   (ply + 1)
-                   ~stats
-                   ~qdepth:(qdepth - 1)
-                   ~check_depth:qsearch_check_depth
-              in
-              if score >= beta
-              then (
-                stats.cutoffs <- stats.cutoffs + 1;
-                beta)
-              else loop (Int.max alpha score) rest
-          in
-          loop alpha sorted_moves))))
+        Move_picker.qsearch_moves
+          pos
+          ~see_threshold:qsearch_see_threshold
+          ~include_checks:(qdepth = qsearch_max_depth)
+        |> search_moves ~check_depth:qsearch_check_depth alpha)))
 ;;
 
 let rec pv_search

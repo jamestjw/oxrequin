@@ -45,6 +45,23 @@ let order_captures pos moves =
   ordered_moves_by_score moves ~score:(capture_order_score pos)
 ;;
 
+let qsearch_evasions pos = M.generate_legal_for M.EVASIONS pos |> order_captures pos
+
+let qsearch_moves pos ~see_threshold ~include_checks =
+  let captures =
+    M.generate_legal_for M.CAPTURES pos
+    |> List.filter ~f:(fun move ->
+      match T.get_ppt move with
+      | Some T.QUEEN -> true
+      | Some _ -> false
+      | None -> P.see_ge pos move see_threshold)
+  in
+  let checks = if include_checks then M.generate_legal_for M.QUIET_CHECKS pos else [] in
+  match captures @ checks with
+  | ([] | [ _ ]) as moves -> moves
+  | moves -> order_captures pos moves
+;;
+
 let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
   let visit stage moves init ~finish =
     List.fold_until moves ~init ~f:(fun acc move -> f acc stage move) ~finish
