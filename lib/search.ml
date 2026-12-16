@@ -107,6 +107,23 @@ let ordered_moves_by_score moves ~score =
   |> List.map ~f:fst
 ;;
 
+module Stop = struct
+  exception Out_of_time
+
+  type t =
+    { deadline : float
+    ; mutable ticks : int
+    }
+
+  let unlimited () = { deadline = Float.infinity; ticks = 0 }
+
+  let tick t =
+    t.ticks <- t.ticks + 1;
+    if t.ticks land 2047 = 0 && Float.(Unix.gettimeofday () >= t.deadline)
+    then raise Out_of_time
+  ;;
+end
+
 type stats =
   { mutable nodes : int
   ; mutable qnodes : int
@@ -128,6 +145,7 @@ type stats =
   ; search_fail_high_stage : int array
   ; search_fail_high_index : int array
   ; search_fail_high_depth : int array
+  ; stop : Stop.t
   }
 
 type info =
@@ -244,7 +262,7 @@ let record_search_fail_high stats stage idx remaining_depth =
   <- stats.search_fail_high_depth.(depth_bucket) + 1
 ;;
 
-let mk_stats () =
+let mk_stats ?(stop = Stop.unlimited ()) () =
   { nodes = 0
   ; qnodes = 0
   ; cutoffs = 0
@@ -265,6 +283,7 @@ let mk_stats () =
   ; search_fail_high_stage = Array.create ~len:searchable_stage_count 0
   ; search_fail_high_index = Array.create ~len:fail_high_index_bucket_count 0
   ; search_fail_high_depth = Array.create ~len:(T.max_ply + 1) 0
+  ; stop
   }
 ;;
 
@@ -476,6 +495,7 @@ let pv_from_tt (pos : P.t) tt max_len =
 
 let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_depth =
   stats.qnodes <- stats.qnodes + 1;
+  Stop.tick stats.stop;
   (* The in-check branch below recurses through quiet evasions, so repetition
      and 50-move draws are reachable inside qsearch and must be scored. *)
   if P.is_draw pos ply
@@ -609,6 +629,7 @@ let rec pvSearch
           ~history_tbl
   =
   stats.nodes <- stats.nodes + 1;
+  Stop.tick stats.stop;
   (* Mate scores are ply-relative (distance to mate). We normalize when storing
      so TT entries remain comparable across different search plies, and restore
      when reading. Distances must use [ply] (real distance from the root, +1
@@ -964,13 +985,27 @@ let rec pvSearch
              score)))
 ;;
 
-let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_depth
+let get_best_move
+      ?(instrumentation = default_instrumentation)
+      ?(budget : Time_control.budget option)
+      (pos : P.t)
+      max_depth
   : T.move
   =
   let start_time = Stdlib.Sys.time () in
+  let wall_start = Unix.gettimeofday () in
+  let soft_s, stop =
+    match budget with
+    | None -> Float.infinity, Stop.unlimited ()
+    | Some { soft_ms; hard_ms } ->
+      ( Float.of_int soft_ms /. 1000.
+      , { Stop.deadline = wall_start +. (Float.of_int hard_ms /. 1000.); ticks = 0 } )
+  in
+  let first_iteration_stop = Stop.unlimited () in
   let cumulative_stats = mk_stats () in
   let aspiration_retries = ref 0 in
   let aspiration_nodes = ref 0 in
+  let best_so_far = ref T.none_move in
   let rec iterative_deepening curr_depth moves tt killers history_tbl prev_score =
     if curr_depth < max_depth
     then (
@@ -984,8 +1019,9 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
           let b = score + aspiration_window in
           a, b
       in
+      let stop = if curr_depth = 0 then first_iteration_stop else stop in
       let root_search_move move alpha beta ~is_null_window ~is_pv =
-        let stats = mk_stats () in
+        let stats = mk_stats ~stop () in
         let score =
           -pvSearch
              (P.do_move' pos move)
@@ -1090,7 +1126,10 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
         let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
         instrumentation.on_pv { depth = curr_depth + 1; pv };
         let sorted_moves = sorted_moves |> List.map ~f:fst in
-        if score_is_resolved_mate best_score (curr_depth + 1)
+        best_so_far := best_move;
+        if
+          score_is_resolved_mate best_score (curr_depth + 1)
+          || Float.(2. *. (Unix.gettimeofday () -. wall_start) >= soft_s)
         then best_move
         else
           iterative_deepening
@@ -1106,5 +1145,9 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
   if max_depth <= 0 then invalid_arg "depth needs to be > 0";
   if List.is_empty moves
   then T.none_move
-  else iterative_deepening 0 moves (TT.mk ()) (Killer.mk ()) (History.mk ()) None
+  else (
+    best_so_far := List.hd_exn moves;
+    match iterative_deepening 0 moves (TT.mk ()) (Killer.mk ()) (History.mk ()) None with
+    | move -> move
+    | exception Stop.Out_of_time -> !best_so_far)
 ;;

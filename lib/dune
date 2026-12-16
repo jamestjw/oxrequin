@@ -1,6 +1,6 @@
 (library
  (name requin)
- (libraries base)
+ (libraries base unix)
  (inline_tests)
  (preprocess
   (pps

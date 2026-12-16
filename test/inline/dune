@@ -1,6 +1,6 @@
 (library
  (name inline_tests)
- (libraries requin)
+ (libraries requin unix)
  (inline_tests)
  (preprocess
   (pps ppx_inline_test ppx_assert)))
