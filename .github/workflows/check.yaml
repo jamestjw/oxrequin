@@ -8,10 +8,6 @@ jobs:
   ci:
     runs-on: ubuntu-latest
 
-    env:
-      DUNE_CACHE: enabled
-      DUNE_CACHE_TRANSPORT: direct
-
     steps:
       - uses: actions/checkout@v5
 
@@ -23,7 +19,6 @@ jobs:
             ox: git+https://github.com/oxcaml/opam-repository.git
             default: https://opam.ocaml.org
           opam-disable-sandboxing: true
-          dune-cache: true
 
       - name: "Install dependencies"
         run: |
