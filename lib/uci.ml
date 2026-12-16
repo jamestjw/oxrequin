@@ -55,7 +55,7 @@ let format_uci_score score =
     let mate_plies = T.value_mate - Int.abs score in
     let mate_moves = (mate_plies + 1) / 2 in
     Printf.sprintf "score mate %d" (if score > 0 then mate_moves else -mate_moves))
-  else Printf.sprintf "score cp %d" score
+  else Printf.sprintf "score cp %d" (score * 100 / T.pawn_value)
 ;;
 
 type go_args =
