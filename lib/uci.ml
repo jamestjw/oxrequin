@@ -6,6 +6,7 @@ module S = Search
 type t =
   { pos : P.t
   ; max_depth : int
+  ; move_overhead : int
   }
 
 let send_response msg =
@@ -57,14 +58,47 @@ let format_uci_score score =
   else Printf.sprintf "score cp %d" score
 ;;
 
-let handle_go { pos; max_depth } args =
-  let rec depth = function
-    | "depth" :: n :: _ ->
-      (match Int.of_string_opt n with
-       | Some n when n > 0 && n <= T.max_ply -> n
-       | _ -> max_depth)
-    | _ :: rest -> depth rest
-    | [] -> max_depth
+type go_args =
+  { clock : Time_control.clock
+  ; depth : int option
+  }
+
+let parse_go args =
+  let rec scan (clock : Time_control.clock) depth = function
+    | key :: (value :: rest as tail) ->
+      let n = Int.of_string_opt value in
+      let inc = Option.value n ~default:0 in
+      (match key with
+       | "wtime" -> scan { clock with wtime = n } depth rest
+       | "btime" -> scan { clock with btime = n } depth rest
+       | "winc" -> scan { clock with winc = inc } depth rest
+       | "binc" -> scan { clock with binc = inc } depth rest
+       | "movestogo" -> scan { clock with movestogo = n } depth rest
+       | "movetime" -> scan { clock with movetime = n } depth rest
+       | "depth" ->
+         scan clock (Option.filter n ~f:(fun n -> n > 0 && n <= T.max_ply)) rest
+       | _ -> scan clock depth tail)
+    | [] | [ _ ] -> { clock; depth }
+  in
+  scan
+    { wtime = None; btime = None; winc = 0; binc = 0; movestogo = None; movetime = None }
+    None
+    args
+;;
+
+let handle_go { pos; max_depth; move_overhead } args =
+  let { clock; depth } = parse_go args in
+  let budget =
+    Time_control.budget
+      clock
+      ~white_to_move:(P.is_white_to_move pos)
+      ~move_overhead_ms:move_overhead
+  in
+  let max_depth =
+    match depth, budget with
+    | Some depth, _ -> depth
+    | None, Some _ -> 64
+    | None, None -> max_depth
   in
   let last_info : S.info option ref = ref None in
   let on_info info = last_info := Some info in
@@ -87,8 +121,21 @@ let handle_go { pos; max_depth } args =
     | _ -> send_response (Printf.sprintf "info depth %d pv %s" depth pv_str)
   in
   let instrumentation = { S.on_info; S.on_pv } in
-  let best_move = S.get_best_move ~instrumentation pos (depth args) in
+  let best_move = S.get_best_move ~instrumentation ?budget pos max_depth in
   send_response (Printf.sprintf "bestmove %s" (format_move best_move))
+;;
+
+let handle_setoption state args =
+  let name, value =
+    List.split_while args ~f:(fun word -> not (String.equal word "value"))
+  in
+  match name, value with
+  | "name" :: name, [ "value"; n ]
+    when String.equal (String.concat ~sep:" " name) "Move Overhead" ->
+    (match Int.of_string_opt n with
+     | Some n -> { state with move_overhead = Int.clamp_exn n ~min:0 ~max:5000 }
+     | None -> state)
+  | _ -> state
 ;;
 
 let handle_line state line =
@@ -107,6 +154,7 @@ let handle_line state line =
      | Error message ->
        send_response ("info string " ^ message);
        state)
+  | "setoption" :: args -> handle_setoption state args
   | "go" :: args ->
     handle_go state args;
     state
@@ -117,7 +165,7 @@ let handle_line state line =
 ;;
 
 let run () =
-  let initial_state = { pos = P.from_start_pos; max_depth = 5 } in
+  let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 } in
   let rec loop state =
     match Stdlib.read_line () with
     | line ->

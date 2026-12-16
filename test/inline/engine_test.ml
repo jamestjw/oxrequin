@@ -102,14 +102,14 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
       [%test_result: int] score ~expect:(if has_move then 123 else T.value_draw))
 ;;
 
-let search_with_infos pos depth =
+let search_with_infos ?budget pos depth =
   let infos = ref [] in
   let instrumentation =
     { S.on_info = (fun info -> infos := info :: !infos)
     ; on_pv = (fun (_ : S.pv_info) -> ())
     }
   in
-  let best_move = S.get_best_move ~instrumentation pos depth in
+  let best_move = S.get_best_move ~instrumentation ?budget pos depth in
   best_move, List.rev !infos
 ;;
 
@@ -534,4 +534,37 @@ let%test_unit "capture_order_score gives promotions an extra boost" =
   let promote = T.mk_move ~move_type:T.PROMOTION ~ppt:(Some T.QUEEN) T.E8 T.E7 in
   let capture_pawn = T.mk_move T.D6 T.C4 in
   assert (S.capture_order_score pos promote > S.capture_order_score pos capture_pawn)
+;;
+
+let kiwipete =
+  P.from_fen "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+  |> Stdlib.Result.get_ok
+;;
+
+let%test_unit "time budget stops an unbounded search with a legal move" =
+  let start = Unix.gettimeofday () in
+  let best_move, infos =
+    search_with_infos ~budget:{ Time_control.soft_ms = 50; hard_ms = 100 } kiwipete 64
+  in
+  let elapsed = Unix.gettimeofday () -. start in
+  assert (Float.(elapsed < 1.0));
+  assert (List.mem (M.generate_legal kiwipete) best_move ~equal:T.equal_move);
+  let last = List.last_exn infos in
+  assert (last.depth >= 1 && last.depth < 64)
+;;
+
+let%test_unit "a generous budget leaves a depth-capped search unchanged" =
+  let move, infos = search_with_infos kiwipete 4 in
+  let budget_move, budget_infos =
+    search_with_infos
+      ~budget:{ Time_control.soft_ms = 600_000; hard_ms = 600_000 }
+      kiwipete
+      4
+  in
+  let last = List.last_exn infos in
+  let budget_last = List.last_exn budget_infos in
+  assert (T.equal_move move budget_move);
+  [%test_result: int] last.depth ~expect:4;
+  [%test_result: int] budget_last.depth ~expect:4;
+  [%test_result: int] budget_last.nodes ~expect:last.nodes
 ;;
