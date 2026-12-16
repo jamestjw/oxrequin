@@ -6,12 +6,7 @@ module T = Types.Types
 module K = Killer
 module TT = Transposition_table
 module Eval = Evaluation
-module History = History
 
-let parallel = 8
-
-(* Also known as R *)
-(* TODO: make this dynamic *)
 let null_move_reduction = 3
 let qsearch_max_depth = 12
 let qsearch_check_depth = 1
@@ -111,20 +106,10 @@ type stats =
   { mutable nodes : int
   ; mutable qnodes : int
   ; mutable cutoffs : int
-  ; mutable fail_high : int
-  ; mutable fail_low : int
   ; mutable tt_probes : int
   ; mutable tt_hits : int
-  ; mutable tt_exact : int
-  ; mutable tt_lower : int
-  ; mutable tt_upper : int
-  ; mutable tt_cutoffs : int
-  ; mutable first_move_cutoffs : int
-  ; mutable cutoff_index_sum : int
-  ; mutable cutoff_count : int
   ; mutable lmr_attempts : int
   ; mutable lmr_reruns : int
-  ; mutable lmr_improving_moves : int
   ; search_fail_high_stage : int array
   ; search_fail_high_index : int array
   ; search_fail_high_depth : int array
@@ -248,51 +233,14 @@ let mk_stats () =
   { nodes = 0
   ; qnodes = 0
   ; cutoffs = 0
-  ; fail_high = 0
-  ; fail_low = 0
   ; tt_probes = 0
   ; tt_hits = 0
-  ; tt_exact = 0
-  ; tt_lower = 0
-  ; tt_upper = 0
-  ; tt_cutoffs = 0
-  ; first_move_cutoffs = 0
-  ; cutoff_index_sum = 0
-  ; cutoff_count = 0
   ; lmr_attempts = 0
   ; lmr_reruns = 0
-  ; lmr_improving_moves = 0
   ; search_fail_high_stage = Array.create ~len:searchable_stage_count 0
   ; search_fail_high_index = Array.create ~len:fail_high_index_bucket_count 0
   ; search_fail_high_depth = Array.create ~len:(T.max_ply + 1) 0
   }
-;;
-
-let merge_stats (acc : stats) (s : stats) =
-  acc.nodes <- acc.nodes + s.nodes;
-  acc.qnodes <- acc.qnodes + s.qnodes;
-  acc.cutoffs <- acc.cutoffs + s.cutoffs;
-  acc.fail_high <- acc.fail_high + s.fail_high;
-  acc.fail_low <- acc.fail_low + s.fail_low;
-  acc.tt_probes <- acc.tt_probes + s.tt_probes;
-  acc.tt_hits <- acc.tt_hits + s.tt_hits;
-  acc.tt_exact <- acc.tt_exact + s.tt_exact;
-  acc.tt_lower <- acc.tt_lower + s.tt_lower;
-  acc.tt_upper <- acc.tt_upper + s.tt_upper;
-  acc.tt_cutoffs <- acc.tt_cutoffs + s.tt_cutoffs;
-  acc.first_move_cutoffs <- acc.first_move_cutoffs + s.first_move_cutoffs;
-  acc.cutoff_index_sum <- acc.cutoff_index_sum + s.cutoff_index_sum;
-  acc.cutoff_count <- acc.cutoff_count + s.cutoff_count;
-  acc.lmr_attempts <- acc.lmr_attempts + s.lmr_attempts;
-  acc.lmr_reruns <- acc.lmr_reruns + s.lmr_reruns;
-  acc.lmr_improving_moves <- acc.lmr_improving_moves + s.lmr_improving_moves;
-  Array.iteri s.search_fail_high_stage ~f:(fun idx count ->
-    acc.search_fail_high_stage.(idx) <- acc.search_fail_high_stage.(idx) + count);
-  Array.iteri s.search_fail_high_index ~f:(fun idx count ->
-    acc.search_fail_high_index.(idx) <- acc.search_fail_high_index.(idx) + count);
-  Array.iteri s.search_fail_high_depth ~f:(fun idx count ->
-    acc.search_fail_high_depth.(idx) <- acc.search_fail_high_depth.(idx) + count);
-  acc
 ;;
 
 let default_instrumentation =
@@ -517,7 +465,6 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
           if score >= beta
           then (
             stats.cutoffs <- stats.cutoffs + 1;
-            stats.fail_high <- stats.fail_high + 1;
             beta)
           else loop (Int.max alpha score) rest
       in
@@ -585,14 +532,13 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
               if score >= beta
               then (
                 stats.cutoffs <- stats.cutoffs + 1;
-                stats.fail_high <- stats.fail_high + 1;
                 beta)
               else loop (Int.max alpha score) rest
           in
           loop alpha sorted_moves))))
 ;;
 
-let rec pvSearch
+let rec pv_search
           pos
           curr_ply
           max_depth
@@ -689,7 +635,7 @@ let rec pvSearch
       then (
         let score =
           -1
-          * pvSearch
+          * pv_search
               (P.do_null_move pos)
               (curr_ply + 1 + null_move_reduction)
               max_depth
@@ -710,7 +656,7 @@ let rec pvSearch
     in
     let search_with_ply move alpha beta extra_ply ~is_null_window ~is_pv =
       -1
-      * pvSearch
+      * pv_search
           (P.do_move' pos move)
           (curr_ply + 1 + extra_ply)
           max_depth
@@ -729,8 +675,7 @@ let rec pvSearch
     let search move alpha beta ~is_null_window ~is_pv =
       search_with_ply move alpha beta 0 ~is_null_window ~is_pv
     in
-    let alpha_orig = alpha in
-    let do_move (alpha, best_move, is_first_move, idx, quiet_moves) stage move =
+    let do_move (alpha, best_move, idx, quiet_moves) stage move =
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
       let can_lmp =
         (* Skip very late quiet moves in shallow non-PV null-window nodes
@@ -744,10 +689,10 @@ let rec pvSearch
         && idx >= lmp_move_threshold remaining_depth
       in
       if can_lmp
-      then Continue_or_stop.Continue (alpha, best_move, false, idx + 1, quiet_moves)
+      then Continue_or_stop.Continue (alpha, best_move, idx + 1, quiet_moves)
       else (
         let score =
-          if is_first_move
+          if idx = 0
           then search move alpha beta ~is_null_window:false ~is_pv
           else (
             (* Search with null window, i.e. with [alpha , alpha + 1] *)
@@ -767,8 +712,6 @@ let rec pvSearch
                 let history_score =
                   History.get history_tbl move (P.moved_piece_exn pos move)
                 in
-                if history_score >= 2000
-                then stats.lmr_improving_moves <- stats.lmr_improving_moves + 1;
                 let reduction =
                   Int.max
                     0
@@ -799,11 +742,7 @@ let rec pvSearch
         if score >= beta
         then (
           stats.cutoffs <- stats.cutoffs + 1;
-          stats.fail_high <- stats.fail_high + 1;
           record_search_fail_high stats stage idx remaining_depth;
-          stats.cutoff_index_sum <- stats.cutoff_index_sum + idx;
-          stats.cutoff_count <- stats.cutoff_count + 1;
-          if is_first_move then stats.first_move_cutoffs <- stats.first_move_cutoffs + 1;
           if
             T.move_is_ok move
             && is_quiet
@@ -826,19 +765,17 @@ let rec pvSearch
                ~eval_value
                ~value:(value_to_tt score ply)
                ~bound:TT.BOUND_LOWER;
-          Continue_or_stop.Stop (beta, best_move, true, idx, quiet_moves))
+          Continue_or_stop.Stop beta)
         else if score > alpha
         then
           Continue_or_stop.Continue
             ( score
             , Some move
-            , false
             , idx + 1
             , if is_quiet then move :: quiet_moves else quiet_moves )
         else if not is_quiet
-        then Continue_or_stop.Continue (alpha, best_move, false, idx + 1, quiet_moves)
-        else
-          Continue_or_stop.Continue (alpha, best_move, false, idx + 1, move :: quiet_moves))
+        then Continue_or_stop.Continue (alpha, best_move, idx + 1, quiet_moves)
+        else Continue_or_stop.Continue (alpha, best_move, idx + 1, move :: quiet_moves))
     in
     (* Try to get an early-exit score from the TT entry. The hash move itself
        is searched by the move picker (Stage_hash), which is the single path
@@ -847,28 +784,14 @@ let rec pvSearch
       match tt_entry with
       | Some tt_entry ->
         stats.tt_hits <- stats.tt_hits + 1;
-        if tt_entry.depth >= depth
-        then (
-          match tt_entry.bound with
-          | TT.BOUND_EXACT -> stats.tt_exact <- stats.tt_exact + 1
-          | TT.BOUND_LOWER -> stats.tt_lower <- stats.tt_lower + 1
-          | TT.BOUND_UPPER -> stats.tt_upper <- stats.tt_upper + 1
-          | TT.BOUND_NONE -> ())
-        else ();
         let tt_value = value_from_tt tt_entry.value ply in
         (* No TT cutoffs at PV nodes: a truncated PV node returns a score the
            parent treats as exact while the line below it is lost. *)
-        let score =
-          match (not is_pv) && tt_entry.depth >= depth, tt_entry.bound with
-          | true, TT.BOUND_EXACT -> Some tt_value
-          | true, TT.BOUND_LOWER when tt_value >= beta -> Some tt_value
-          | true, TT.BOUND_UPPER when tt_value <= alpha -> Some tt_value
-          | _, _ -> None
-        in
-        (match score with
-         | Some _ -> stats.tt_cutoffs <- stats.tt_cutoffs + 1
-         | None -> ());
-        score
+        (match (not is_pv) && tt_entry.depth >= depth, tt_entry.bound with
+         | true, TT.BOUND_EXACT -> Some tt_value
+         | true, TT.BOUND_LOWER when tt_value >= beta -> Some tt_value
+         | true, TT.BOUND_UPPER when tt_value <= alpha -> Some tt_value
+         | _ -> None)
       | None -> None
     in
     (* The TT cutoff applies at every depth: entries are stored with depth >= 1,
@@ -916,26 +839,17 @@ let rec pvSearch
              (* Either draw or mate *)
              if P.is_in_check pos then -(T.value_mate - ply) else T.value_draw
            | Some (first_stage, first_move) ->
-             let rec loop_moves
-                       (acc : int * T.move option * bool * int * T.move list)
-                       current_stage
-                       current_move
-               =
-               match do_move acc current_stage current_move with
-               | Continue_or_stop.Continue next_acc ->
+             let rec loop_moves acc stage move =
+               match do_move acc stage move with
+               | Continue_or_stop.Stop score -> score, None, true
+               | Continue_or_stop.Continue ((score, best_move, _, _) as next_acc) ->
                  (match next_move move_picker with
-                  | None ->
-                    let a, b, _, i, _ = next_acc in
-                    a, b, false, i
+                  | None -> score, best_move, false
                   | Some (stage, move) -> loop_moves next_acc stage move)
-               | Continue_or_stop.Stop (score, best_move, _, next_idx, _) ->
-                 score, best_move, true, next_idx
              in
-             let score, best_move, is_cut, _ =
-               loop_moves (alpha, None, true, 0, []) first_stage first_move
+             let score, best_move, is_cut =
+               loop_moves (alpha, None, 0, []) first_stage first_move
              in
-             if (not is_cut) && score <= alpha_orig
-             then stats.fail_low <- stats.fail_low + 1;
              if not is_cut
              then (
                match best_move, is_null_window with
@@ -968,7 +882,8 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
   : T.move
   =
   let start_time = Stdlib.Sys.time () in
-  let cumulative_stats = mk_stats () in
+  let stats = mk_stats () in
+  let nodes () = stats.nodes + stats.qnodes in
   let aspiration_retries = ref 0 in
   let aspiration_nodes = ref 0 in
   let rec iterative_deepening curr_depth moves tt killers history_tbl prev_score =
@@ -984,84 +899,63 @@ let get_best_move ?(instrumentation = default_instrumentation) (pos : P.t) max_d
           let b = score + aspiration_window in
           a, b
       in
+      let nodes_before = nodes () in
       let root_search_move move alpha beta ~is_null_window ~is_pv =
-        let stats = mk_stats () in
-        let score =
-          -pvSearch
-             (P.do_move' pos move)
-             0
-             curr_depth
-             (-beta)
-             (-alpha)
-             (not (P.is_white_to_move pos))
-             root_search_ply
-             ~stats
-             ~may_prune:(not @@ P.is_capture pos move)
-             ~tt
-             ~killers
-             ~is_null_window
-             ~history_tbl
-             ~is_pv
-        in
-        score, stats
+        -pv_search
+           (P.do_move' pos move)
+           0
+           curr_depth
+           (-beta)
+           (-alpha)
+           (not (P.is_white_to_move pos))
+           root_search_ply
+           ~stats
+           ~may_prune:(not @@ P.is_capture pos move)
+           ~tt
+           ~killers
+           ~is_null_window
+           ~history_tbl
+           ~is_pv
       in
       let first_move = List.hd_exn moves in
-      let first_score, first_stats =
+      let first_score =
         root_search_move first_move alpha beta ~is_null_window:false ~is_pv:true
       in
-      let stats = merge_stats (mk_stats ()) first_stats in
-      let rest_moves = List.tl moves |> Option.value ~default:[] in
-      let rec search_root_moves alpha best_move best_score move_scores = function
+      let rest_moves = List.tl_exn moves in
+      let rec search_root_moves best_move best_score move_scores = function
         | [] -> List.rev move_scores, best_move, best_score
         | move :: rest ->
-          let probe_score, probe_stats =
+          let alpha = best_score in
+          let probe_score =
             root_search_move move alpha (alpha + 1) ~is_null_window:true ~is_pv:false
           in
-          let score, extra_stats =
+          let score =
             (* Fail-hard: a probe returning exactly alpha means the move failed
                low, so only a strictly greater score warrants a full-window
                re-search. *)
             if probe_score > alpha && beta - alpha > 1
-            then (
-              let full_score, full_stats =
-                root_search_move move alpha beta ~is_null_window:false ~is_pv:true
-              in
-              full_score, merge_stats probe_stats full_stats)
-            else probe_score, probe_stats
+            then root_search_move move alpha beta ~is_null_window:false ~is_pv:true
+            else probe_score
           in
-          ignore (merge_stats stats extra_stats);
           if score > best_score
-          then search_root_moves score move score ((move, score) :: move_scores) rest
-          else
-            search_root_moves
-              alpha
-              best_move
-              best_score
-              ((move, score) :: move_scores)
-              rest
+          then search_root_moves move score ((move, score) :: move_scores) rest
+          else search_root_moves best_move best_score ((move, score) :: move_scores) rest
       in
       let move_scores, best_move, best_score =
-        search_root_moves
-          first_score
-          first_move
-          first_score
-          [ first_move, first_score ]
-          rest_moves
+        search_root_moves first_move first_score [ first_move, first_score ] rest_moves
       in
       let sorted_moves =
         List.stable_sort move_scores ~compare:(fun (_, s1) (_, s2) -> compare s2 s1)
       in
-      ignore (merge_stats cumulative_stats stats);
       if Option.is_some prev_score && (best_score <= alpha || best_score >= beta)
       then (
         (* Retain the failed attempt's work before re-searching this depth. *)
         Int.incr aspiration_retries;
-        aspiration_nodes := !aspiration_nodes + stats.nodes + stats.qnodes;
+        aspiration_nodes := !aspiration_nodes + (nodes () - nodes_before);
         iterative_deepening curr_depth moves tt killers history_tbl None)
       else (
-        let stats = cumulative_stats in
         let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start_time) in
-        let total_nodes = stats.nodes + stats.qnodes in
+        let total_nodes = nodes () in
         let nps = Int.of_float (Float.of_int total_nodes /. elapsed) in
         let tthit =
           if stats.tt_probes = 0 then 0 else stats.tt_hits * 100 / stats.tt_probes
