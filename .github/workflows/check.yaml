@@ -25,7 +25,7 @@ jobs:
           opam-disable-sandboxing: true
 
       - name: "Restore Dune cache"
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/dune
           key: ${{ runner.os }}-${{ runner.arch }}-dune-ocaml-5.4.0+ox-${{ github.run_id }}-${{ github.run_attempt }}
