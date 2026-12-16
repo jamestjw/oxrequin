@@ -25,7 +25,7 @@ and allocation across the suite.
 
 ### 2. Generate quiet moves directly
 
-[`visit_quiets`](lib/move_picker.ml) generates all legal moves and filters
+The [quiet stage](lib/move_picker.ml) generates all legal moves and filters
 out captures. Try [`MoveGen.QUIETS`](lib/movegen.ml) with the same legality
 checks used for generated captures. Keep the separate evasion path.
 

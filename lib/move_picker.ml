@@ -59,7 +59,7 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
   in
   let usable_killer move =
     T.move_is_ok move
-    && not (is_hash move)
+    && (not (is_hash move))
     && (not (P.is_capture pos move))
     && (not (T.is_promotion move))
     && P.pseudo_legal pos move
@@ -67,37 +67,37 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
   in
   let quiet move =
     (not (P.is_capture pos move))
-    && not (is_hash move)
+    && (not (is_hash move))
     && not (List.mem killer_moves move ~equal:T.equal_move)
   in
-  visit Hash (Option.to_list hash_move) init ~finish:(fun acc ->
-    if P.is_in_check pos
-    then (
-      let moves =
-        M.generate_legal pos
-        |> List.filter ~f:(Fn.non is_hash)
-        |> ordered_moves_by_score ~score:evasion_score
-      in
-      visit Evasions moves acc ~finish)
-    else (
-      let good, bad =
-        M.generate_legal_for M.CAPTURES pos
-        |> List.fold ~init:([], []) ~f:(fun ((good, bad) as buckets) move ->
-          if is_hash move
-          then buckets
-          else if good_capture move
-          then move :: good, bad
-          else good, move :: bad)
-      in
-      let bad = order_captures pos bad in
-      let visit_quiets acc =
-        let moves =
-          M.generate_legal pos
-          |> List.filter ~f:quiet
-          |> ordered_moves_by_score ~score:history
-        in
-        visit Quiets moves acc ~finish:(fun acc -> visit Bad_captures bad acc ~finish)
-      in
-      visit Good_captures (order_captures pos good) acc ~finish:(fun acc ->
-        visit Killers (List.filter killer_moves ~f:usable_killer) acc ~finish:visit_quiets)))
+  let ( let* ) stage finish = stage ~finish in
+  let* acc = visit Hash (Option.to_list hash_move) init in
+  if P.is_in_check pos
+  then (
+    let moves =
+      M.generate_legal pos
+      |> List.filter ~f:(Fn.non is_hash)
+      |> ordered_moves_by_score ~score:evasion_score
+    in
+    visit Evasions moves acc ~finish)
+  else (
+    let good, bad =
+      M.generate_legal_for M.CAPTURES pos
+      |> List.fold ~init:([], []) ~f:(fun ((good, bad) as buckets) move ->
+        if is_hash move
+        then buckets
+        else if good_capture move
+        then move :: good, bad
+        else good, move :: bad)
+    in
+    let bad = order_captures pos bad in
+    let* acc = visit Good_captures (order_captures pos good) acc in
+    let* acc = visit Killers (List.filter killer_moves ~f:usable_killer) acc in
+    let quiets =
+      M.generate_legal pos
+      |> List.filter ~f:quiet
+      |> ordered_moves_by_score ~score:history
+    in
+    let* acc = visit Quiets quiets acc in
+    visit Bad_captures bad acc ~finish)
 ;;
