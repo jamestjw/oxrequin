@@ -16,6 +16,7 @@ let send_response msg =
 let handle_uci () =
   send_response "id name requin";
   send_response "id author James Tan";
+  send_response "option name Move Overhead type spin default 30 min 0 max 5000";
   send_response "uciok"
 ;;
 
