@@ -6,8 +6,8 @@ type t = int array
 let moves_per_piece = 64 * 64
 let mk () = Array.create ~len:(List.length T.all_pieces * moves_per_piece) 0
 
-let index (move : T.move) piece =
-  (T.piece_to_enum piece * moves_per_piece) + (move.data land (moves_per_piece - 1))
+let index (T.Move data) piece =
+  (T.piece_to_enum piece * moves_per_piece) + (data land (moves_per_piece - 1))
 ;;
 
 let limit = 16000

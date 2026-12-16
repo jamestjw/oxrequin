@@ -609,10 +609,10 @@ module Types = struct
     | CASTLING
   [@@deriving enum, ord, eq, sexp, show]
 
-  type move = { data : int } [@@unboxed] [@@deriving sexp]
+  type move = Move of int [@@unboxed] [@@deriving sexp]
 
-  let equal_move m1 m2 = m1.data = m2.data
-  let compare_move m1 m2 = compare m1.data m2.data
+  let equal_move (Move a) (Move b) = Int.equal a b
+  let compare_move (Move a) (Move b) = Int.compare a b
 
   (* A move needs 16 bits to be stored
      bit  0- 5: destination square (from 0 to 63)
@@ -640,32 +640,32 @@ module Types = struct
       (special_move_flag lsl 14) lor (ppt_flag lsl 12)
       lor (square_to_enum src lsl 6) lor square_to_enum dst
     in
-    { data }
+    Move data
   ;;
 
-  let none_move = { data = 0 }
-  let null_move = { data = 0b1000001 }
+  let none_move = Move 0
+  let null_move = Move 0b1000001
   let move_not_none move = not (equal_move move none_move)
   let move_is_none move = equal_move move none_move
   let move_not_null move = not (equal_move move null_move)
   let move_is_ok move = move_not_none move && move_not_null move
 
-  let move_src { data; _ } =
+  let move_src (Move data) =
     Int.shift_right_logical data 6
     |> Int.bit_and 0b111111
     |> square_of_enum
     |> Stdlib.Option.get
   ;;
 
-  let move_dst { data; _ } =
+  let move_dst (Move data) =
     Int.bit_and data 0b111111 |> square_of_enum |> Stdlib.Option.get
   ;;
 
-  let get_move_type { data; _ } =
+  let get_move_type (Move data) =
     Int.shift_right data 14 |> move_type_of_enum |> Stdlib.Option.get
   ;;
 
-  let get_ppt ({ data; _ } as m) =
+  let get_ppt (Move data as m) =
     match get_move_type m, Int.shift_right data 12 |> Int.bit_and 0b11 with
     | PROMOTION, 0 -> Some KNIGHT
     | PROMOTION, 1 -> Some BISHOP
