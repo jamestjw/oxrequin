@@ -21,6 +21,30 @@ opam exec -- dune exec --profile release oxrequin
 Send `uci`, `isready`, `position startpos`, and `go depth 5` on separate
 lines. The engine prints a `bestmove` line after searching. Send `quit` to exit.
 
+## Time control
+
+`go` reads `wtime`, `btime`, `winc`, `binc`, `movestogo`, and `movetime`, all in
+milliseconds. Without any of them, `go` searches to depth 5. With a clock, it
+searches up to depth 64 until the time budget runs out. An explicit `depth N`
+still caps the search.
+
+The budget has a soft limit and a hard limit. With `movetime`, both equal
+`movetime - overhead`. Otherwise, for the side to move:
+
+- `avail = time - overhead`
+- `soft = min(avail / movestogo + 3/4 * inc, avail / 2)`, with `movestogo`
+  clamped to 1 to 50 and 30 when absent
+- `hard = min(4 * soft, avail / 2)`, but never below `soft`
+
+Each limit is at least 1 ms. After each completed depth, the engine stops if
+twice the elapsed time reaches the soft limit, because the next depth usually
+costs about as much as all earlier ones together. At the hard limit it aborts
+the current depth and plays the best move of the last completed depth. Depth 1
+always finishes, so the engine always has a legal move.
+
+`setoption name Move Overhead value N` sets the overhead from 0 to 5000 ms. The
+default is 30 ms. It covers network and GUI lag.
+
 ## Check correctness
 
 ```sh
