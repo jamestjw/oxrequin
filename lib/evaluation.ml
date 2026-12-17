@@ -150,7 +150,7 @@ let evaluate_pieces pos us enemy_pawns =
   add_piece_type score Types.QUEEN occupied
 ;;
 
-let evaluate ~pawn_table pos =
+let evaluate_score ~pawn_table pos =
   let pawns = Pawns.probe pawn_table pos in
   let score = P.psq_score pos in
   let material =
@@ -163,13 +163,14 @@ let evaluate ~pawn_table pos =
     | BLACK -> Score.neg tempo
   in
   let score = Score.Infix.(score + Score.mk material material + tempo_score) in
-  let score =
-    Score.Infix.(
-      score
-      + Pawns.score pawns
-      + evaluate_pieces pos Types.WHITE (Pawns.attacks pawns Types.BLACK)
-      - evaluate_pieces pos Types.BLACK (Pawns.attacks pawns Types.WHITE))
-  in
-  let score = interpolate score (Material.game_phase pos) Material.scale_factor_normal in
-  score
+  Score.Infix.(
+    score
+    + Pawns.score pawns
+    + evaluate_pieces pos Types.WHITE (Pawns.attacks pawns Types.BLACK)
+    - evaluate_pieces pos Types.BLACK (Pawns.attacks pawns Types.WHITE))
+;;
+
+let evaluate ~pawn_table pos =
+  let score = evaluate_score ~pawn_table pos in
+  interpolate score (Material.game_phase pos) Material.scale_factor_normal
 ;;
