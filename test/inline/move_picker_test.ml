@@ -4,6 +4,20 @@ module P = Position.Position
 module M = Movegen.MoveGen
 module T = Types.Types
 
+let%test_unit "quiescence selects safe direct checks" =
+  let checks fen =
+    P.from_fen fen
+    |> Stdlib.Result.get_ok
+    |> Move_picker.qsearch_checks
+    |> List.map ~f:T.show_move
+  in
+  let queen = checks "7k/5Q2/8/8/8/8/8/K7 w - - 0 1" in
+  assert (List.mem queen "f7f8" ~equal:String.equal);
+  assert (not (List.mem queen "f7g7" ~equal:String.equal));
+  let discovery = checks "4k3/8/8/8/8/8/4N3/K3R3 w - - 0 1" in
+  assert (not (List.mem discovery "e2c3" ~equal:String.equal))
+;;
+
 let%test_unit "a hash move that is also a killer is searched first and only once" =
   let pos = P.from_start_pos in
   let hash = T.mk_move T.E4 T.E2 in

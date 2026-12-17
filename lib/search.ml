@@ -8,6 +8,7 @@ module Eval = Evaluation
 
 let null_move_reduction = 3
 let qsearch_check_depth = 1
+let qsearch_quiet_check_plies = 2
 let qsearch_delta_margin = T.queen_value + T.pawn_value
 let qsearch_see_threshold = T.pawn_value
 let lmr_depth_threshold = 3
@@ -180,7 +181,16 @@ let pv_from_tt (pos : P.t) tt max_len =
   loop pos [] max_len
 ;;
 
-let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~include_checks ~check_depth =
+let rec qsearch
+          pos
+          alpha
+          beta
+          is_white
+          ply
+          ~(stats : stats)
+          ~quiet_check_plies
+          ~check_depth
+  =
   stats.qnodes <- stats.qnodes + 1;
   if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
@@ -201,7 +211,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~include_checks ~ch
                (not is_white)
                (ply + 1)
                ~stats
-               ~include_checks:false
+               ~quiet_check_plies:(quiet_check_plies - 1)
                ~check_depth
           in
           if score >= beta
@@ -234,7 +244,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~include_checks ~ch
           Move_picker.qsearch_captures pos ~see_threshold:qsearch_see_threshold
           |> search_moves ~check_depth:qsearch_check_depth alpha
         in
-        if alpha >= beta || not include_checks
+        if alpha >= beta || quiet_check_plies <= 0
         then alpha
         else
           search_moves
@@ -512,7 +522,7 @@ let rec pv_search
           is_white
           ply
           ~stats
-          ~include_checks:true
+          ~quiet_check_plies:qsearch_quiet_check_plies
           ~check_depth:qsearch_check_depth
       else if
         (not is_in_check)
