@@ -229,13 +229,18 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~include_checks ~ch
       then beta
       else if stand_pat + qsearch_delta_margin <= alpha
       then alpha
-      else
-        (* Quiet checks at the first qsearch ply only: a null-move search that
-           lands directly in qsearch is otherwise blind to mating threats
-           delivered by quiet moves, so the side to move can stand pat its way
-           past a forced mate (zugzwang-style positions). *)
-        Move_picker.qsearch_moves pos ~see_threshold:qsearch_see_threshold ~include_checks
-        |> search_moves ~check_depth:qsearch_check_depth alpha))
+      else (
+        let alpha =
+          Move_picker.qsearch_captures pos ~see_threshold:qsearch_see_threshold
+          |> search_moves ~check_depth:qsearch_check_depth alpha
+        in
+        if alpha >= beta || not include_checks
+        then alpha
+        else
+          search_moves
+            ~check_depth:qsearch_check_depth
+            alpha
+            (Move_picker.qsearch_checks pos))))
 ;;
 
 let rec pv_search
