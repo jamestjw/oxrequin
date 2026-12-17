@@ -26,4 +26,4 @@ sudo install -m 0644 "$install_dir/deploy/oxrequin.service" /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo docker compose -f "$install_dir/deploy/compose.yaml" pull
 sudo systemctl enable --now oxrequin.service
-printf '%s\n' "OxRequin is installed and enabled. Use $install_dir/deploy/update.sh to pull main and restart with the latest image."
+printf '%s\n' "OxRequin is installed and enabled. Run 'sudo systemctl restart oxrequin' to pull and run the latest image."

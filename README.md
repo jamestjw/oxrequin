@@ -16,10 +16,10 @@ On a Linux host with Docker Engine, the Docker Compose plugin, Git, and systemd:
    checkout to `/opt/oxrequin`, pulls the prebuilt image, and enables the
    `oxrequin` systemd service to start at boot. No local image build is needed.
 
-To pull the latest `main` and restart the bot with the latest published image:
+To restart the bot and pull the latest published image:
 
 ```sh
-/opt/oxrequin/deploy/update.sh
+sudo systemctl restart oxrequin
 ```
 
 To stop and remove the systemd service without deleting the checkout or token:
