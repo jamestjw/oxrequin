@@ -4,6 +4,34 @@ OxRequin is a standalone OxCaml port of [Requin](https://github.com/jamestjw/req
 Positions are immutable board snapshots. The engine keeps search tables local
 to each search. Rook and bishop attack tables use unboxed `int64_u` arrays.
 
+## Run the Lichess bot with Docker and systemd
+
+On a Linux host with Docker Engine, the Docker Compose plugin, Git, and systemd:
+
+1. Clone this repository.
+2. Copy `deploy/config/config.example.yml` to `deploy/config/config.yml`.
+3. Copy `deploy/.env.example` to `deploy/.env` and set `LICHESS_BOT_TOKEN` to
+   your Lichess bot token.
+4. From the repository root, run `sh deploy/install.sh`. The script copies the
+   checkout to `/opt/oxrequin`, pulls the prebuilt image, and enables the
+   `oxrequin` systemd service to start at boot. No local image build is needed.
+
+To restart the bot and pull the latest published image:
+
+```sh
+sudo systemctl restart oxrequin
+```
+
+To stop and remove the systemd service without deleting the checkout or token:
+
+```sh
+sh /opt/oxrequin/deploy/uninstall.sh
+```
+
+Check the service with `sudo systemctl status oxrequin` and its logs with
+`sudo journalctl -u oxrequin -f`. The token stays in the untracked
+`deploy/.env`; do not commit or share it.
+
 ## Build and run
 
 With opam initialized, create the switch once. Skip `switch create` if you

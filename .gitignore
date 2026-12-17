@@ -6,3 +6,5 @@ analysis/
 !/.claude/skills/lichess-blunder-analysis/
 /.claude/skills/lichess-blunder-analysis/**
 !/.claude/skills/lichess-blunder-analysis/**
+deploy/.env
+deploy/config/config.yml

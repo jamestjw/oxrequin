@@ -1,0 +1,9 @@
+services:
+  oxrequin:
+    image: ghcr.io/jamestjw/oxrequin:latest
+    pull_policy: always
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./config:/config:ro
