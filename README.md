@@ -117,6 +117,8 @@ tail -1 games.jsonl
 
 - `depth` is the actual completed depth; `requested_depth` is the configured limit.
   Forced mates can finish before that limit.
+- `seldepth` is the deepest ply reached from the root, including quiescence
+  search. It counts actual plies, not depth reductions.
 - All counters are cumulative for the entire search, including earlier depths
   and failed aspiration-window attempts. `nodes = main_nodes + qnodes` counts
   function entries in main search and quiescence search.

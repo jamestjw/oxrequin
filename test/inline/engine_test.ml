@@ -145,6 +145,7 @@ let check_cumulative_infos infos =
   ignore
   @@ List.fold infos ~init:None ~f:(fun previous (info : S.info) ->
     [%test_result: int] info.nodes ~expect:(info.main_nodes + info.qnodes);
+    assert (info.seldepth >= 1 && info.seldepth <= T.max_ply);
     assert (Float.(info.elapsed > 0.));
     [%test_result: int]
       info.nps
@@ -158,6 +159,7 @@ let check_cumulative_infos infos =
        [%test_result: int] info.depth ~expect:(previous.depth + 1);
        assert (info.main_nodes > previous.main_nodes);
        assert (info.qnodes >= previous.qnodes);
+       assert (info.seldepth >= previous.seldepth);
        assert (Float.(info.elapsed >= previous.elapsed));
        assert (info.aspiration_retries >= previous.aspiration_retries);
        let retry_nodes = info.aspiration_nodes - previous.aspiration_nodes in

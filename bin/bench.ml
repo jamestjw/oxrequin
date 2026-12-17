@@ -146,8 +146,8 @@ let run_case { name; fen; depth } =
     let fh_depth = format_depth_counts info.fh_depth in
     Stdlib.Printf.printf
       "%s depth=%d requested_depth=%d rule50=%d best=%s score=%d nodes=%d main_nodes=%d \
-       qnodes=%d nps=%d lmr=%d lmr_re=%d aspiration_retries=%d aspiration_nodes=%d \
-       time=%.6f\n"
+       qnodes=%d seldepth=%d nps=%d lmr=%d lmr_re=%d aspiration_retries=%d \
+       aspiration_nodes=%d time=%.6f\n"
       name
       info.depth
       depth
@@ -157,6 +157,7 @@ let run_case { name; fen; depth } =
       info.nodes
       info.main_nodes
       info.qnodes
+      info.seldepth
       (Int.of_float (Float.of_int info.nodes /. elapsed))
       info.lmr
       info.lmr_re

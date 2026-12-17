@@ -70,6 +70,7 @@ end
 type stats =
   { mutable nodes : int
   ; mutable qnodes : int
+  ; mutable seldepth : int
   ; mutable cutoffs : int
   ; mutable tt_probes : int
   ; mutable tt_hits : int
@@ -96,6 +97,7 @@ type info =
   ; nodes : int
   ; main_nodes : int
   ; qnodes : int
+  ; seldepth : int
   ; elapsed : float (* CPU seconds since search entry, including setup. *)
   ; nps : int
   ; aspiration_retries : int
@@ -149,6 +151,7 @@ let record_search_fail_high stats stage idx remaining_depth =
 let mk_stats ?(stop = Stop.unlimited ()) () =
   { nodes = 0
   ; qnodes = 0
+  ; seldepth = 0
   ; cutoffs = 0
   ; tt_probes = 0
   ; tt_hits = 0
@@ -179,6 +182,7 @@ let pv_from_tt (pos : P.t) tt max_len =
 
 let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~include_checks ~check_depth =
   stats.qnodes <- stats.qnodes + 1;
+  if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
   (* The in-check branch below recurses through quiet evasions, so repetition
      and 50-move draws are reachable inside qsearch and must be scored. *)
@@ -251,6 +255,7 @@ let rec pv_search
           ~history_tbl
   =
   stats.nodes <- stats.nodes + 1;
+  if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
   (* Mate scores are ply-relative (distance to mate). We normalize when storing
      so TT entries remain comparable across different search plies, and restore
@@ -665,6 +670,7 @@ let get_best_move
           ; nodes = total_nodes
           ; main_nodes = stats.nodes
           ; qnodes = stats.qnodes
+          ; seldepth = stats.seldepth
           ; elapsed
           ; nps
           ; aspiration_retries = !aspiration_retries
