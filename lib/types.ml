@@ -737,13 +737,6 @@ module SquareCmp = struct
   type t = Types.square
 end
 
-module PieceCmp = struct
-  include
-    (val Comparator.make ~compare:Types.compare_piece ~sexp_of_t:Types.sexp_of_piece)
-
-  type t = Types.piece
-end
-
 module ColourCmp = struct
   include
     (val Comparator.make ~compare:Types.compare_colour ~sexp_of_t:Types.sexp_of_colour)

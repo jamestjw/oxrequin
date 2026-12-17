@@ -49,6 +49,15 @@ let%test_unit "promotion hashes match a freshly loaded position" =
   assert (P.is_empty pos T.A8)
 ;;
 
+let%test_unit "promotion capture updates material counts for both sides" =
+  let parent = position "r3k2r/1P6/8/8/8/8/6P1/3QK3 w - - 0 1" in
+  let move = T.mk_move ~move_type:T.PROMOTION ~ppt:(Some T.QUEEN) T.A8 T.B7 in
+  let child = P.do_move' parent move in
+  let expected = position "Q3k2r/8/8/8/8/8/6P1/3QK3 b - - 0 1" in
+  [%test_result: int64] (P.material_key child) ~expect:(P.material_key expected);
+  [%test_result: int] (Evaluation.evaluate child) ~expect:(Evaluation.evaluate expected)
+;;
+
 let%test_unit "zero is a valid transposition key" =
   let table = TT.mk () in
   assert (Option.is_none (TT.probe table 0L));

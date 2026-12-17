@@ -94,7 +94,6 @@ module Position = struct
     { board : string
     ; by_type_bb : by_type
     ; by_colour_bb : by_colour
-    ; piece_count : int Map.M(PieceCmp).t
     ; (* Every square potentially contains a piece that is involved in
        some castling right. The int is the bitwise-or of all the
        involved castling rights. This means that when a piece on that
@@ -152,11 +151,8 @@ module Position = struct
   let moved_piece pos m = piece_on pos @@ Types.move_src m
   let moved_piece_exn pos m = moved_piece pos m |> Stdlib.Option.get
   let pieces_of_pt { by_type_bb; _ } pt = by_type by_type_bb pt
-
-  let pieces_of_pts pos pts =
-    List.fold ~init:BB.empty ~f:(fun acc pt -> BB.bb_or acc @@ pieces_of_pt pos pt) pts
-  ;;
-
+  let rook_sliders pos = BB.bb_or pos.by_type_bb.rooks pos.by_type_bb.queens
+  let bishop_sliders pos = BB.bb_or pos.by_type_bb.bishops pos.by_type_bb.queens
   let pieces_of_colour { by_colour_bb; _ } colour = by_colour by_colour_bb colour
 
   (* Get all pieces *)
@@ -168,21 +164,15 @@ module Position = struct
     BB.bb_and (pieces_of_colour pos colour) (pieces_of_pt pos pt)
   ;;
 
-  let pieces_of_colour_and_pts pos colour pts =
-    BB.bb_and (pieces_of_colour pos colour) (pieces_of_pts pos pts)
-  ;;
-
-  let count_by_piece { piece_count; _ } piece =
-    Map.find piece_count piece |> Stdlib.Option.value ~default:0
-  ;;
-
   let count_by_colour_and_pt pos colour pt =
-    count_by_piece pos @@ Types.mk_piece colour pt
+    BB.popcount (pieces_of_colour_and_pt pos colour pt)
   ;;
 
-  let count_by_pt pos pt =
-    count_by_colour_and_pt pos Types.WHITE pt + count_by_colour_and_pt pos Types.BLACK pt
+  let count_by_piece pos piece =
+    count_by_colour_and_pt pos (Types.color_of_piece piece) (Types.type_of_piece piece)
   ;;
+
+  let count_by_pt pos pt = BB.popcount (pieces_of_pt pos pt)
 
   (* When there is only one of this piece on the board, get its square. *)
   let square_of_pt_and_colour pos pt colour =
@@ -340,20 +330,14 @@ module Position = struct
       board
       (Types.square_to_enum sq)
       (Char.of_int_exn (Types.piece_to_enum piece));
-    let piece_count =
-      Map.update pos.piece_count piece ~f:(Option.value_map ~default:1 ~f:Int.succ)
-    in
-    update_board { pos with piece_count } piece (BB.square_bb sq) board
+    update_board pos piece (BB.square_bb sq) board
   ;;
 
   let remove_piece pos sq =
     let piece = piece_on_exn pos sq in
     let board = Bytes.of_string pos.board in
     Bytes.set board (Types.square_to_enum sq) '\255';
-    let piece_count =
-      Map.update pos.piece_count piece ~f:(fun c -> Int.pred (Option.value_exn c))
-    in
-    update_board { pos with piece_count } piece (BB.square_bb sq) board
+    update_board pos piece (BB.square_bb sq) board
   ;;
 
   let move_piece pos src dst =
@@ -558,10 +542,7 @@ module Position = struct
    * in check and the slider pieces of color ~c pinning pieces of color c to the
    * king.
   *)
-  let update_slider_blockers
-        ({ st = { blockers_for_king; pinners; _ } as st; _ } as pos)
-        c
-    =
+  let slider_blockers pos c =
     let other_c = Types.other_colour c in
     let king_sq = square_of_pt_and_colour pos Types.KING c in
     let our_pieces = pieces_of_colour pos c in
@@ -569,9 +550,8 @@ module Position = struct
        not in the way. *)
     let snipers =
       BB.Infix.(
-        ((BB.attacks_bb Types.ROOK king_sq & pieces_of_pts pos [ Types.QUEEN; Types.ROOK ])
-         || (BB.attacks_bb Types.BISHOP king_sq
-             & pieces_of_pts pos [ Types.QUEEN; Types.BISHOP ]))
+        ((BB.attacks_bb Types.ROOK king_sq & rook_sliders pos)
+         || (BB.attacks_bb Types.BISHOP king_sq & bishop_sliders pos))
         & pieces_of_colour pos other_c)
     in
     let occupancy = BB.bb_xor (pieces pos) snipers in
@@ -600,16 +580,15 @@ module Position = struct
         do_snipers others blockers pinners)
       else blockers, pinners
     in
-    let blockers_bb, pinners_bb = do_snipers snipers BB.empty BB.empty in
-    let blockers_for_king = set_colour blockers_for_king c blockers_bb in
-    let pinners = set_colour pinners other_c pinners_bb in
-    { pos with st = { st with blockers_for_king; pinners } }
+    do_snipers snipers BB.empty BB.empty
   ;;
 
   (* Sets king attacks to detect if a move gives check *)
   let set_check_info ({ side_to_move; _ } as pos) =
-    let pos = update_slider_blockers pos Types.WHITE in
-    let pos = update_slider_blockers pos Types.BLACK in
+    let white_blockers, black_pinners = slider_blockers pos Types.WHITE in
+    let black_blockers, white_pinners = slider_blockers pos Types.BLACK in
+    let blockers_for_king = { white = white_blockers; black = black_blockers } in
+    let pinners = { white = white_pinners; black = black_pinners } in
     let enemy_colour = Types.other_colour side_to_move in
     (* Get square of opponent's king *)
     let king_sq = square_of_pt_and_colour pos Types.KING enemy_colour in
@@ -626,13 +605,12 @@ module Position = struct
       ; kings = BB.empty
       }
     in
-    { pos with st = { pos.st with check_squares } }
+    { pos with st = { pos.st with blockers_for_king; pinners; check_squares } }
   ;;
 
   let attackers_to_occupied pos sq occupied =
     let pieces_of_colour_and_pt = pieces_of_colour_and_pt pos in
     let pieces_of_pt = pieces_of_pt pos in
-    let pieces_of_pts = pieces_of_pts pos in
     BB.pawn_attacks_bb_from_sq Types.BLACK sq
     |> BB.bb_and (pieces_of_colour_and_pt Types.WHITE Types.PAWN)
     |> BB.bb_or
@@ -640,11 +618,10 @@ module Position = struct
           |> BB.bb_and (pieces_of_colour_and_pt Types.BLACK Types.PAWN))
     |> BB.bb_or (BB.attacks_bb Types.KNIGHT sq |> BB.bb_and (pieces_of_pt Types.KNIGHT))
     |> BB.bb_or
-         (BB.attacks_bb_occupied Types.ROOK sq occupied
-          |> BB.bb_and (pieces_of_pts [ Types.ROOK; Types.QUEEN ]))
+         (BB.attacks_bb_occupied Types.ROOK sq occupied |> BB.bb_and (rook_sliders pos))
     |> BB.bb_or
          (BB.attacks_bb_occupied Types.BISHOP sq occupied
-          |> BB.bb_and (pieces_of_pts [ Types.BISHOP; Types.QUEEN ]))
+          |> BB.bb_and (bishop_sliders pos))
     |> BB.bb_or (BB.attacks_bb Types.KING sq |> BB.bb_and (pieces_of_pt Types.KING))
   ;;
 
@@ -726,7 +703,7 @@ module Position = struct
         ~init:UInt64.zero
         ~f:(fun mk pc ->
           let piece_enum = Types.piece_to_enum pc in
-          let cnt = Map.find pos.piece_count pc |> Stdlib.Option.value ~default:0 in
+          let cnt = count_by_piece pos pc in
           List.fold
             ~init:mk
             ~f:(fun mk cnt ->
@@ -787,11 +764,12 @@ module Position = struct
       (* Test that the king is not in ray of an enemy slider. *)
       BB.bb_is_empty
         (BB.attacks_bb_occupied Types.ROOK king_sq occupied
-         |> BB.bb_and (pieces_of_colour_and_pts pos them [ Types.QUEEN; Types.ROOK ]))
+         |> BB.bb_and (rook_sliders pos)
+         |> BB.bb_and (pieces_of_colour pos them))
       && BB.bb_is_empty
            (BB.attacks_bb_occupied Types.BISHOP king_sq occupied
-            |> BB.bb_and (pieces_of_colour_and_pts pos them [ Types.QUEEN; Types.BISHOP ])
-           ))
+            |> BB.bb_and (bishop_sliders pos)
+            |> BB.bb_and (pieces_of_colour pos them)))
     else if Types.equal_move_type (Types.get_move_type m) Types.CASTLING
     then (
       (* Castling moves generation does not check if the castling path is clear of
@@ -1033,10 +1011,11 @@ module Position = struct
           in
           BB.bb_or
             (BB.attacks_bb_occupied Types.ROOK their_king_sq b
-             |> BB.bb_and (pieces_of_colour_and_pts pos us [ Types.QUEEN; Types.ROOK ]))
+             |> BB.bb_and (rook_sliders pos)
+             |> BB.bb_and (pieces_of_colour pos us))
             (BB.attacks_bb_occupied Types.BISHOP their_king_sq b
-             |> BB.bb_and (pieces_of_colour_and_pts pos us [ Types.QUEEN; Types.BISHOP ])
-            )
+             |> BB.bb_and (bishop_sliders pos)
+             |> BB.bb_and (pieces_of_colour pos us))
           |> BB.bb_not_zero
         | Types.CASTLING ->
           (* We have the KING on the src sq and the ROOK on the dst sq,
@@ -1055,7 +1034,7 @@ module Position = struct
   (* Performs some consistency checks for the position object
      and raise an assert if something wrong is detected.
      This is meant to be helpful when debugging. *)
-  let pos_is_ok ({ side_to_move; piece_count; board; castling_rights_mask; _ } as pos) =
+  let pos_is_ok ({ side_to_move; board; castling_rights_mask; _ } as pos) =
     let fast = true in
     let them = Types.other_colour side_to_move in
     (* Check that kings are where they should be *)
@@ -1074,8 +1053,8 @@ module Position = struct
     then true
     else (
       (* Check king count *)
-      assert (Option.equal ( = ) (Map.find piece_count Types.W_KING) (Some 1));
-      assert (Option.equal ( = ) (Map.find piece_count Types.B_KING) (Some 1));
+      assert (count_by_piece pos Types.W_KING = 1);
+      assert (count_by_piece pos Types.B_KING = 1);
       (* It musn't be the case that the king of the opposing player is under
          attack on our turn. *)
       assert (
@@ -1087,8 +1066,8 @@ module Position = struct
         pieces_of_pt pos Types.PAWN
         |> BB.bb_and (BB.bb_or BB.rank_1 BB.rank_8)
         |> BB.bb_is_empty);
-      assert (Map.find piece_count Types.W_PAWN |> Stdlib.Option.value ~default:0 <= 8);
-      assert (Map.find piece_count Types.B_PAWN |> Stdlib.Option.value ~default:0 <= 8);
+      assert (count_by_piece pos Types.W_PAWN <= 8);
+      assert (count_by_piece pos Types.B_PAWN <= 8);
       (* Check bitboards*)
 
       (* Pieces of both colours do not overlap *)
@@ -1113,15 +1092,6 @@ module Position = struct
               pieces_of_pt pos pt1 |> BB.bb_and (pieces_of_pt pos pt2) |> BB.bb_is_empty));
       (* Check piece counts *)
       List.iter Types.all_pieces ~f:(fun pc ->
-        (* Check that piece counts are tracking the bitboards *)
-        assert (
-          count_by_piece pos pc
-          = BB.popcount
-            @@ pieces_of_colour_and_pt
-                 pos
-                 (Types.color_of_piece pc)
-                 (Types.type_of_piece pc));
-        (* Check that piece counts are tracking what's on the board *)
         assert (
           String.count board ~f:(fun ch -> Char.to_int ch = Types.piece_to_enum pc)
           = count_by_piece pos pc));
@@ -1363,7 +1333,7 @@ module Position = struct
             material_key =
               UInt64.logxor new_st.material_key
               @@ Utils.matrix_get zobrist_data.psq (Types.piece_to_enum captured_piece)
-              @@ Utils.map_find pos.piece_count captured_piece ~default:0
+              @@ count_by_piece pos captured_piece
           } )
       | None -> pos, key, new_st
     in
@@ -1465,9 +1435,7 @@ module Position = struct
                        promote_to
                        (count_by_piece pos promote_to - 1)
                   |> UInt64.logxor
-                     @@ get_zobrist_psq_with_count
-                          piece
-                          (Map.find_exn pos.piece_count piece)
+                     @@ get_zobrist_psq_with_count piece (count_by_piece pos piece)
               } ))
           else pos, key, new_st
         in
@@ -1698,7 +1666,7 @@ module Position = struct
                 BB.bb_or
                   attackers
                   (BB.attacks_bb_occupied Types.BISHOP dst occupied
-                   |> BB.bb_and @@ pieces_of_pts pos [ Types.QUEEN; Types.BISHOP ])
+                   |> BB.bb_and (bishop_sliders pos))
               in
               helper stm attackers occupied swap res))
           else if BB.bb_not_zero knight_attackers
@@ -1722,7 +1690,7 @@ module Position = struct
                 BB.bb_or
                   attackers
                   (BB.attacks_bb_occupied Types.BISHOP dst occupied
-                   |> BB.bb_and @@ pieces_of_pts pos [ Types.QUEEN; Types.BISHOP ])
+                   |> BB.bb_and (bishop_sliders pos))
               in
               helper stm attackers occupied swap res))
           else if BB.bb_not_zero rook_attackers
@@ -1736,7 +1704,7 @@ module Position = struct
                 BB.bb_or
                   attackers
                   (BB.attacks_bb_occupied Types.ROOK dst occupied
-                   |> BB.bb_and @@ pieces_of_pts pos [ Types.QUEEN; Types.ROOK ])
+                   |> BB.bb_and (rook_sliders pos))
               in
               helper stm attackers occupied swap res))
           else if BB.bb_not_zero queen_attackers
@@ -1750,10 +1718,10 @@ module Position = struct
                 BB.bb_or
                   attackers
                   (BB.attacks_bb_occupied Types.ROOK dst occupied
-                   |> BB.bb_and @@ pieces_of_pts pos [ Types.QUEEN; Types.ROOK ])
+                   |> BB.bb_and (rook_sliders pos))
                 |> BB.bb_or
                      (BB.attacks_bb_occupied Types.BISHOP dst occupied
-                      |> BB.bb_and @@ pieces_of_pts pos [ Types.QUEEN; Types.BISHOP ])
+                      |> BB.bb_and (bishop_sliders pos))
               in
               helper stm attackers occupied swap res))
           else if
@@ -1902,7 +1870,6 @@ module Position = struct
     { board = String.make 64 '\255'
     ; by_type_bb = no_pieces
     ; by_colour_bb = no_colours
-    ; piece_count = Map.empty (module PieceCmp)
     ; castling_rights_mask = Map.empty (module SquareCmp)
     ; castling_rook_square = Map.empty (module CastlingRightCmp)
     ; castling_path = Map.empty (module CastlingRightCmp)
