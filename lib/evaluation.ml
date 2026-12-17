@@ -101,17 +101,6 @@ let mobility_bonus =
   |> Array.of_list
 ;;
 
-(* Returns a static, purely materialistic evaluation of the position from
-  the point of view of the given color. It can be divided by PawnValue to get
-  an approximation of the material advantage on the board in terms of pawns. *)
-let simple_eval pos color =
-  let them = Types.other_colour color in
-  (Types.pawn_value
-   * (P.count_by_colour_and_pt pos color Types.PAWN
-      - P.count_by_colour_and_pt pos them Types.PAWN))
-  + (P.non_pawn_material_for_colour pos color - P.non_pawn_material_for_colour pos them)
-;;
-
 (*
    * interpolate() interpolates between a middle game and an endgame score,
  * based on game phase. It also scales the return value by a ScaleFactor array.
@@ -137,11 +126,7 @@ let threatened_by_pawn_penalty =
   List.map ~f:(Utils.uncurry Score.mk) data |> Array.of_list
 ;;
 
-let evaluate_pieces pos us =
-  let them = Types.other_colour us in
-  let enemy_pawns =
-    BB.pawn_attacks_bb them (P.pieces_of_colour_and_pt pos them Types.PAWN)
-  in
+let evaluate_pieces pos us enemy_pawns =
   let mobility_area = BB.bb_not (BB.bb_or enemy_pawns (P.pieces_of_colour pos us)) in
   let occupied = P.pieces pos in
   let queens = P.pieces_of_colour_and_pt pos us Types.QUEEN in
@@ -165,18 +150,29 @@ let evaluate_pieces pos us =
   add_piece_type score Types.QUEEN occupied
 ;;
 
-let evaluate pos =
+let evaluate ?pawn_table pos =
+  let pawns =
+    match pawn_table with
+    | None -> Pawns.evaluate pos
+    | Some table -> Pawns.probe table pos
+  in
   let score = P.psq_score pos in
-  let simple_eval = simple_eval pos Types.WHITE in
+  let material =
+    P.non_pawn_material_for_colour pos Types.WHITE
+    - P.non_pawn_material_for_colour pos Types.BLACK
+  in
   let tempo_score =
     match P.side_to_move pos with
     | WHITE -> tempo
     | BLACK -> Score.neg tempo
   in
-  let score = Score.Infix.(score + Score.mk simple_eval simple_eval + tempo_score) in
+  let score = Score.Infix.(score + Score.mk material material + tempo_score) in
   let score =
     Score.Infix.(
-      score + evaluate_pieces pos Types.WHITE - evaluate_pieces pos Types.BLACK)
+      score
+      + Score.mk pawns.#mg pawns.#eg
+      + evaluate_pieces pos Types.WHITE (BB.box pawns.#black_attacks)
+      - evaluate_pieces pos Types.BLACK (BB.box pawns.#white_attacks))
   in
   let score = interpolate score (Material.game_phase pos) Material.scale_factor_normal in
   score

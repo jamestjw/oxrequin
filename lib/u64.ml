@@ -20,6 +20,9 @@ module UInt64 = struct
 
   type t = int64
 
+  external box : int64_u -> t = "%box_int64"
+  external unbox : t -> int64_u = "%unbox_int64"
+
   let zero = 0L
   let one = 1L
   let max_int = -1L
