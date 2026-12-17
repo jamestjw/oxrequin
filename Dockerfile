@@ -14,7 +14,7 @@ RUN opam exec --switch=5.4.0+ox -- dune build @install --profile=release
 
 FROM golang:1.25-bookworm AS bot-builder
 
-ARG GOLICHESS_REF=a1762699b947435f8ea4daa3e93319d342612a1a
+ARG GOLICHESS_REF=e307666d1289d1e546539a79392d572af7a24fd2
 RUN CGO_ENABLED=0 go install "github.com/jamestjw/golichess@${GOLICHESS_REF}"
 
 FROM debian:bookworm-slim
