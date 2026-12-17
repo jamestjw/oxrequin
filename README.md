@@ -62,6 +62,14 @@ opam exec -- dune exec --profile release bin/bench.exe
 
 See [Search performance](SEARCH_PERF.md) for experiments and how to compare builds.
 
+Run paired games between two release engines with `uv` and Python 3.10 or
+later:
+
+```sh
+uv run --with chess==1.11.2 bin/selfplay.py baseline.exe candidate.exe --depth 8 > games.jsonl
+tail -1 games.jsonl
+```
+
 - `depth` is the actual completed depth; `requested_depth` is the configured limit.
   Forced mates can finish before that limit.
 - All counters are cumulative for the entire search, including earlier depths

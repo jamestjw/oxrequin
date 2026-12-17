@@ -102,9 +102,9 @@ python3 bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe 
 python3 bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/rule50" --rule50
 ```
 
-The script runs six pairs and swaps the order after each pair. It writes raw
-output to a new directory and stops if any position's result or node count
-changes. Use it for changes that preserve the search tree.
+The script runs six pairs and swaps the run order after each pair. It saves
+each run's output in a new directory. It stops if a position's result or node
+count changes. Use it when a change should preserve the search tree.
 
 - Run tests in the development profile so assertions execute. Use release
   binaries for timing. Profile in a separate run.
@@ -130,31 +130,30 @@ cp _build/default/bin/main.exe "$baseline/main.exe"
 ```
 
 After the change, build the candidate with the same compiler and profile.
-Run both engines with Python 3.10 or later and the `chess` package:
+Run both engines with Python 3.10 or later and `uv`:
 
 ```sh
 opam exec -- dune build --profile release bin/main.exe
-python3 -m venv "$baseline/venv"
-"$baseline/venv/bin/pip" install chess==1.11.2
-"$baseline/venv/bin/python" bin/selfplay.py "$baseline/main.exe" _build/default/bin/main.exe --depth 8 > games.jsonl
+uv run --with chess==1.11.2 bin/selfplay.py "$baseline/main.exe" _build/default/bin/main.exe --depth 8 > games.jsonl
 tail -1 games.jsonl
 ```
 
 The candidate plays both colors in each of [24 openings](bin/openings.txt).
-The default and minimum depth is 8. Only a mate score can end a search
-early. Each game records its moves, completed depths, and candidate score.
-The runner claims available draws and stops with an error if a game
-has no result after 300 plies.
-Use this as a quick check. Fixed depth gives a slower evaluation more time.
-Confirm promising changes with fresh openings and equal clocks before
-drawing conclusions about strength.
+The default depth is 8, and you cannot set a lower depth. A mate score can
+end a search before the requested depth. Each game records its moves,
+completed depths, and the candidate's score.
+The runner claims available draws. It stops with an error if a game has no
+result after 300 plies.
+Treat these games as a first check. Fixed depth gives a slower evaluation
+more time. Test promising changes with new openings and equal clocks before
+you judge their strength.
 
 ## Earlier experiments worth remembering
 
-Against `simplify-engine` at `e2c9cd5`, computing piece counts and slider
-masks from bitboards, assembling check information once per move, and
-inlining the per-piece evaluation loop reduced median search CPU time.
-Six pairs of release runs on one Linux x86-64 core gave these results:
+Computing piece counts and slider masks from bitboards, assembling check
+information once per move, and inlining the per-piece evaluation loop reduced
+median search CPU time compared with `simplify-engine` at `e2c9cd5`.
+Six pairs of release runs on one Linux x86-64 core produced these results:
 
 | Suite | Baseline, ms (range) | Optimized, ms (range) |
 | --- | ---: | ---: |
