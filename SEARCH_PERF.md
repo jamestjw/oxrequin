@@ -14,9 +14,9 @@ verify. It does not predict speedups.
 
 ### 1. Defer sorting bad captures
 
-[`populate_capture_buckets`](lib/search.ml) sorts both capture lists before
+[`Move_picker.fold_until`](lib/move_picker.ml) sorts both capture lists before
 searching any good capture. Keep the bad captures in their original bucket
-order until `Stage_bad_captures`. Sort them only if the picker reaches that
+order until `Bad_captures`. Sort them only if the picker reaches that
 stage. Preserve the current order for equal scores.
 
 Count how many nonempty bad-capture buckets the search builds and how many it
@@ -25,7 +25,7 @@ and allocation across the suite.
 
 ### 2. Generate quiet moves directly
 
-[`generated_quiet_moves`](lib/search.ml) generates all legal moves and filters
+The [quiet stage](lib/move_picker.ml) generates all legal moves and filters
 out captures. Try [`MoveGen.QUIETS`](lib/movegen.ml) with the same legality
 checks used for generated captures. Keep the separate evasion path.
 
@@ -73,7 +73,7 @@ and replacing an entry without losing its saved move.
 
 ### 6. Reuse move-ordering storage per ply
 
-[`ordered_moves_by_score`](lib/search.ml) allocates scored pairs and lists.
+[`ordered_moves_by_score`](lib/move_picker.ml) allocates scored pairs and lists.
 If profiling still points here after the first two experiments, try a scratch
 buffer per active ply. Score each move once and select the next move on demand.
 Keep parent buffers intact during recursion, including quiescence search.

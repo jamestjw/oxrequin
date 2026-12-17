@@ -1,5 +1,3 @@
-(* Test if the engine is able to find some simple checkmates *)
-
 open Requin
 open Base
 open Types
@@ -13,22 +11,13 @@ let create_pos pieces side_to_move =
   let pos =
     List.fold pieces ~init:pos ~f:(fun pos (piece, sq) -> P.put_piece pos piece sq)
   in
-  let pos = P.set_state pos in
-  pos
+  P.set_state pos
 ;;
 
 let play_uci_moves pos moves =
-  List.fold moves ~init:pos ~f:(fun pos move_str ->
-    let legal_moves = M.generate_legal pos in
-    match
-      List.find legal_moves ~f:(fun move -> String.equal (T.show_move move) move_str)
-    with
-    | Some move -> P.do_move' pos move
-    | None ->
-      let legal_move_strs =
-        legal_moves |> List.map ~f:T.show_move |> String.concat ~sep:" "
-      in
-      Printf.failwithf "missing legal move %s; legal: %s" move_str legal_move_strs ())
+  match Uci.play_moves pos moves with
+  | Ok pos -> pos
+  | Error message -> failwith message
 ;;
 
 let%test_unit "qsearch scores stalemate before stand pat and depth limits" =
@@ -85,7 +74,7 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
       let pos = P.from_fen fen |> Stdlib.Result.get_ok in
       assert (not (P.is_in_check pos));
       let has_move = not (List.is_empty (M.generate_legal pos)) in
-      [%test_result: bool] (S.has_legal_non_check_move pos) ~expect:has_move;
+      [%test_result: bool] (M.has_legal_non_check_move pos) ~expect:has_move;
       (* An exhausted non-terminal node must retain its window bound rather
          than treating the absence of tactical moves as stalemate. *)
       let score =
@@ -104,12 +93,8 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
 
 let search_with_infos ?budget pos depth =
   let infos = ref [] in
-  let instrumentation =
-    { S.on_info = (fun info -> infos := info :: !infos)
-    ; on_pv = (fun (_ : S.pv_info) -> ())
-    }
-  in
-  let best_move = S.get_best_move ~instrumentation ?budget pos depth in
+  let on_info info = infos := info :: !infos in
+  let best_move = S.get_best_move ~on_info ?budget pos depth in
   best_move, List.rev !infos
 ;;
 
@@ -226,89 +211,69 @@ let%test_unit "depth_three_white_promotes" =
       [ T.W_KING, T.F1; T.B_KING, T.A8; T.W_ROOK, T.D2; T.W_PAWN, T.E7; T.B_ROOK, T.E8 ]
       T.WHITE
   in
-  let pos = P.set_state pos in
   let best_move = S.get_best_move pos 3 in
   assert (T.equal_move best_move @@ T.mk_move T.D8 T.D2)
 ;;
 
+let check_best_move fen ~depth ~expect =
+  let pos = P.from_fen fen |> Stdlib.Result.get_ok in
+  [%test_result: string] (T.show_move (S.get_best_move pos depth)) ~expect
+;;
+
 let%test_unit "white_checkmate_in_one" =
-  let pos =
-    P.from_fen "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
-  in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 1 in
-    assert (T.equal_move best_move @@ T.mk_move T.F7 T.H5)
+  check_best_move
+    "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
+    ~depth:1
+    ~expect:"h5f7"
 ;;
 
 let%test_unit "black_checkmate_in_one" =
-  let pos = P.from_fen "5rk1/NQp1q1pp/2B1p3/4P1p1/B1p2P2/N1P2R1K/B7/Q4nr1 b - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 1 in
-    assert (T.equal_move best_move @@ T.mk_move T.G4 T.G5)
+  check_best_move
+    "5rk1/NQp1q1pp/2B1p3/4P1p1/B1p2P2/N1P2R1K/B7/Q4nr1 b - - 0 1"
+    ~depth:1
+    ~expect:"g5g4"
 ;;
 
 let%test_unit "white_checkmate_in_two" =
-  let pos = P.from_fen "r1bq3r/ppp1nQ2/2kp1N2/2b3n1/4P3/8/P2N1PPP/1RR3K1 w - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 3 in
-    assert (T.equal_move best_move @@ T.mk_move T.D5 T.F7)
-;;
-
-let%test_unit "white_checkmate_in_two" =
-  let pos = P.from_fen "r1bq3r/ppp1nQ2/2kp1N2/2b3n1/4P3/8/P2N1PPP/1RR3K1 w - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 3 in
-    assert (T.equal_move best_move @@ T.mk_move T.D5 T.F7)
+  check_best_move
+    "r1bq3r/ppp1nQ2/2kp1N2/2b3n1/4P3/8/P2N1PPP/1RR3K1 w - - 0 1"
+    ~depth:3
+    ~expect:"f7d5"
 ;;
 
 let%test_unit "white_checkmate_in_two_v2" =
-  let pos = P.from_fen "8/2p2p2/1nR4p/4k2K/1N2p2N/3p1n2/3Q2b1/b4RB1 w - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 3 in
-    assert (T.equal_move best_move @@ T.mk_move T.E1 T.D2)
+  check_best_move
+    "8/2p2p2/1nR4p/4k2K/1N2p2N/3p1n2/3Q2b1/b4RB1 w - - 0 1"
+    ~depth:3
+    ~expect:"d2e1"
 ;;
 
 let%test_unit "black mate in two" =
-  let pos = P.from_fen "3r2k1/2P2p1p/4p1p1/8/3b1Q2/8/3p1RPP/3q1BK1 b - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 3 in
-    assert (T.equal_move best_move @@ T.mk_move T.F1 T.D1)
+  check_best_move
+    "3r2k1/2P2p1p/4p1p1/8/3b1Q2/8/3p1RPP/3q1BK1 b - - 0 1"
+    ~depth:3
+    ~expect:"d1f1"
 ;;
 
 let%test_unit "white mate in three (hard)" =
-  let pos = P.from_fen "7k/4K1pp/7N/8/8/8/8/B7 w - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 5 in
-    assert (T.equal_move best_move @@ T.mk_move T.F6 T.A1)
+  check_best_move "7k/4K1pp/7N/8/8/8/8/B7 w - - 0 1" ~depth:5 ~expect:"a1f6"
 ;;
 
 let%test_unit "black mate in three" =
-  let pos = P.from_fen "8/2b2r1P/2P4k/1pK3n1/1N1R1N2/nqp5/8/8 b - - 0 1" in
-  match pos with
-  | Error _ -> assert false
-  | Ok pos ->
-    let best_move = S.get_best_move pos 5 in
-    assert (T.equal_move best_move @@ T.mk_move T.F5 T.F7)
+  check_best_move
+    "8/2b2r1P/2P4k/1pK3n1/1N1R1N2/nqp5/8/8 b - - 0 1"
+    ~depth:5
+    ~expect:"f7f5"
 ;;
 
-let%test_unit "can search start position" =
+let%test_unit "completed depths report legal lines starting with the chosen move" =
   let pos = P.from_start_pos in
-  let _ = S.get_best_move pos 5 in
-  assert true
+  let best, infos = search_with_infos pos 5 in
+  List.iter infos ~f:(fun (info : S.info) ->
+    assert (not (List.is_empty info.pv));
+    ignore (play_uci_moves pos (List.map info.pv ~f:T.show_move) : P.t));
+  let final = List.last_exn infos in
+  assert (T.equal_move (List.hd_exn final.pv) best)
 ;;
 
 [@@@ocamlformat "disable"]
@@ -509,7 +474,9 @@ let%test_unit "capture_order_score prefers more valuable victims" =
   in
   let take_pawn = T.mk_move T.C5 T.E4 in
   let take_queen = T.mk_move T.F6 T.E4 in
-  assert (S.capture_order_score pos take_queen > S.capture_order_score pos take_pawn)
+  assert (
+    Move_picker.capture_order_score pos take_queen
+    > Move_picker.capture_order_score pos take_pawn)
 ;;
 
 let%test_unit "capture_order_score prefers cheaper attackers for the same victim" =
@@ -521,8 +488,8 @@ let%test_unit "capture_order_score prefers cheaper attackers for the same victim
   let pawn_takes_queen = T.mk_move T.D5 T.E4 in
   let queen_takes_queen = T.mk_move T.D5 T.A4 in
   assert (
-    S.capture_order_score pos pawn_takes_queen
-    > S.capture_order_score pos queen_takes_queen)
+    Move_picker.capture_order_score pos pawn_takes_queen
+    > Move_picker.capture_order_score pos queen_takes_queen)
 ;;
 
 let%test_unit "capture_order_score gives promotions an extra boost" =
@@ -533,7 +500,9 @@ let%test_unit "capture_order_score gives promotions an extra boost" =
   in
   let promote = T.mk_move ~move_type:T.PROMOTION ~ppt:(Some T.QUEEN) T.E8 T.E7 in
   let capture_pawn = T.mk_move T.D6 T.C4 in
-  assert (S.capture_order_score pos promote > S.capture_order_score pos capture_pawn)
+  assert (
+    Move_picker.capture_order_score pos promote
+    > Move_picker.capture_order_score pos capture_pawn)
 ;;
 
 let kiwipete =
