@@ -48,6 +48,7 @@ greeting:
   goodbye_spectators: "Thanks for watching!"
 matchmaking:
   allow_matchmaking: true
+  history_file: /data/matchmaking.json
   allow_during_games: false
   challenge_timeout: 15
   challenge_initial_time:
