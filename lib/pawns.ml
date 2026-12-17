@@ -6,12 +6,12 @@ module UInt64 = U64.UInt64
 
 let passed_bonus =
   [| Score.zero
-   ; Score.mk 2 4
-   ; Score.mk 4 8
-   ; Score.mk 8 16
-   ; Score.mk 14 32
-   ; Score.mk 24 60
-   ; Score.mk 40 104
+   ; Score.mk (-20) 48
+   ; Score.mk (-30) 40
+   ; Score.mk (-10) 78
+   ; Score.mk 76 126
+   ; Score.mk 223 166
+   ; Score.zero
    ; Score.zero
   |]
 ;;
@@ -46,9 +46,9 @@ let structure us ours ~theirs ~attacks ~enemy_attacks =
   }
 ;;
 
-let isolated_score = Score.zero
-let backward_score = Score.zero
-let connected_score = Score.zero
+let isolated_score = Score.mk (-24) (-35)
+let backward_score = Score.mk (-30) (-39)
+let connected_score = Score.mk 22 13
 
 let structure_score pawns =
   let term mask (weight : Score.t) =
