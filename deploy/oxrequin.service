@@ -5,11 +5,12 @@ After=docker.service network-online.target
 Wants=network-online.target
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=simple
 WorkingDirectory=/opt/oxrequin/deploy
-ExecStart=/usr/bin/docker compose up -d
+ExecStart=/usr/bin/docker compose up --no-log-prefix --no-color
 ExecStop=/usr/bin/docker compose down
+Restart=always
+RestartSec=10
 TimeoutStartSec=0
 
 [Install]
