@@ -14,11 +14,14 @@ jobs:
         include:
           - platform: linux/amd64
             architecture: amd64
+            cache: buildcache-amd64
             runner: ubuntu-22.04
           - platform: linux/arm64
             architecture: arm64
+            cache: buildcache
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -47,12 +50,13 @@ jobs:
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }}-${{ matrix.architecture }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-${{ matrix.architecture }}
-          cache-to: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-${{ matrix.architecture }},mode=max
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:${{ matrix.cache }}
+          cache-to: type=registry,ref=ghcr.io/${{ github.repository }}:${{ matrix.cache }},mode=max
 
   publish:
     needs: build
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
