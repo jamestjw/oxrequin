@@ -14,7 +14,9 @@ On a Linux host with Docker Engine, the Docker Compose plugin, Git, and systemd:
    your Lichess bot token.
 4. From the repository root, run `sh deploy/install.sh`. The script copies the
    checkout to `/opt/oxrequin`, pulls the prebuilt image, and enables the
-   `oxrequin` systemd service to start at boot. No local image build is needed.
+   `oxrequin` systemd service to start at boot. It stores matchmaking history
+   in `/opt/oxrequin/data`, which survives container restarts. No local image
+   build is needed.
 
 To restart the bot and pull the latest published image:
 
@@ -31,6 +33,11 @@ sh /opt/oxrequin/deploy/uninstall.sh
 Check the service with `sudo systemctl status oxrequin` and its logs with
 `sudo journalctl -u oxrequin -f`. The token stays in the untracked
 `deploy/.env`; do not commit or share it.
+
+For an existing installation, add `history_file: /data/matchmaking.json` under
+`matchmaking` in `deploy/config/config.yml`, then pull the latest `main` and run
+`sh deploy/install.sh` again. The installer creates the persistent data
+directory at `/opt/oxrequin/data`.
 
 ## Build and run
 

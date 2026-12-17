@@ -20,10 +20,12 @@ fi
 
 sudo install -d -m 0755 "$install_dir"
 sudo cp -a "$repo_dir/." "$install_dir/"
+sudo install -d -m 0755 "$install_dir/data"
 sudo chmod 0600 "$install_dir/deploy/.env"
 sudo chmod 0600 "$install_dir/deploy/config/config.yml"
 sudo install -m 0644 "$install_dir/deploy/oxrequin.service" /etc/systemd/system/oxrequin.service
 sudo systemctl daemon-reload
 sudo docker compose -f "$install_dir/deploy/compose.yaml" pull
-sudo systemctl enable --now oxrequin.service
+sudo systemctl enable oxrequin.service
+sudo systemctl restart oxrequin.service
 printf '%s\n' "OxRequin is installed and enabled. Run 'sudo systemctl restart oxrequin' to pull and run the latest image."
