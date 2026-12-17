@@ -24,6 +24,8 @@ open Utils
 module Bitboard : sig
   type t
 
+  val box : int64_u -> t
+  val unbox : t -> int64_u
   val show : t -> string
   val sexp_of_t : t -> Sexp.t
   val compare : t -> t -> int
@@ -64,6 +66,7 @@ module Bitboard : sig
   val file_bb : Types.file -> t
   val file_bb_of_sq : Types.square -> t
   val shift : t -> Types.direction -> t
+  val fill_files : Types.colour -> t -> t
 
   (* bb contains the positions of all pawns of the given color *)
   val pawn_attacks_bb : Types.colour -> t -> t
@@ -120,6 +123,9 @@ module Bitboard : sig
     with type t := t
 end = struct
   type t = UInt64.t
+
+  let box = UInt64.box
+  let unbox = UInt64.unbox
 
   let sexp_of_t t = Sexp.Atom (UInt64.to_string t)
   let compare = UInt64.compare
@@ -210,6 +216,17 @@ end = struct
     | Types.NORTH_WEST ->
       (*  (bb & ~file_A) << 7 *)
       UInt64.logand bb @@ UInt64.lognot file_A |> Fn.flip UInt64.shift_left 7
+  ;;
+
+  let fill_files colour bb =
+    let shift =
+      match colour with
+      | Types.WHITE -> UInt64.shift_left
+      | Types.BLACK -> UInt64.shift_right
+    in
+    let bb = bb_or bb (shift bb 8) in
+    let bb = bb_or bb (shift bb 16) in
+    bb_or bb (shift bb 32)
   ;;
 
   let lsb bb = UInt64.logand bb (Stdlib.Int64.neg bb)
