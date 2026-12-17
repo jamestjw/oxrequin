@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: first-local-day
+expected_outcome: |
+  Fetches and analyzes only games from today's local calendar date, creates local progress state with the completed date and analyzed game IDs, and reports candidate blunders with consistent score perspective and evidence-based hypotheses.

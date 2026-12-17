@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: incremental-rerun
+expected_outcome: |
+  Resumes from the last successful search date, safely deduplicates previously analyzed games, and advances progress only when fetch and analysis finish successfully.
