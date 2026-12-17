@@ -42,10 +42,16 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+      - name: Build date
+        id: date
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - name: Build and push architecture image
         uses: docker/build-push-action@v4
         with:
           context: .
+          build-args: |
+            RELEASE=${{ github.ref_name }}
+            BUILD_DATE=${{ steps.date.outputs.date }}
           platforms: ${{ matrix.platform }}
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }}-${{ matrix.architecture }}

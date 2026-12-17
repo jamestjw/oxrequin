@@ -14,7 +14,7 @@ RUN opam exec --switch=5.4.0+ox -- dune build @install --profile=release
 
 FROM golang:1.25-bookworm AS bot-builder
 
-ARG GOLICHESS_REF=e307666d1289d1e546539a79392d572af7a24fd2
+ARG GOLICHESS_REF=64167b03f7d33fb3005ab94f3b94572e02159220
 RUN CGO_ENABLED=0 go install "github.com/jamestjw/golichess@${GOLICHESS_REF}"
 
 FROM debian:bookworm-slim
@@ -28,5 +28,9 @@ WORKDIR /app
 RUN mkdir -p /app/engines
 COPY --from=ocaml-builder /work/_build/default/bin/main.exe /app/engines/requin
 COPY --from=bot-builder /go/bin/golichess /usr/local/bin/golichess
+
+ARG RELEASE=dev
+ARG BUILD_DATE=unknown
+ENV BOT_RELEASE="OxRequin ${RELEASE} (built ${BUILD_DATE})"
 
 CMD ["golichess", "-config", "/config/config.yml"]
