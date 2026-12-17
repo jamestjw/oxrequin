@@ -4,9 +4,11 @@ module T = Types.Types
 module BB = Bitboard.Bitboard
 
 let weights =
-  Array.append
-    (Array.sub Psqt.piece_square_table.(T.piece_type_to_enum T.PAWN) 8 48)
-    (Array.sub Pawns.passed_bonus 1 6)
+  Array.concat
+    [ Array.sub Psqt.piece_square_table.(T.piece_type_to_enum T.PAWN) 8 48
+    ; Array.sub Pawns.passed_bonus 1 6
+    ; [| Pawns.isolated_score; Pawns.backward_score; Pawns.connected_score |]
+    ]
 ;;
 
 let features pos =
@@ -16,9 +18,14 @@ let features pos =
   let collect us sign =
     let them = T.other_colour us in
     let ours = P.pieces_of_colour_and_pt pos us T.PAWN in
-    let enemy_attacks =
-      BB.pawn_attacks_bb them (P.pieces_of_colour_and_pt pos them T.PAWN)
-    in
+    let theirs = P.pieces_of_colour_and_pt pos them T.PAWN in
+    let enemy_attacks = BB.pawn_attacks_bb them theirs in
+    let attacks = BB.pawn_attacks_bb us ours in
+    let structure = Pawns.structure us ours ~theirs ~attacks ~enemy_attacks in
+    let add_mask index mask = BB.fold_sq mask ~init:() ~f:(fun () _ -> add sign index) in
+    add_mask 55 structure.isolated;
+    add_mask 56 structure.backward;
+    add_mask 57 structure.connected;
     let passed = Pawns.passed_pawns us ours ~all ~enemy_attacks in
     BB.fold_sq ours ~init:() ~f:(fun () sq ->
       add sign (T.square_to_enum (T.relative_sq us sq) - 7));
