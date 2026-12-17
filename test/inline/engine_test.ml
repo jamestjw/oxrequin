@@ -36,7 +36,7 @@ let%test_unit "qsearch scores stalemate before stand pat and depth limits" =
             false
             ply
             ~stats:(S.mk_stats ())
-            ~include_checks:true
+            ~quiet_check_plies:S.qsearch_quiet_check_plies
             ~check_depth:1
         in
         [%test_result: int] score ~expect:T.value_draw))
@@ -56,7 +56,7 @@ let%test_unit "qsearch scores checkmate before exhausted search budgets" =
           false
           ply
           ~stats:(S.mk_stats ())
-          ~include_checks:false
+          ~quiet_check_plies:0
           ~check_depth
       in
       [%test_result: int] score ~expect:(-(T.value_mate - ply))))
@@ -64,7 +64,7 @@ let%test_unit "qsearch scores checkmate before exhausted search budgets" =
 
 let%test_unit "qsearch finds a quiet mate only when checks are enabled" =
   let pos = P.from_fen "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1" |> Stdlib.Result.get_ok in
-  let search include_checks =
+  let search quiet_check_plies =
     S.qsearch
       pos
       (-T.value_infinite)
@@ -72,11 +72,29 @@ let%test_unit "qsearch finds a quiet mate only when checks are enabled" =
       true
       1
       ~stats:(S.mk_stats ())
-      ~include_checks
+      ~quiet_check_plies
       ~check_depth:S.qsearch_check_depth
   in
-  [%test_result: int] (search true) ~expect:(T.value_mate - 2);
-  [%test_result: int] (search false) ~expect:(S.static_eval (S.mk_stats ()) pos true)
+  [%test_result: int] (search 1) ~expect:(T.value_mate - 2);
+  [%test_result: int] (search 0) ~expect:(S.static_eval (S.mk_stats ()) pos true)
+;;
+
+let%test_unit "a second quiet-check ply sees Qg2 mate after bxa3" =
+  let pos = P.from_fen "8/8/8/8/8/r5k1/1P3q2/7K w - - 0 1" |> Stdlib.Result.get_ok in
+  let search quiet_check_plies =
+    S.qsearch
+      pos
+      (-T.value_infinite)
+      T.value_infinite
+      true
+      1
+      ~stats:(S.mk_stats ())
+      ~quiet_check_plies
+      ~check_depth:S.qsearch_check_depth
+  in
+  let stand_pat = S.static_eval (S.mk_stats ()) pos true in
+  assert (search 1 > stand_pat);
+  [%test_result: int] (search S.qsearch_quiet_check_plies) ~expect:stand_pat
 ;;
 
 let%test_unit "qsearch stops evasions at either the ply or countercheck limit" =
@@ -89,7 +107,7 @@ let%test_unit "qsearch stops evasions at either the ply or countercheck limit" =
       true
       ply
       ~stats:(S.mk_stats ())
-      ~include_checks:false
+      ~quiet_check_plies:0
       ~check_depth
   in
   let eval = S.static_eval (S.mk_stats ()) pos true in
@@ -126,7 +144,7 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
           is_white
           T.max_ply
           ~stats:(S.mk_stats ())
-          ~include_checks:false
+          ~quiet_check_plies:0
           ~check_depth:1
       in
       [%test_result: int]

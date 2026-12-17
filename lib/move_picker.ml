@@ -1,4 +1,5 @@
 open Base
+module BB = Bitboard.Bitboard
 module P = Position.Position
 module M = Movegen.MoveGen
 module T = Types.Types
@@ -59,7 +60,14 @@ let qsearch_captures pos ~see_threshold =
   |> order_captures pos
 ;;
 
-let qsearch_checks pos = M.generate_legal_for M.QUIET_CHECKS pos |> order_captures pos
+let qsearch_checks pos =
+  M.generate_legal_for M.QUIET_CHECKS pos
+  |> List.filter ~f:(fun move ->
+    let pt = P.moved_piece_exn pos move |> T.type_of_piece in
+    BB.bb_not_zero (BB.sq_and_bb (T.move_dst move) (P.check_squares pos pt))
+    && P.see_ge pos move 0)
+  |> order_captures pos
+;;
 
 let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
   let visit stage moves init ~finish =
