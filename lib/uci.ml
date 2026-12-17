@@ -10,7 +10,6 @@ type t =
   }
 
 let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 }
-
 let format_move m = if T.move_is_none m then "0000" else T.show_move m
 
 let play_moves pos moves =
@@ -77,10 +76,11 @@ let parse_go args =
     args
 ;;
 
-let format_info ({ depth; score; nodes; nps; tthit; cut; pv; _ } : S.info) =
+let format_info ({ depth; seldepth; score; nodes; nps; tthit; cut; pv; _ } : S.info) =
   Printf.sprintf
-    "info depth %d %s nodes %d nps %d tthit %d cut %d pv %s"
+    "info depth %d seldepth %d %s nodes %d nps %d tthit %d cut %d pv %s"
     depth
+    seldepth
     (format_uci_score score)
     nodes
     nps
