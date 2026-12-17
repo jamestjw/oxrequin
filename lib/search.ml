@@ -7,7 +7,6 @@ module TT = Transposition_table
 module Eval = Evaluation
 
 let null_move_reduction = 3
-let qsearch_max_depth = 12
 let qsearch_check_depth = 1
 let qsearch_delta_margin = T.queen_value + T.pawn_value
 let qsearch_see_threshold = T.pawn_value
@@ -178,7 +177,7 @@ let pv_from_tt (pos : P.t) tt max_len =
   loop pos [] max_len
 ;;
 
-let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_depth =
+let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~include_checks ~check_depth =
   stats.qnodes <- stats.qnodes + 1;
   Stop.tick stats.stop;
   (* The in-check branch below recurses through quiet evasions, so repetition
@@ -198,7 +197,7 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
                (not is_white)
                (ply + 1)
                ~stats
-               ~qdepth:(qdepth - 1)
+               ~include_checks:false
                ~check_depth
           in
           if score >= beta
@@ -213,12 +212,12 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
     then (
       match Move_picker.qsearch_evasions pos with
       | [] -> -(T.value_mate - ply)
-      | _ when qdepth <= 0 || check_depth <= 0 -> static_eval stats pos is_white
+      | _ when ply >= T.max_ply || check_depth <= 0 -> static_eval stats pos is_white
       | moves -> search_moves ~check_depth:(check_depth - 1) alpha moves)
     else if not (M.has_legal_non_check_move pos)
     then T.value_draw
-    else if qdepth <= 0
-    then alpha
+    else if ply >= T.max_ply
+    then static_eval stats pos is_white
     else (
       let stand_pat = static_eval stats pos is_white in
       let alpha = if stand_pat > alpha then stand_pat else alpha in
@@ -226,16 +225,13 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
       then beta
       else if stand_pat + qsearch_delta_margin <= alpha
       then alpha
-      else (
+      else
         (* Quiet checks at the first qsearch ply only: a null-move search that
            lands directly in qsearch is otherwise blind to mating threats
            delivered by quiet moves, so the side to move can stand pat its way
            past a forced mate (zugzwang-style positions). *)
-        Move_picker.qsearch_moves
-          pos
-          ~see_threshold:qsearch_see_threshold
-          ~include_checks:(qdepth = qsearch_max_depth)
-        |> search_moves ~check_depth:qsearch_check_depth alpha)))
+        Move_picker.qsearch_moves pos ~see_threshold:qsearch_see_threshold ~include_checks
+        |> search_moves ~check_depth:qsearch_check_depth alpha))
 ;;
 
 let rec pv_search
@@ -506,7 +502,7 @@ let rec pv_search
           is_white
           ply
           ~stats
-          ~qdepth:qsearch_max_depth
+          ~include_checks:true
           ~check_depth:qsearch_check_depth
       else if
         (not is_in_check)

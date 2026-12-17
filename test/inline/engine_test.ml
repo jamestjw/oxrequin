@@ -24,12 +24,20 @@ let%test_unit "qsearch scores stalemate before stand pat and depth limits" =
   let pos = P.from_fen "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1" |> Stdlib.Result.get_ok in
   assert (not (P.is_in_check pos));
   assert (List.is_empty (M.generate_legal pos));
-  List.iter [ S.qsearch_max_depth; 0; -1 ] ~f:(fun qdepth ->
+  List.iter [ 3; T.max_ply ] ~f:(fun ply ->
     List.iter
       [ -T.value_infinite, T.value_infinite; -4000, -3000; 100, 200 ]
       ~f:(fun (alpha, beta) ->
         let score =
-          S.qsearch pos alpha beta false 3 ~stats:(S.mk_stats ()) ~qdepth ~check_depth:1
+          S.qsearch
+            pos
+            alpha
+            beta
+            false
+            ply
+            ~stats:(S.mk_stats ())
+            ~include_checks:true
+            ~check_depth:1
         in
         [%test_result: int] score ~expect:T.value_draw))
 ;;
@@ -38,22 +46,56 @@ let%test_unit "qsearch scores checkmate before exhausted search budgets" =
   let pos = P.from_fen "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1" |> Stdlib.Result.get_ok in
   assert (P.is_in_check pos);
   assert (List.is_empty (M.generate_legal pos));
-  List.iter
-    [ S.qsearch_max_depth, 1; 10, 0; 0, 1; 0, 0; -1, -1 ]
-    ~f:(fun (qdepth, check_depth) ->
-      List.iter [ 1; 7 ] ~f:(fun ply ->
-        let score =
-          S.qsearch
-            pos
-            (-T.value_infinite)
-            T.value_infinite
-            false
-            ply
-            ~stats:(S.mk_stats ())
-            ~qdepth
-            ~check_depth
-        in
-        [%test_result: int] score ~expect:(-(T.value_mate - ply))))
+  List.iter [ 1; 7; T.max_ply ] ~f:(fun ply ->
+    List.iter [ 1; 0 ] ~f:(fun check_depth ->
+      let score =
+        S.qsearch
+          pos
+          (-T.value_infinite)
+          T.value_infinite
+          false
+          ply
+          ~stats:(S.mk_stats ())
+          ~include_checks:false
+          ~check_depth
+      in
+      [%test_result: int] score ~expect:(-(T.value_mate - ply))))
+;;
+
+let%test_unit "qsearch finds a quiet mate only when checks are enabled" =
+  let pos = P.from_fen "7k/5Q2/6K1/8/8/8/8/8 w - - 0 1" |> Stdlib.Result.get_ok in
+  let search include_checks =
+    S.qsearch
+      pos
+      (-T.value_infinite)
+      T.value_infinite
+      true
+      1
+      ~stats:(S.mk_stats ())
+      ~include_checks
+      ~check_depth:S.qsearch_check_depth
+  in
+  [%test_result: int] (search true) ~expect:(T.value_mate - 2);
+  [%test_result: int] (search false) ~expect:(S.static_eval (S.mk_stats ()) pos true)
+;;
+
+let%test_unit "qsearch stops evasions at either the ply or countercheck limit" =
+  let pos = P.from_fen "4k3/8/8/8/8/8/4r3/4K3 w - - 0 1" |> Stdlib.Result.get_ok in
+  let search ply check_depth =
+    S.qsearch
+      pos
+      (-T.value_infinite)
+      T.value_infinite
+      true
+      ply
+      ~stats:(S.mk_stats ())
+      ~include_checks:false
+      ~check_depth
+  in
+  let eval = S.static_eval (S.mk_stats ()) pos true in
+  [%test_result: int] (search T.max_ply 1) ~expect:eval;
+  [%test_result: int] (search (T.max_ply - 1) 0) ~expect:eval;
+  assert (search (T.max_ply - 1) 1 > eval)
 ;;
 
 let%test_unit "qsearch mobility check agrees with legal move generation" =
@@ -75,20 +117,21 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
       assert (not (P.is_in_check pos));
       let has_move = not (List.is_empty (M.generate_legal pos)) in
       [%test_result: bool] (M.has_legal_non_check_move pos) ~expect:has_move;
-      (* An exhausted non-terminal node must retain its window bound rather
-         than treating the absence of tactical moves as stalemate. *)
+      let is_white = P.is_white_to_move pos in
       let score =
         S.qsearch
           pos
           123
           124
-          (P.is_white_to_move pos)
-          1
+          is_white
+          T.max_ply
           ~stats:(S.mk_stats ())
-          ~qdepth:0
+          ~include_checks:false
           ~check_depth:1
       in
-      [%test_result: int] score ~expect:(if has_move then 123 else T.value_draw))
+      [%test_result: int]
+        score
+        ~expect:(if has_move then S.static_eval (S.mk_stats ()) pos is_white else T.value_draw))
 ;;
 
 let search_with_infos ?budget pos depth =
