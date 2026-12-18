@@ -1,0 +1,107 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import experiment
+
+
+class MatchTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.match = self.root / "match"
+        self.fastchess = self.root / "fastchess"
+        self.fastchess.write_text("fastchess")
+        self.args = SimpleNamespace(
+            base="old",
+            candidate="new",
+            directory=self.match,
+            book=None,
+            preset="smoke",
+            seed=123,
+            pairs=4,
+            jobs=2,
+            sprt=None,
+        )
+
+    def prepare(self):
+        with (
+            patch.object(experiment, "output", return_value="version"),
+            patch.object(experiment, "resolve", side_effect=lambda ref: ref),
+            patch.object(
+                experiment, "build", side_effect=lambda ref, path: path.write_text(ref)
+            ),
+        ):
+            return experiment.prepare(self.args, self.fastchess)
+
+    def test_paired_smoke(self):
+        opts = self.prepare()
+        self.assertIn("-repeat", opts)
+        self.assertEqual(opts[opts.index("-rounds") + 1], "4")
+        self.assertEqual(opts[1], "cmd=./candidate")
+        self.assertIn("tc=2+0.02", opts)
+        self.assertNotIn("-sprt", opts)
+        with self.assertRaises(SystemExit):
+            self.prepare()
+
+    def test_explicit_book_and_bounds(self):
+        self.args.book = self.root / "book.epd"
+        self.args.book.write_text("7k/5Q2/6K1/8/8/8/8/8 w - -\n")
+        self.args.preset = "stc"
+        self.args.pairs = 1
+        self.args.sprt = "non-regression"
+        opts = self.prepare()
+        for opt in ["format=epd", "tc=5+0.05", "elo0=-5", "elo1=0", "model=normalized"]:
+            self.assertIn(opt, opts)
+        self.assertFalse(any(opt.startswith("depth=") for opt in opts))
+
+    def test_no_book_recycling(self):
+        self.args.pairs = 1000
+        with self.assertRaisesRegex(SystemExit, "openings"):
+            self.prepare()
+
+    def test_resume_requires_saved_unchanged_inputs(self):
+        self.prepare()
+        with self.assertRaisesRegex(SystemExit, "No resumable"):
+            experiment.resume(self.match, self.fastchess)
+        (self.match / "match.json").write_text("{}")
+        (self.match / "games.pgn").write_text("games")
+        (self.match / "events").write_text(
+            json.dumps(
+                {
+                    "event": "tournament_finished",
+                    "resumable": True,
+                }
+            )
+        )
+        experiment.finish(self.match, "events")
+        self.assertIn("stats=true", experiment.resume(self.match, self.fastchess))
+        for path in [
+            self.fastchess,
+            *(
+                self.match / name
+                for name in [
+                    "manifest.json",
+                    "candidate",
+                    "baseline",
+                    "book.pgn",
+                    "match.json",
+                    "games.pgn",
+                ]
+            ),
+        ]:
+            data = path.read_bytes()
+            path.write_bytes(data + b"x")
+            with self.assertRaisesRegex(SystemExit, "changed"):
+                experiment.resume(self.match, self.fastchess)
+            path.write_bytes(data)
+
+
+if __name__ == "__main__":
+    unittest.main()

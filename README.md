@@ -97,6 +97,16 @@ opam exec -- dune exec --profile release bin/bench.exe
 
 See [Search performance](SEARCH_PERF.md) for experiments and how to compare builds.
 
+For a paired Fastchess match between two committed revisions, install
+[Fastchess](https://github.com/Disservin/fastchess/releases/tag/v1.8.3-alpha)
+on `PATH` and run:
+
+```sh
+opam exec -- python3 bin/experiment.py start analysis/experiments/smoke --base origin/main --candidate HEAD
+```
+
+See [match presets, SPRT and resumption](SEARCH_PERF.md#fastchess-matches).
+
 Run paired games between two release engines with `uv` and Python 3.10 or
 later:
 
