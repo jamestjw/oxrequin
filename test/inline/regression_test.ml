@@ -55,7 +55,8 @@ let%test_unit "promotion capture updates material counts for both sides" =
   let child = P.do_move' parent move in
   let expected = position "Q3k2r/8/8/8/8/8/6P1/3QK3 b - - 0 1" in
   [%test_result: int64] (P.material_key child) ~expect:(P.material_key expected);
-  [%test_result: int] (Evaluation.evaluate child) ~expect:(Evaluation.evaluate expected)
+  let evaluate pos = Evaluation.evaluate ~pawn_table:(Pawns.create ()) pos in
+  [%test_result: int] (evaluate child) ~expect:(evaluate expected)
 ;;
 
 let%test_unit "zero is a valid transposition key" =

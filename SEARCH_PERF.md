@@ -138,7 +138,11 @@ uv run --with chess==1.11.2 bin/selfplay.py "$baseline/main.exe" _build/default/
 tail -1 games.jsonl
 ```
 
-The candidate plays both colors in each of [24 openings](bin/openings.txt).
+The candidate plays both colors in each of [124 openings](bin/openings.txt)
+for 248 games. The first 24 are the original suite. The next 100 include
+20 from each ECO group (A–E), screened to within ±60 centipawns at depth 10.
+Estimate uncertainty using the 124 opening pairs, since the two games from
+each position are related.
 The default depth is 8, and you cannot set a lower depth. A mate score can
 end a search before the requested depth. Each game records its moves,
 completed depths, and the candidate's score.

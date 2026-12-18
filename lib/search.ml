@@ -46,11 +46,6 @@ let aspiration_window = 100
 let initial_alpha = -T.value_mate - 1
 let initial_beta = T.value_mate + 1
 
-let static_eval pos is_white =
-  let offset = if is_white then 1 else -1 in
-  offset * P.static_eval pos ~compute:Eval.evaluate
-;;
-
 let score_is_resolved_mate score completed_depth =
   let mate_distance = T.value_mate - Int.abs score in
   Int.abs score > T.value_mate_in_max_ply && mate_distance <= completed_depth
@@ -79,6 +74,7 @@ type stats =
   ; mutable cutoffs : int
   ; mutable tt_probes : int
   ; mutable tt_hits : int
+  ; pawn_table : Pawns.table
   ; mutable lmr_attempts : int
   ; mutable lmr_reruns : int
   ; search_fail_high_stage : int array
@@ -86,6 +82,11 @@ type stats =
   ; search_fail_high_depth : int array
   ; mutable stop : Stop.t
   }
+
+let static_eval stats pos is_white =
+  let offset = if is_white then 1 else -1 in
+  offset * P.static_eval pos ~compute:(Eval.evaluate ~pawn_table:stats.pawn_table)
+;;
 
 type info =
   { depth : int
@@ -152,6 +153,7 @@ let mk_stats ?(stop = Stop.unlimited ()) () =
   ; cutoffs = 0
   ; tt_probes = 0
   ; tt_hits = 0
+  ; pawn_table = Pawns.create ()
   ; lmr_attempts = 0
   ; lmr_reruns = 0
   ; search_fail_high_stage = Array.create ~len:Move_picker.stage_count 0
@@ -211,14 +213,14 @@ let rec qsearch pos alpha beta is_white ply ~(stats : stats) ~qdepth ~check_dept
     then (
       match Move_picker.qsearch_evasions pos with
       | [] -> -(T.value_mate - ply)
-      | _ when qdepth <= 0 || check_depth <= 0 -> static_eval pos is_white
+      | _ when qdepth <= 0 || check_depth <= 0 -> static_eval stats pos is_white
       | moves -> search_moves ~check_depth:(check_depth - 1) alpha moves)
     else if not (M.has_legal_non_check_move pos)
     then T.value_draw
     else if qdepth <= 0
     then alpha
     else (
-      let stand_pat = static_eval pos is_white in
+      let stand_pat = static_eval stats pos is_white in
       let alpha = if stand_pat > alpha then stand_pat else alpha in
       if stand_pat >= beta
       then beta
@@ -277,7 +279,7 @@ let rec pv_search
   if P.is_draw pos ply
   then T.value_draw
   else if curr_ply >= T.max_ply
-  then static_eval pos is_white
+  then static_eval stats pos is_white
   else (
     stats.tt_probes <- stats.tt_probes + 1;
     let tt_entry = TT.probe tt (P.key pos) in
@@ -290,7 +292,7 @@ let rec pv_search
       | Some eval_value ->
         P.set_static_eval pos ((if is_white then 1 else -1) * eval_value);
         eval_value
-      | None -> static_eval pos is_white
+      | None -> static_eval stats pos is_white
     in
     let is_in_check = P.is_in_check pos in
     (* All consumers of the static eval (NMP, RFP, TT eval slot) are gated on
