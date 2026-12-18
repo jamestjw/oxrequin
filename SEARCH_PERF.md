@@ -128,11 +128,12 @@ opam exec -- uv run --with chess==1.11.2 bin/tactics.py analysis/experiments/tac
   --base origin/main --candidate HEAD --suite all --depth 7
 ```
 
-Use a fresh directory. The default suite combines 12 [EPD positions](test/fixtures/tactics.epd)
-with the full threefold game history below. It includes the seven inline mating
+Use a fresh directory. The default suite has 13 [EPD positions](test/fixtures/tactics.epd),
+including the threefold game below. It includes the seven inline mating
 tests, a benchmark mate, promotions, defense and the Saavedra and Réti studies.
 Pass `--suite path/to/file.epd` for one position per line with `bm` moves in
-SAN and optional unique `id` strings. Use `--movetime 200` for milliseconds
+SAN and optional unique `id` strings. The optional `history` string lists UCI
+moves from the starting position to the EPD position. Use `--movetime 200` for milliseconds
 per search instead of fixed depth (default 7).
 
 Each search starts a fresh OxRequin process. `tactics.json` saves the input,
@@ -232,12 +233,8 @@ and each session has a separate log and `events-*.jsonl` stream.
 ### Regression: PV continues after threefold repetition
 
 Fastchess 1.8.3-alpha flagged this in game 2 of the 2+0.02 smoke match
-on 2026-12-18. White was `56395e5`, Black was `e829e1d`. Replay with the
-release binary from `56395e5`:
-
-```sh
-_build/default/bin/main.exe < test/fixtures/threefold-pv.uci
-```
+on 2026-12-18. White was `56395e5`, Black was `e829e1d`. The `threefold`
+case in the tactical suite reproduces it at depth 7 on `56395e5`.
 
 White to move after 40 plies:
 `4rrk1/pp1b1pbp/q2p2p1/P2P4/1BRp4/3P2PP/1P3PBK/3Q1R2 w - - 5 21`.

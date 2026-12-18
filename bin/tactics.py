@@ -18,13 +18,14 @@ def load(suite):
         name = ops.get("id", f"{path.stem}:{number}")
         if not board.is_valid() or not ops.get("bm") or name in cases:
             raise ValueError(f"{path}:{number}: need valid position, bm and unique id")
+        if "history" in ops:
+            replay = chess.Board()
+            for move in ops["history"].split():
+                replay.push_uci(move)
+            if replay.epd() != board.epd():
+                raise ValueError(f"{path}:{number}: history does not reach position")
+            board = replay
         cases[name] = (board, [move.uci() for move in ops["bm"]])
-    if suite == "all":
-        line = (FIXTURES / "threefold-pv.uci").read_text().splitlines()[0]
-        board = chess.Board()
-        for move in line.removeprefix("position startpos moves ").split():
-            board.push_uci(move)
-        cases["threefold"] = (board, ["c4c1"])
     if not cases:
         raise ValueError(f"Empty suite: {path}")
     return cases
