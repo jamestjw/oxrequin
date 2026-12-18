@@ -28,39 +28,6 @@ let passed_score us pawns =
     Score.add score passed_bonus.(rank))
 ;;
 
-type structure =
-  { isolated : BB.t
-  ; backward : BB.t
-  ; connected : BB.t
-  }
-
-let structure us ours ~theirs ~attacks ~enemy_attacks =
-  let adjacent = BB.bb_or (BB.shift ours T.EAST) (BB.shift ours T.WEST) in
-  let support = BB.fill_files us adjacent in
-  let neighbours = BB.fill_files (T.other_colour us) support in
-  let unsafe = BB.bb_or theirs enemy_attacks in
-  let stopped = BB.shift unsafe (T.pawn_push_direction (T.other_colour us)) in
-  { isolated = BB.bb_and ours (BB.bb_not neighbours)
-  ; backward = BB.Infix.(ours & stopped & neighbours & BB.bb_not support)
-  ; connected = BB.Infix.(ours & (adjacent || attacks))
-  }
-;;
-
-let isolated_score = Score.mk (-24) (-35)
-let backward_score = Score.mk (-30) (-39)
-let connected_score = Score.mk 22 13
-
-let structure_score pawns =
-  let term mask (weight : Score.t) =
-    let n = BB.popcount mask in
-    Score.mk (n * weight.mg) (n * weight.eg)
-  in
-  Score.Infix.(
-    term pawns.isolated isolated_score
-    + term pawns.backward backward_score
-    + term pawns.connected connected_score)
-;;
-
 type entry =
   #{ key : int64_u
    ; white_attacks : int64_u
@@ -83,22 +50,17 @@ let evaluate pos =
   let white_attacks = BB.pawn_attacks_bb T.WHITE white in
   let black_attacks = BB.pawn_attacks_bb T.BLACK black in
   let all = BB.bb_or white black in
-  let side us ours theirs attacks enemy_attacks =
-    let passed = passed_pawns us ours ~all ~enemy_attacks in
-    let pawns = structure us ours ~theirs ~attacks ~enemy_attacks in
-    Score.add (passed_score us passed) (structure_score pawns)
-  in
-  let score =
-    Score.sub
-      (side T.WHITE white black white_attacks black_attacks)
-      (side T.BLACK black white black_attacks white_attacks)
+  let white_passed = passed_pawns T.WHITE white ~all ~enemy_attacks:black_attacks in
+  let black_passed = passed_pawns T.BLACK black ~all ~enemy_attacks:white_attacks in
+  let passed =
+    Score.sub (passed_score T.WHITE white_passed) (passed_score T.BLACK black_passed)
   in
   let material = T.pawn_value * (BB.popcount white - BB.popcount black) in
   #{ key = UInt64.unbox (P.pawn_key pos)
    ; white_attacks = BB.unbox white_attacks
    ; black_attacks = BB.unbox black_attacks
-   ; mg = material + score.mg
-   ; eg = material + score.eg
+   ; mg = material + passed.mg
+   ; eg = material + passed.eg
    ; occupied = true
    }
 ;;
