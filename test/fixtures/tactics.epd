@@ -1,0 +1,12 @@
+r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - bm Qxf7#; id "scholars-mate";
+5rk1/NQp1q1pp/2B1p3/4P1p1/B1p2P2/N1P2R1K/B7/Q4nr1 b - - bm g4#; id "pawn-mate";
+r1bq3r/ppp1nQ2/2kp1N2/2b3n1/4P3/8/P2N1PPP/1RR3K1 w - - bm Qd5+; id "queen-sacrifice";
+8/2p2p2/1nR4p/4k2K/1N2p2N/3p1n2/3Q2b1/b4RB1 w - - bm Qe1; id "quiet-queen";
+3r2k1/2P2p1p/4p1p1/8/3b1Q2/8/3p1RPP/3q1BK1 b - - bm Qxf1+; id "back-rank";
+7k/4K1pp/7N/8/8/8/8/B7 w - - bm Bf6; id "bishop-sacrifice";
+8/2b2r1P/2P4k/1pK3n1/1N1R1N2/nqp5/8/8 b - - bm Rf5+; id "rook-sacrifice";
+5rk1/pp1Q3p/6p1/3pr3/2p5/2P3P1/PP2q1PK/R4N2 b - - bm Rh5+; id "rook-lift";
+7k/5P2/6K1/8/8/8/8/8 w - - bm f8=Q# f8=R#; id "promotion-mate";
+8/8/8/8/3k4/8/3Kp3/8 w - - bm Kxe2; id "stop-promotion";
+8/2P5/8/8/3r4/8/2K5/k7 w - - bm c8=R; id "saavedra";
+7K/8/k1P5/7p/8/8/8/8 w - - bm Kg7; id "reti";

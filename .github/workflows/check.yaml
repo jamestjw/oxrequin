@@ -21,7 +21,9 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Test experiment launcher
-        run: python3 -B -m unittest discover -s test -p 'test_*.py'
+        run: |
+          python3 -m pip install chess==1.11.2
+          python3 -B -m unittest discover -s test -p 'test_*.py'
 
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
