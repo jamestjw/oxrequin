@@ -20,10 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - uses: astral-sh/setup-uv@v7
+
       - name: Test experiment launcher
-        run: |
-          python3 -m pip install chess==1.11.2
-          python3 -B -m unittest discover -s test -p 'test_*.py'
+        run: uv run --with chess==1.11.2 python -B -m unittest discover -s test -p 'test_*.py'
 
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
