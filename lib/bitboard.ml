@@ -66,6 +66,24 @@ module Bitboard : sig
   val file_bb : Types.file -> t
   val file_bb_of_sq : Types.square -> t
   val shift : t -> Types.direction -> t
+
+  (** [fill_files colour bb] keeps each set square and fills its file toward
+      rank 8 for White or rank 1 for Black. Each step ORs the accumulated
+      board with a copy shifted by 1, 2, then 4 ranks (8, 16, then 32 bits).
+
+      White starting on c2 and f5 ([+] marks squares added at each step):
+      {v
+        Input      Up 1       Up 2       Up 4
+      8 ........   ........   .....+..   ..+..x..
+      7 ........   ........   .....+..   ..+..x..
+      6 ........   .....+..   .....x..   ..+..x..
+      5 .....x..   .....x..   ..+..x..   ..x..x..
+      4 ........   ........   ..+.....   ..x.....
+      3 ........   ..+.....   ..x.....   ..x.....
+      2 ..x.....   ..x.....   ..x.....   ..x.....
+      1 ........   ........   ........   ........
+        abcdefgh   abcdefgh   abcdefgh   abcdefgh
+      v} *)
   val fill_files : Types.colour -> t -> t
 
   (* bb contains the positions of all pawns of the given color *)
