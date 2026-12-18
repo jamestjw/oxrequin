@@ -232,9 +232,16 @@ and each session has a separate log and `events-*.jsonl` stream.
 
 ### Regression: PV continues after threefold repetition
 
+The `threefold` case uses [Hamppe–Meitner, Vienna 1872](https://en.wikipedia.org/wiki/Immortal_Draw).
+The players agreed to a draw after 18...Bb7+, the second occurrence of
+the position after 16...Bb7+. Continuing with 19.Kb5 Ba6+ 20.Kc6 Bb7+
+reaches the third occurrence. White's other king moves allow mate and
+Black needs the checks to compensate for the material deficit.
+
 Fastchess 1.8.3-alpha flagged this in game 2 of the 2+0.02 smoke match
-on 2026-12-18. White was `56395e5`, Black was `e829e1d`. The `threefold`
-case in the tactical suite reproduces it at depth 7 on `56395e5`.
+on 2026-12-18. White was `56395e5`, Black was `e829e1d`. The original
+`threefold` case in `git show 0eb0ff6:test/fixtures/tactics.epd` reproduces
+it at depth 7 on `56395e5`. Other continuations are playable in that game.
 
 White to move after 40 plies:
 `4rrk1/pp1b1pbp/q2p2p1/P2P4/1BRp4/3P2PP/1P3PBK/3Q1R2 w - - 5 21`.

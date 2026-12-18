@@ -34,9 +34,10 @@ class TacticsTest(unittest.TestCase):
         cases = tactics.load("all")
         self.assertCountEqual(cases["promotion-mate"][1], ["f7f8q", "f7f8r"])
         board, expected = cases["threefold"]
-        self.assertEqual(board.ply(), 40)
-        line = "c4c1 d7f5 c1c4 f5d7 c4c1"
-        for suffix in ("", " d7f5"):
+        self.assertEqual(board.ply(), 36)
+        self.assertTrue(board.is_repetition(2))
+        line = "c6b5 b7a6 b5c6 a6b7"
+        for suffix in ("", " c6b5"):
             result = tactics.parse(search(line + suffix), board, expected, 1)
             self.assertEqual(result["first"]["past_threefold"], bool(suffix))
 
