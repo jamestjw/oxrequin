@@ -1768,6 +1768,8 @@ module Position = struct
           helper side_to_move attackers occupied swap 1 <> 0)))
   ;;
 
+  let is_threefold_repetition { st = { repetition; _ }; _ } = repetition < 0
+
   (*
    * Tests whether the position is drawn by 50-move rule
    * or by repetition. It does not detect stalemates.

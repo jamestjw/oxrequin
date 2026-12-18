@@ -276,6 +276,25 @@ let%test_unit "completed depths report legal lines starting with the chosen move
   assert (T.equal_move (List.hd_exn final.pv) best)
 ;;
 
+let%test_unit "reported PV ends with the move that reaches threefold repetition" =
+  let pos =
+    play_uci_moves
+      P.from_start_pos
+      (Utils.words
+         "e2e4 c7c5 b1c3 b8c6 g2g3 g7g6 d2d3 f8g7 f1g2 d7d6 g1f3 g8f6 e1g1 e8g8 \
+          h2h3 c6d4 c1d2 c8d7 a2a4 e7e5 f3d4 c5d4 c3d5 f6d5 e4d5 d8c8 g1h2 c8c5 \
+          c2c3 a8e8 c3d4 e5d4 a1c1 c5b6 a4a5 b6a6 d2b4 d7f5 c1c4 f5d7")
+  in
+  let best, infos = search_with_infos pos 7 in
+  let final = List.last_exn infos in
+  [%test_result: int] final.depth ~expect:7;
+  [%test_result: string] (T.show_move best) ~expect:"c4c1";
+  [%test_result: int] final.score ~expect:T.value_draw;
+  [%test_result: string list]
+    (List.map final.pv ~f:T.show_move)
+    ~expect:[ "c4c1"; "d7f5"; "c1c4"; "f5d7"; "c4c1" ]
+;;
+
 [@@@ocamlformat "disable"]
 
 let%test_unit "root search avoids a drawing repetition move" =
