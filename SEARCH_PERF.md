@@ -119,6 +119,97 @@ count changes. Use it when a change should preserve the search tree.
   Compare time to the same depth and check tactical results. Use controlled
   games to assess playing strength. NPS alone cannot establish an Elo gain.
 
+## Fastchess matches
+
+On Linux or macOS, use Python 3.10+, Git, tar, the project's opam switch and
+[Fastchess v1.8.3-alpha](https://github.com/Disservin/fastchess/releases/tag/v1.8.3-alpha).
+Put the binary on `PATH` or pass `--fastchess /absolute/path/to/fastchess`
+on both `start` and `resume`. Run from the repository root. Only use trusted
+revisions and match directories: builds and Fastchess configurations run code.
+
+```sh
+git fetch origin main
+opam exec -- python3 bin/experiment.py start analysis/experiments/check-1 \
+  --base origin/main --candidate HEAD --preset smoke --pairs 4 --jobs 2
+```
+
+Choose a new directory per run. The launcher resolves the two commits before
+building either one, extracts each into a temporary directory and builds
+`bin/main.exe` with the same release toolchain. Uncommitted engine changes
+are excluded. The candidate is always the first engine in the results.
+
+| Preset | Limit per side | Use |
+| --- | --- | --- |
+| `smoke` (default) | 2 seconds + 20 ms/move | Check integration |
+| `stc` | 5 seconds + 50 ms/move | Screen changes |
+| `ltc` | 30 seconds + 300 ms/move | Confirm promising results |
+| `depth` | Depth 10, no clock | Diagnose search differences |
+
+Timed matches have no depth cap. `--pairs` counts openings, each played
+twice with colors reversed. `--jobs` sets concurrent games. Fastchess shuffles
+the book with `--seed` (default 126). Use the same seed, book and concurrency
+for comparisons. Scheduling and clock variation can still change the games.
+
+The bundled 24 lines are for smoke tests. For longer runs supply `--book`
+with one position per EPD line or a PGN with one `[Event ...]` tag per
+opening. Use a curated book with at least as many distinct positions as
+requested pairs. The launcher checks the entry count, not uniqueness.
+
+```sh
+opam exec -- python3 bin/experiment.py start analysis/experiments/search-1 \
+  --base origin/main --candidate HEAD --preset stc --jobs 4 \
+  --book /path/to/openings.epd --pairs 10000 --sprt gain
+```
+
+SPRT is optional and requires a custom book and a timed `stc` or `ltc`
+preset. Fastchess uses paired results and normalized Elo (nElo):
+`gain` tests 0 against +5, `non-regression` tests −5 against 0, both with
+α = β = 0.05. Decide on bounds and maximum pairs before starting. If the
+log-likelihood ratio reaches neither boundary by the cap, the test is
+inconclusive. Small smoke runs can report undefined Elo estimates.
+
+Press Ctrl-C once and let Fastchess save. An interrupted run can exit
+nonzero. When `resume.json` exists, continue in the same directory:
+
+```sh
+python3 bin/experiment.py resume analysis/experiments/search-1
+```
+
+Keep the directory intact. The launcher checks the Fastchess executable,
+saved engines, book, manifest and checkpointed match files before resuming.
+There is no automatic recovery after a hard kill. `manifest.json` records
+revisions, tool versions, checksums and match arguments. `match.json` holds
+Fastchess settings and statistics, `games.pgn` contains annotated games,
+and each session has a separate log and `events-*.jsonl` stream.
+
+### Known bug: PV continues after threefold repetition
+
+Fastchess 1.8.3-alpha flagged this in game 2 of the 2+0.02 smoke match
+on 2026-12-18. White was `56395e5`, Black was `e829e1d`. Replay with the
+release binary from `56395e5`:
+
+```sh
+_build/default/bin/main.exe < test/fixtures/threefold-pv.uci
+```
+
+White to move after 40 plies:
+`4rrk1/pp1b1pbp/q2p2p1/P2P4/1BRp4/3P2PP/1P3PBK/3Q1R2 w - - 5 21`.
+Use the fixture's full history. Starting from this FEN loses the first
+occurrence at ply 37.
+
+At depth 7 (seldepth 16, 501,478 nodes, score 0 cp) the engine reported:
+
+```text
+pv c4c1 d7f5 c1c4 f5d7 c4c1 d7f5 c1c4
+```
+
+The same position occurs at plies 37, 41 and 45. The PV should end after
+the fifth ply, `c4c1`. The final `d7f5 c1c4` is the bug. The same line
+also reproduces on `8ceae1c` and `e829e1d`. Inspect
+`Search.pv_from_tt`, which currently follows table moves without checking
+for repetition. This example establishes a reporting bug; it does not
+establish that the score or chosen move is wrong.
+
 ## Compare evaluation or pruning changes
 
 Before changing a parameter, save a baseline UCI engine:
