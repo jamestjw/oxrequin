@@ -4,14 +4,16 @@ module P = Position.Position
 module T = Types.Types
 module UInt64 = U64.UInt64
 
+(* Fitted with fixed pawn square values. The combined score must increase
+   from the sixth to the seventh rank on every file in both phases. *)
 let passed_bonus =
   [| Score.zero
-   ; Score.mk (-20) 48
-   ; Score.mk (-30) 40
-   ; Score.mk (-10) 78
-   ; Score.mk 76 126
-   ; Score.mk 223 166
-   ; Score.zero
+   ; Score.mk (-63) 31
+   ; Score.mk (-88) 23
+   ; Score.mk (-76) 61
+   ; Score.mk 17 88
+   ; Score.mk 120 40
+   ; Score.mk 123 (-40)
    ; Score.zero
   |]
 ;;

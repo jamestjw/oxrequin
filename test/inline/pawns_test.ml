@@ -37,10 +37,28 @@ let%test_unit "a passed pawn on the sixth rank gets the same bonus for either si
   let score fen = Pawns.score (Pawns.probe table (position fen)) in
   let white = score "4k3/8/P7/8/8/8/8/4K3 w - - 0 1" in
   let black = score "4k3/8/8/8/8/7p/8/4K3 b - - 0 1" in
-  [%test_result: int] white.mg ~expect:(T.pawn_value + 223);
-  [%test_result: int] white.eg ~expect:(T.pawn_value + 166);
+  [%test_result: int] white.mg ~expect:(T.pawn_value + 120);
+  [%test_result: int] white.eg ~expect:(T.pawn_value + 40);
   [%test_result: int] black.mg ~expect:(-white.mg);
   [%test_result: int] black.eg ~expect:(-white.eg)
+;;
+
+let%test_unit "advancing a passer from sixth to seventh improves its combined score" =
+  List.iter [ T.WHITE; T.BLACK ] ~f:(fun us ->
+    let score sq =
+      let sq = T.relative_sq us sq in
+      let psq = P.signed_psq_value (T.mk_piece us T.PAWN) sq in
+      let psq = if T.equal_colour us T.WHITE then psq else Score.neg psq in
+      Score.add psq (Pawns.passed_score us (BB.square_bb sq))
+    in
+    List.iter (T.sqs_of_rank T.RANK_6) ~f:(fun sixth ->
+      let seventh = Option.value_exn (T.sq_plus_dir sixth T.NORTH) in
+      for phase = Material.phase_endgame to Material.phase_midgame do
+        let value sq =
+          Evaluation.interpolate (score sq) phase Material.scale_factor_normal
+        in
+        assert (value seventh > value sixth)
+      done))
 ;;
 
 let%test_unit "reusing a pawn table preserves non-pawn evaluation and handles collisions" =
