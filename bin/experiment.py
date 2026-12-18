@@ -6,11 +6,15 @@ import os
 import platform
 import shutil
 import signal
+import statistics
 import subprocess
 import tempfile
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
+
+import compare_bench
+import tactics
 
 ROOT = Path(__file__).resolve().parents[1]
 PRESETS = {
@@ -38,16 +42,59 @@ def resolve(ref):
     return output("git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
 
 
-def build(commit, target):
+def build(commit, target, *, checks=False):
     with tempfile.TemporaryDirectory() as tmp:
         archive = subprocess.check_output(["git", "archive", commit], cwd=ROOT)
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=tmp, check=True)
+        targets = ["bin/main.exe"]
+        if checks:
+            targets.append("bin/bench.exe")
+            if target.name == "candidate":
+                targets.append("bin/perft.exe")
+                subprocess.run(["dune", "runtest", "--root", "."], cwd=tmp, check=True)
         subprocess.run(
-            ["dune", "build", "--root", ".", "--profile", "release", "bin/main.exe"],
+            ["dune", "build", "--root", ".", "--profile", "release", *targets],
             cwd=tmp,
             check=True,
         )
         shutil.copy2(Path(tmp) / "_build/default/bin/main.exe", target)
+        if checks:
+            binaries = Path(tmp) / "_build/default/bin"
+            shutil.copy2(binaries / "bench.exe", target.with_suffix(".bench"))
+            if target.name == "candidate":
+                with (target.parent / "perft.txt").open("w") as log:
+                    subprocess.run(
+                        [binaries / "perft.exe", "suite", "4"], stdout=log, check=True
+                    )
+
+
+def benchmark(directory, repeats):
+    samples = {"baseline": [], "candidate": []}
+    cases = {}
+    for i in range(repeats):
+        for name in reversed(samples) if i % 2 else samples:
+            rows, elapsed = compare_bench.run(
+                directory / f"{name}.bench", [], directory / f"{name}-{i}.txt"
+            )
+            if rows != cases.setdefault(name, rows):
+                raise ValueError(f"Inconsistent benchmark for {name}")
+            samples[name].append(elapsed)
+    if [n for n, _ in cases["baseline"]] != [n for n, _ in cases["candidate"]]:
+        raise ValueError("Benchmark suites differ")
+    return {
+        k: {
+            "median_seconds": statistics.median(v),
+            "samples": v,
+            "nodes": sum(int(row["nodes"]) for _, row in cases[k]),
+        }
+        for k, v in samples.items()
+    }
+
+
+def save_report(directory, report):
+    data = json.dumps(report, indent=2)
+    (directory / "report.json").write_text(data + "\n")
+    print(data, flush=True)
 
 
 def prepare_book(directory, book):
@@ -118,7 +165,7 @@ def options(args, book):
     return opts
 
 
-def prepare(args, fastchess):
+def prepare(args, fastchess, *, checks=False):
     commits = {"baseline": resolve(args.base), "candidate": resolve(args.candidate)}
     if commits["baseline"] == commits["candidate"]:
         raise SystemExit("Both revisions resolve to the same commit.")
@@ -135,7 +182,7 @@ def prepare(args, fastchess):
         )
     for name, commit in commits.items():
         print(f"Building {name}: {commit}", flush=True)
-        build(commit, directory / name)
+        build(commit, directory / name, checks=checks)
     manifest = {
         "created": datetime.now(timezone.utc).isoformat(),
         "commits": commits,
@@ -151,6 +198,22 @@ def prepare(args, fastchess):
         "options": options(args, book),
     }
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if checks:
+        report = {
+            "created": manifest["created"],
+            "commits": commits,
+            "preset": args.preset,
+            "sprt": args.sprt,
+            "suite": args.suite,
+            "tests": "passed",
+            "perft_depth": 4,
+            "benchmark": benchmark(directory, args.repeats),
+            "tactics": tactics.compare(
+                directory, args.cases, args.depth, args.movetime
+            ),
+            "match": {"status": "pending"},
+        }
+        save_report(directory, report)
     return manifest["options"]
 
 
@@ -189,6 +252,17 @@ def finish(directory, events):
         (directory / "resume.json").write_text(json.dumps(hashes, indent=2) + "\n")
     else:
         (directory / "resume.json").unlink(missing_ok=True)
+    report_path = directory / "report.json"
+    if report_path.exists():
+        report = json.loads(report_path.read_text())
+        match = json.loads((directory / "match.json").read_text())
+        stats = match.get("stats", {}).get("Candidate vs Baseline", {})
+        report["match"] = {
+            "status": result["reason"],
+            "resumable": result["resumable"],
+            **stats,
+        }
+        save_report(directory, report)
 
 
 def run(directory, fastchess, opts):
@@ -236,15 +310,51 @@ def positive(value):
     return n
 
 
+def history(directory):
+    reports = [
+        (p.parent.name, json.loads(p.read_text()))
+        for p in directory.glob("*/report.json")
+    ]
+    print(
+        "Run | baseline -> candidate | suite/limit | solved | CPU median (s) | match | W-L-D"
+    )
+    for name, report in sorted(reports, key=lambda item: item[1]["created"]):
+        match = report["match"]
+        scores = report["tactics"]
+        labels = ("baseline", "candidate")
+        print(
+            " | ".join(
+                [
+                    name,
+                    " -> ".join(report["commits"][k][:9] for k in labels),
+                    f"{report.get('suite', 'all')} {scores['limit']}",
+                    " -> ".join(
+                        f"{scores['solved'][k]}/{scores['positions']}" for k in labels
+                    ),
+                    " -> ".join(
+                        f"{report['benchmark'][k]['median_seconds']:.4f}"
+                        for k in labels
+                    ),
+                    f"{report['preset']} {match['status']}",
+                    "-".join(
+                        str(match.get(k, "?")) for k in ("wins", "losses", "draws")
+                    ),
+                ]
+            )
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Run paired OxRequin matches with Fastchess."
     )
     commands = parser.add_subparsers(dest="action", required=True)
-    start = commands.add_parser("start")
-    for p in [start, commands.add_parser("resume")]:
-        p.add_argument("directory", type=Path)
-        p.add_argument("--fastchess", default="fastchess")
+    commands.add_parser("history").add_argument("directory", type=Path)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("directory", type=Path)
+    common.add_argument("--fastchess", default="fastchess")
+    commands.add_parser("resume", parents=[common])
+    start = argparse.ArgumentParser(add_help=False, parents=[common])
     start.add_argument("--base", required=True)
     start.add_argument("--candidate", default="HEAD")
     start.add_argument("--preset", choices=PRESETS, default="smoke")
@@ -253,17 +363,26 @@ def main():
     start.add_argument("--seed", type=positive, default=126)
     start.add_argument("--book", type=Path)
     start.add_argument("--sprt", choices=BOUNDS)
+    commands.add_parser("start", parents=[start])
+    pipeline = commands.add_parser("run", parents=[start])
+    pipeline.add_argument("--repeats", type=positive, default=3)
+    tactics.arguments(pipeline, positive)
     args = parser.parse_args()
+    if args.action == "history":
+        history(args.directory)
+        return
     binary = shutil.which(args.fastchess)
     if not binary:
         parser.error("Install Fastchess or supply --fastchess PATH.")
     fastchess = Path(binary).resolve()
-    if args.action == "start":
+    if args.action in ("start", "run"):
         if args.book and args.book.suffix.lower() not in (".pgn", ".epd"):
             parser.error("Use a PGN or EPD opening book.")
         if args.sprt and (args.preset not in ("stc", "ltc") or not args.book):
             parser.error("SPRT requires --preset stc or ltc and --book.")
-        opts = prepare(args, fastchess)
+        if args.action == "run":
+            args.cases = tactics.load(args.suite)
+        opts = prepare(args, fastchess, checks=args.action == "run")
     with (args.directory / "manifest.json").open() as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

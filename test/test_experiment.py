@@ -35,7 +35,9 @@ class MatchTest(unittest.TestCase):
             patch.object(experiment, "output", return_value="version"),
             patch.object(experiment, "resolve", side_effect=lambda ref: ref),
             patch.object(
-                experiment, "build", side_effect=lambda ref, path: path.write_text(ref)
+                experiment,
+                "build",
+                side_effect=lambda ref, path, **kw: path.write_text(ref),
             ),
         ):
             return experiment.prepare(self.args, self.fastchess)
@@ -49,6 +51,39 @@ class MatchTest(unittest.TestCase):
         self.assertNotIn("-sprt", opts)
         with self.assertRaises(SystemExit):
             self.prepare()
+
+    def test_report_after_resume(self):
+        self.prepare()
+        report = self.match / "report.json"
+        report.write_text('{"tests":"passed"}')
+        (self.match / "match.json").write_text(
+            '{"stats":{"Candidate vs Baseline":{"wins":1}}}'
+        )
+        for interrupted in (True, False):
+            event = {
+                "event": "tournament_finished",
+                "resumable": interrupted,
+                "reason": "interrupted" if interrupted else "completed",
+            }
+            (self.match / "events").write_text(json.dumps(event))
+            experiment.finish(self.match, "events")
+            data = json.loads(report.read_text())
+            self.assertEqual(data["tests"], "passed")
+            self.assertEqual(data["match"]["wins"], 1)
+            self.assertEqual(data["match"]["status"], event["reason"])
+            self.assertEqual((self.match / "resume.json").exists(), interrupted)
+
+    def test_benchmark_allows_search_changes_between_revisions(self):
+        before = [("test", {"nodes": "12"})]
+        after = [("test", {"nodes": "9"})]
+        with patch.object(
+            experiment.compare_bench,
+            "run",
+            side_effect=[(before, 1), (after, 2), (after, 3), (before, 4)],
+        ):
+            report = experiment.benchmark(self.root, 2)
+        self.assertEqual(report["baseline"]["samples"], [1, 4])
+        self.assertEqual(report["candidate"]["nodes"], 9)
 
     def test_explicit_book_and_bounds(self):
         self.args.book = self.root / "book.epd"

@@ -119,6 +119,53 @@ count changes. Use it when a change should preserve the search tree.
   Compare time to the same depth and check tactical results. Use controlled
   games to assess playing strength. NPS alone cannot establish an Elo gain.
 
+## Tactical regression suite
+
+Compare two committed revisions from the repository root:
+
+```sh
+opam exec -- uv run --with chess==1.11.2 bin/tactics.py analysis/experiments/tactics-1 \
+  --base origin/main --candidate HEAD --suite all --depth 7
+```
+
+Use a fresh directory. The default suite combines 12 [EPD positions](test/fixtures/tactics.epd)
+with the full threefold game history below. It includes the seven inline mating
+tests, a benchmark mate, promotions, defense and the Saavedra and Réti studies.
+Pass `--suite path/to/file.epd` for one position per line with `bm` moves in
+SAN and optional unique `id` strings. Use `--movetime 200` for milliseconds
+per search instead of fixed depth (default 7).
+
+Each search starts a fresh OxRequin process. `tactics.json` saves the input,
+acceptable moves and each completed iteration. A solve means the final move
+is accepted. `first` records the earliest hit; `stable` begins the final
+uninterrupted sequence of hits. The summary compares nodes and approximate CPU
+milliseconds (nodes divided by reported NPS) through stability on common solves.
+Selective depth is null for revisions that omit it. `past_threefold` flags
+excess PV moves independently of move accuracy. Treat gains and losses as
+positions to investigate; this small suite cannot estimate Elo.
+
+## Run a complete experiment
+
+```sh
+opam exec -- uv run --with chess==1.11.2 bin/experiment.py run analysis/experiments/run-1 \
+  --base origin/main --candidate HEAD --depth 7 --repeats 3 --preset smoke --pairs 4
+python3 bin/experiment.py history analysis/experiments
+```
+
+`run` uses the Fastchess requirements and options below, including optional
+`--sprt`, and accepts the same tactical limits and suite as `tactics.py`.
+It runs candidate Dune tests and depth-4 perft, alternates release benchmarks
+(three samples per revision by default), then compares tactics and starts the
+match with the same release engines. Failed checks and inconsistent benchmark
+results within a revision stop the run. Differences between revisions and
+tactical regressions are reported and allow the match to proceed.
+
+`report.json` combines the checks, benchmark samples, tactical summary and
+candidate match statistics. `history` reads these reports in creation order.
+Use `resume` below for an interrupted match; the earlier stages are preserved.
+Inspect the session log for the SPRT decision. Compare runs with the same
+suite, limits and machine.
+
 ## Fastchess matches
 
 On Linux or macOS, use Python 3.10+, Git, tar, the project's opam switch and
@@ -182,7 +229,7 @@ revisions, tool versions, checksums and match arguments. `match.json` holds
 Fastchess settings and statistics, `games.pgn` contains annotated games,
 and each session has a separate log and `events-*.jsonl` stream.
 
-### Known bug: PV continues after threefold repetition
+### Regression: PV continues after threefold repetition
 
 Fastchess 1.8.3-alpha flagged this in game 2 of the 2+0.02 smoke match
 on 2026-12-18. White was `56395e5`, Black was `e829e1d`. Replay with the
@@ -205,10 +252,8 @@ pv c4c1 d7f5 c1c4 f5d7 c4c1 d7f5 c1c4
 
 The same position occurs at plies 37, 41 and 45. The PV should end after
 the fifth ply, `c4c1`. The final `d7f5 c1c4` is the bug. The same line
-also reproduces on `8ceae1c` and `e829e1d`. Inspect
-`Search.pv_from_tt`, which currently follows table moves without checking
-for repetition. This example establishes a reporting bug; it does not
-establish that the score or chosen move is wrong.
+also reproduces on `8ceae1c` and `e829e1d`. Commit `2525505` fixed
+`Search.pv_from_tt` to stop at the third occurrence.
 
 ## Compare evaluation or pruning changes
 
