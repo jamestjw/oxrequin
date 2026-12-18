@@ -198,15 +198,25 @@ twice with colors reversed. `--jobs` sets concurrent games. Fastchess shuffles
 the book with `--seed` (default 126). Use the same seed, book and concurrency
 for comparisons. Scheduling and clock variation can still change the games.
 
-The bundled 24 lines are for smoke tests. For longer runs supply `--book`
+The default book has 124 lines. For longer runs supply `--book`
 with one position per EPD line or a PGN with one `[Event ...]` tag per
 opening. Use a curated book with at least as many distinct positions as
 requested pairs. The launcher checks the entry count, not uniqueness.
 
+The [balanced book](bin/balanced-2000.epd) contains 400 positions from
+each ECO group A–E, taken after eight moves from Stockfish's
+[8moves_v3.pgn](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/8moves_v3.pgn.zip)
+([CC0](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/LICENSE)).
+Each consecutive block of five contains one opening from each group before
+Fastchess shuffles the book. Stockfish 18 scored each start within ±60 cp
+at depth 10. Each start has a unique pawn structure. Its legal continuations
+through two plies share no position with those of any other balanced or
+default opening. Later transpositions remain possible.
+
 ```sh
 opam exec -- python3 bin/experiment.py start analysis/experiments/search-1 \
   --base origin/main --candidate HEAD --preset stc --jobs 4 \
-  --book /path/to/openings.epd --pairs 10000 --sprt gain
+  --book bin/balanced-2000.epd --pairs 2000 --sprt gain
 ```
 
 SPRT is optional and requires a custom book and a timed `stc` or `ltc`
