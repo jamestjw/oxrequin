@@ -7,8 +7,8 @@ to compare against the current OxRequin build.
 
 The port's Linux x86-64 CPU profile identified piece evaluation, transposition
 table probes, garbage collection, move execution, and attack generation as
-expensive paths. The order below favors small experiments that are easy to
-verify. It does not predict speedups.
+expensive paths. The order below favors small experiments that are
+straightforward to verify. It does not predict speedups.
 
 ## Experiments in priority order
 
@@ -138,12 +138,13 @@ per search instead of fixed depth (default 7).
 
 Each search starts a fresh OxRequin process. `tactics.json` saves the input,
 acceptable moves and each completed iteration. A solve means the final move
-is accepted. `first` records the earliest hit; `stable` begins the final
+is accepted. `first` records the earliest hit. `stable` begins the final
 uninterrupted sequence of hits. The summary compares nodes and approximate CPU
-milliseconds (nodes divided by reported NPS) through stability on common solves.
+milliseconds, calculated as nodes divided by reported NPS, through stability on
+common solves.
 Selective depth is null for revisions that omit it. `past_threefold` flags
 excess PV moves independently of move accuracy. Treat gains and losses as
-positions to investigate; this small suite cannot estimate Elo.
+positions to investigate. This small suite cannot estimate Elo.
 
 ## Run a complete experiment
 
@@ -163,7 +164,7 @@ tactical regressions are reported and allow the match to proceed.
 
 `report.json` combines the checks, benchmark samples, tactical summary and
 candidate match statistics. `history` reads these reports in creation order.
-Use `resume` below for an interrupted match; the earlier stages are preserved.
+Use `resume` below for an interrupted match. The earlier stages are preserved.
 Inspect the session log for the SPRT decision. Compare runs with the same
 suite, limits and machine.
 

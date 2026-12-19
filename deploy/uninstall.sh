@@ -10,4 +10,4 @@ sudo systemctl disable --now oxrequin.service
 sudo rm -f /etc/systemd/system/oxrequin.service
 sudo systemctl daemon-reload
 sudo systemctl reset-failed oxrequin.service
-printf '%s\n' "OxRequin was removed from systemd. The checkout and token config in /opt/oxrequin were left intact."
+printf '%s\n' "Removed the OxRequin systemd service. Kept the checkout and token configuration in /opt/oxrequin."

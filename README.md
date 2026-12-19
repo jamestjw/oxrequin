@@ -1,8 +1,8 @@
 # OxRequin
 
 OxRequin is a standalone OxCaml port of [Requin](https://github.com/jamestjw/requin_ocaml/tree/ffee5e9fb51e44ac4c92076a90e9293875a61825).
-Positions are immutable board snapshots. The engine keeps search tables local
-to each search. Rook and bishop attack tables use unboxed `int64_u` arrays.
+It represents positions as immutable board snapshots. Each search owns its
+search tables. Rook and bishop attack tables use unboxed `int64_u` arrays.
 
 ## Run the Lichess bot with Docker and systemd
 
@@ -18,7 +18,7 @@ On a Linux host with Docker Engine, the Docker Compose plugin, Git, and systemd:
    in `/opt/oxrequin/data`, which survives container restarts. No local image
    build is needed.
 
-To restart the bot and pull the latest published image:
+To restart the bot and pull the latest image:
 
 ```sh
 sudo systemctl restart oxrequin
@@ -30,14 +30,14 @@ To stop and remove the systemd service without deleting the checkout or token:
 sh /opt/oxrequin/deploy/uninstall.sh
 ```
 
-Check the service with `sudo systemctl status oxrequin` and its logs with
+Check the service with `sudo systemctl status oxrequin`. Follow its logs with
 `sudo journalctl -u oxrequin -f`. The token stays in the untracked
-`deploy/.env`; do not commit or share it.
+`deploy/.env`. Do not commit or share the token.
 
 For an existing installation, add `history_file: /data/matchmaking.json` under
-`matchmaking` in `deploy/config/config.yml`, then pull the latest `main` and run
-`sh deploy/install.sh` again. The installer creates the persistent data
-directory at `/opt/oxrequin/data`.
+`matchmaking` in `deploy/config/config.yml`. Then pull the latest `main` and run
+`sh deploy/install.sh` again. The installer creates
+`/opt/oxrequin/data` for persistent matchmaking history.
 
 ## Build and run
 
@@ -105,7 +105,7 @@ on `PATH` and run:
 opam exec -- python3 bin/experiment.py start analysis/experiments/smoke --base origin/main --candidate HEAD
 ```
 
-See [match presets, SPRT and resumption](SEARCH_PERF.md#fastchess-matches).
+See [Fastchess presets, SPRT, and resumption](SEARCH_PERF.md#fastchess-matches).
 
 Fastchess draws from 1,500 development positions by default. Add
 `--preset depth --pairs 100 --seed 126` for 200 depth-10 games.
@@ -113,20 +113,22 @@ Use `--holdout --pairs 500` for a separate confirmation run.
 
 ### Reading benchmark results
 
-- `depth` is the actual completed depth; `requested_depth` is the configured limit.
-  Forced mates can finish before that limit.
+- `depth` is the actual completed depth. `requested_depth` is the configured
+  limit. Forced mates can finish before that limit.
 - `seldepth` is the deepest ply reached from the root, including quiescence
   search. It counts actual plies, not depth reductions.
 - All counters are cumulative for the entire search, including earlier depths
   and failed aspiration-window attempts. `nodes = main_nodes + qnodes` counts
   function entries in main search and quiescence search.
-- `aspiration_retries` counts failed root aspiration attempts; `aspiration_nodes`
-  is the subset of total nodes spent in those attempts (not an additional count).
-- Benchmark `time` / `total_time` are CPU seconds for complete searches, including
-  setup. NPS divides cumulative nodes by that same interval; suite NPS is total
-  nodes divided by total time, not an average of per-position rates.
-- Search `info` callbacks likewise report cumulative counters and CPU time since
-  search entry. Do not sum successive callbacks; the last one contains the totals.
+- `aspiration_retries` counts failed root aspiration attempts.
+  `aspiration_nodes` is the subset of total nodes spent in those attempts, not
+  an additional count.
+- Benchmark `time` and `total_time` are CPU seconds for complete searches,
+  including setup. NPS divides cumulative nodes by that same interval. Suite
+  NPS divides total nodes by total time, not an average of per-position rates.
+- Search `info` callbacks also report cumulative counters and CPU time since
+  search entry. Do not sum successive callbacks. The last callback contains the
+  totals.
 - The suite intentionally mixes tactical middlegames, quieter middlegames, endgames, promotions, and in-check positions.
 - Search instrumentation reports fail-highs by stage, move-index bucket, and remaining depth.
 - On the current suite, most fail-highs come from move index `0`, and mostly from `hash`, `good_caps`, and `killers`.

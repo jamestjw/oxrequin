@@ -14,7 +14,7 @@ if [ ! -f "$repo_dir/deploy/.env" ]; then
   exit 1
 fi
 if [ ! -f "$repo_dir/deploy/config/config.yml" ]; then
-  printf '%s\n' "Create deploy/config/config.yml by copying deploy/config/config.example.yml, then run this script again." >&2
+  printf '%s\n' "Copy deploy/config/config.example.yml to deploy/config/config.yml, then run this script again." >&2
   exit 1
 fi
 
@@ -28,4 +28,4 @@ sudo systemctl daemon-reload
 sudo docker compose -f "$install_dir/deploy/compose.yaml" pull
 sudo systemctl enable oxrequin.service
 sudo systemctl restart oxrequin.service
-printf '%s\n' "OxRequin is installed and enabled. Run 'sudo systemctl restart oxrequin' to pull and run the latest image."
+printf '%s\n' "OxRequin is installed and enabled. Run 'sudo systemctl restart oxrequin' to pull and start the latest image."

@@ -345,7 +345,7 @@ def history(directory):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run paired OxRequin matches with Fastchess."
+        description="Run paired Fastchess matches between OxRequin revisions."
     )
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("history").add_argument("directory", type=Path)
@@ -362,10 +362,12 @@ def main():
     start.add_argument("--seed", type=positive, default=126)
     books = start.add_mutually_exclusive_group()
     books.add_argument(
-        "--book", type=Path, help="Use a PGN or EPD instead of the 1,500 development openings."
+        "--book",
+        type=Path,
+        help="Use a PGN or EPD instead of the 1,500-position development book.",
     )
     books.add_argument(
-        "--holdout", action="store_true", help="Use the 500 reserved confirmation openings."
+        "--holdout", action="store_true", help="Use the 500-position confirmation set."
     )
     start.add_argument("--sprt", choices=BOUNDS)
     commands.add_parser("start", parents=[start])
