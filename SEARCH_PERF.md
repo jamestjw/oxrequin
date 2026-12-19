@@ -119,6 +119,62 @@ count changes. Use it when a change should preserve the search tree.
   Compare time to the same depth and check tactical results. Use controlled
   games to assess playing strength. NPS alone cannot establish an Elo gain.
 
+## Benchmark output and port results
+
+The 22-position suite mixes tactical and quiet middlegames, endgames,
+promotions, and positions where a side is in check.
+
+- `depth` is the actual completed depth. `requested_depth` is the configured
+  limit. Forced mates can finish before that limit.
+- `seldepth` is the deepest ply reached from the root, including quiescence
+  search. It counts actual plies, not depth reductions.
+- Search counters are cumulative across the search, including earlier depths
+  and failed aspiration-window attempts. `nodes = main_nodes + qnodes` counts
+  function entries in main search and quiescence search.
+- `aspiration_retries` counts failed root aspiration attempts.
+  `aspiration_nodes` is the subset of total nodes spent in those attempts.
+- Benchmark `time` and `total_time` are CPU seconds for complete searches,
+  including setup. NPS divides cumulative nodes by that interval. Suite NPS
+  divides total nodes by total time, not an average of per-position rates.
+- Search `info` callbacks report cumulative counters and CPU time since search
+  entry. The last callback contains the totals.
+- Search instrumentation reports fail-highs by stage, move-index bucket, and
+  remaining depth. On the current suite, most occur at move index `0`, mainly
+  in `hash`, `good_caps`, and `killers`.
+
+The original Requin release build used OCaml 5.3 with Flambda. OxRequin used
+OxCaml 5.4.0-ox9. Five alternating runs on the same Linux x86-64 host produced
+these CPU times for all 22 positions, including search setup:
+
+| Build | Median | Range |
+| --- | ---: | ---: |
+| Requin `ffee5e9` with Flambda | 2.161 s | 2.152 to 2.233 s |
+| OxRequin | 0.252 s | 0.250 to 0.254 s |
+
+Both builds searched 676,278 nodes and returned the same moves, scores, and
+depths. The 8.58x speedup measures the whole port, including compiler changes.
+The original profile spent much of its time shifting bits to find square
+indices and looking up tree maps. The port uses trailing-zero counts and
+fixed-size board lookups. The new profile showed piece evaluation,
+transposition-table probes, and move execution as major remaining costs.
+
+### Rule-50 hashing benchmarks
+
+Search 16 endgame cases at depth 8, with halfmove clocks 14, 22, 54, and 94:
+
+```sh
+opam exec -- dune exec --profile=release bin/bench.exe -- rule50
+```
+
+Build a baseline executable before changing the mixer. Run both executables
+several times and alternate the run order. Compare cumulative nodes, completed
+depth, best move and score, and median CPU time. The output includes the parsed
+starting `rule50` clock.
+
+Small searches may not put enough pressure on the transposition table to show a
+speed or node-count gain. Improved hash distribution alone does not show an Elo
+improvement.
+
 ## Tactical regression suite
 
 Compare two committed revisions from the repository root:
