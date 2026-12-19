@@ -532,6 +532,7 @@ let rec pv_search
         && (not is_pv)
         && remaining_depth <= 3
         && may_prune
+        && beta > T.value_mated_in_max_ply
         && pruning_eval >= beta + reverse_futility_margin remaining_depth
       then beta
       else (
