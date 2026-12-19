@@ -346,6 +346,46 @@ let%test_unit "find the only drawing king move without prior game history" =
   [%test_result: int] (List.last_exn infos).score ~expect:T.value_draw
 ;;
 
+let store_pv_move tt pos m =
+  let module TT = Transposition_table in
+  ignore
+  @@ TT.store
+       tt
+       ~key:(P.key pos)
+       ~m
+       ~depth:1
+       ~bound:TT.BOUND_EXACT
+       ~value:T.value_draw
+       ~eval_value:T.value_draw
+;;
+
+let%test_unit "reported PV stops at halfmove 100 even when the last move gives check" =
+  let pos = P.from_fen "8/8/5K2/3r4/8/8/8/k7 b - - 99 1" |> Stdlib.Result.get_ok in
+  let find_move pos uci =
+    List.find_exn (M.generate_legal pos) ~f:(fun m -> String.equal (T.show_move m) uci)
+  in
+  List.iter [ "d5d6"; "d5d4" ] ~f:(fun uci ->
+    let tt = Transposition_table.mk () in
+    let move = find_move pos uci in
+    let next = P.do_move' pos move in
+    store_pv_move tt pos move;
+    store_pv_move tt next (find_move next "f6g7");
+    [%test_result: string list]
+      (List.map (S.pv_from_tt pos tt 2) ~f:T.show_move)
+      ~expect:[ uci ])
+;;
+
+let%test_unit "checkmate on halfmove 100 keeps its mate score and PV" =
+  let pos = P.from_fen "7k/5Q2/6K1/8/8/8/8/8 w - - 99 1" |> Stdlib.Result.get_ok in
+  let best, infos = search_with_infos pos 2 in
+  let final = List.last_exn infos in
+  [%test_result: int] final.score ~expect:(T.value_mate - 1);
+  [%test_result: string list] (List.map final.pv ~f:T.show_move) ~expect:[ T.show_move best ];
+  let mate = P.do_move' pos best in
+  [%test_result: int] (P.rule50_count mate) ~expect:100;
+  assert (P.is_in_check mate && List.is_empty (M.generate_legal mate))
+;;
+
 let%test_unit "reported PV ends with the move that reaches threefold repetition" =
   let pos =
     play_uci_moves
@@ -364,17 +404,8 @@ let%test_unit "reported PV ends with the move that reaches threefold repetition"
   [%test_result: string list] (List.map final.pv ~f:T.show_move) ~expect:cycle;
   let repeated = play_uci_moves pos cycle in
   assert (P.is_threefold_repetition repeated);
-  let module TT = Transposition_table in
-  let tt = TT.mk () in
-  ignore
-  @@ TT.store
-       tt
-       ~key:(P.key repeated)
-       ~m:best
-       ~depth:1
-       ~bound:TT.BOUND_EXACT
-       ~value:T.value_draw
-       ~eval_value:T.value_draw;
+  let tt = Transposition_table.mk () in
+  store_pv_move tt repeated best;
   assert (List.is_empty (S.pv_from_tt repeated tt 1))
 ;;
 

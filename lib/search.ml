@@ -169,7 +169,7 @@ let mk_stats ?(stop = Stop.unlimited ()) () =
 let pv_from_tt (pos : P.t) tt max_len =
   (* TODO: Build PV from search return instead of TT. *)
   let rec loop pos acc remaining =
-    if remaining <= 0 || P.is_threefold_repetition pos
+    if remaining <= 0 || P.rule50_count pos >= 100 || P.is_threefold_repetition pos
     then List.rev acc
     else (
       match TT.probe tt (P.key pos) with
