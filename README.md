@@ -107,13 +107,11 @@ opam exec -- python3 bin/experiment.py start analysis/experiments/smoke --base o
 
 See [match presets, SPRT and resumption](SEARCH_PERF.md#fastchess-matches).
 
-Run paired games between two release engines with `uv` and Python 3.10 or
-later:
+Fastchess draws from 1,500 development positions by default. Add
+`--preset depth --pairs 100 --seed 126` for 200 depth-10 games.
+Use `--holdout --pairs 500` for a separate confirmation run.
 
-```sh
-uv run --with chess==1.11.2 bin/selfplay.py baseline.exe candidate.exe --depth 8 > games.jsonl
-tail -1 games.jsonl
-```
+### Reading benchmark results
 
 - `depth` is the actual completed depth; `requested_depth` is the configured limit.
   Forced mates can finish before that limit.

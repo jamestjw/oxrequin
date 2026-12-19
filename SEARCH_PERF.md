@@ -198,10 +198,15 @@ twice with colors reversed. `--jobs` sets concurrent games. Fastchess shuffles
 the book with `--seed` (default 126). Use the same seed, book and concurrency
 for comparisons. Scheduling and clock variation can still change the games.
 
-The default book has 124 lines. For longer runs supply `--book`
-with one position per EPD line or a PGN with one `[Event ...]` tag per
-opening. Use a curated book with at least as many distinct positions as
-requested pairs. The launcher checks the entry count, not uniqueness.
+By default, Fastchess samples the first 1,500 positions in the balanced
+book. Reserve the last 500 for confirmation with `--holdout --pairs 500`.
+Both pools have equal counts per ECO group. Smaller random samples can vary.
+
+Use `--book bin/balanced-2000.epd --pairs 2000` to play the entire book,
+including the holdout. `--book` also accepts a custom EPD with one position
+per line or a PGN with one `[Event ...]` tag per opening. Use PGN when
+opening history matters for repetition. The launcher checks the entry
+count, so check custom books for duplicate positions before running.
 
 The [balanced book](bin/balanced-2000.epd) contains 400 positions from
 each ECO group A–E, taken after eight moves from Stockfish's
@@ -210,16 +215,16 @@ each ECO group A–E, taken after eight moves from Stockfish's
 Each consecutive block of five contains one opening from each group before
 Fastchess shuffles the book. Stockfish 18 scored each start within ±60 cp
 at depth 10. Each start has a unique pawn structure. Its legal continuations
-through two plies share no position with those of any other balanced or
-default opening. Later transpositions remain possible.
+through two plies share no position with those of any other opening in
+the book. Later transpositions remain possible.
 
 ```sh
 opam exec -- python3 bin/experiment.py start analysis/experiments/search-1 \
   --base origin/main --candidate HEAD --preset stc --jobs 4 \
-  --book bin/balanced-2000.epd --pairs 2000 --sprt gain
+  --pairs 1500 --sprt gain
 ```
 
-SPRT is optional and requires a custom book and a timed `stc` or `ltc`
+SPRT is optional and requires a timed `stc` or `ltc`
 preset. Fastchess uses paired results and normalized Elo (nElo):
 `gain` tests 0 against +5, `non-regression` tests −5 against 0, both with
 α = β = 0.05. Decide on bounds and maximum pairs before starting. If the
@@ -276,36 +281,17 @@ also reproduces on `8ceae1c` and `e829e1d`. Commit `2525505` fixed
 
 ## Compare evaluation or pruning changes
 
-Before changing a parameter, save a baseline UCI engine:
+Compare two commits at depth 10 using the [Fastchess setup](#fastchess-matches):
 
 ```sh
-baseline=$(mktemp -d)
-opam exec -- dune build --profile release bin/main.exe
-cp _build/default/bin/main.exe "$baseline/main.exe"
+opam exec -- python3 bin/experiment.py start analysis/experiments/depth-1 \
+  --base origin/main --candidate HEAD --preset depth --pairs 100 --seed 126
 ```
 
-After the change, build the candidate with the same compiler and profile.
-Run both engines with Python 3.10 or later and `uv`:
-
-```sh
-opam exec -- dune build --profile release bin/main.exe
-uv run --with chess==1.11.2 bin/selfplay.py "$baseline/main.exe" _build/default/bin/main.exe --depth 8 > games.jsonl
-tail -1 games.jsonl
-```
-
-The candidate plays both colors in each of [124 openings](bin/openings.txt)
-for 248 games. The first 24 are the original suite. The next 100 include
-20 from each ECO group (A–E), screened to within ±60 centipawns at depth 10.
-Estimate uncertainty using the 124 opening pairs, since the two games from
-each position are related.
-The default depth is 8, and you cannot set a lower depth. A mate score can
-end a search before the requested depth. Each game records its moves,
-completed depths, and the candidate's score.
-The runner claims available draws. It stops with an error if a game has no
-result after 300 plies.
-Treat these games as a first check. Fixed depth gives a slower evaluation
-more time. Test promising changes with new openings and equal clocks before
-you judge their strength.
+Estimate uncertainty using the 100 opening pairs because the two games
+from each position are related. Fixed depth gives a slower evaluation
+more time. Confirm promising changes in a new directory with
+`--preset ltc --holdout --pairs 500` to give both engines equal clocks.
 
 ## Earlier experiments worth remembering
 

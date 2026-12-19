@@ -17,6 +17,8 @@ import compare_bench
 import tactics
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_BOOK = ROOT / "bin/balanced-2000.epd"
+DEVELOPMENT_PAIRS = 1500
 PRESETS = {
     "smoke": "tc=2+0.02",
     "stc": "tc=5+0.05",
@@ -97,19 +99,15 @@ def save_report(directory, report):
     print(data, flush=True)
 
 
-def prepare_book(directory, book):
+def prepare_book(directory, book, *, holdout):
     if book:
         target = directory / ("book" + book.suffix.lower())
         shutil.copyfile(book, target)
     else:
-        target = directory / "book.pgn"
-        openings = (ROOT / "bin/openings.txt").read_text().splitlines()
-        target.write_text(
-            "".join(
-                f'[Event "OxRequin"]\n[Result "*"]\n\n{moves} *\n\n'
-                for moves in openings
-            )
-        )
+        target = directory / "book.epd"
+        openings = DEFAULT_BOOK.read_text().splitlines()
+        selected = openings[DEVELOPMENT_PAIRS:] if holdout else openings[:DEVELOPMENT_PAIRS]
+        target.write_text("\n".join(selected) + "\n")
     if target.suffix == ".epd":
         count = sum(
             bool(line.strip()) and not line.startswith("#")
@@ -175,7 +173,7 @@ def prepare(args, fastchess, *, checks=False):
             f"{directory} already exists. Choose a new directory or resume."
         )
     directory.mkdir(parents=True, exist_ok=False)
-    book, count = prepare_book(directory, args.book)
+    book, count = prepare_book(directory, args.book, holdout=args.holdout)
     if args.pairs > count:
         raise SystemExit(
             f"Requested {args.pairs} pairs but found only {count} openings."
@@ -187,6 +185,7 @@ def prepare(args, fastchess, *, checks=False):
         "created": datetime.now(timezone.utc).isoformat(),
         "commits": commits,
         "preset": args.preset,
+        "book": str(args.book) if args.book else ("holdout" if args.holdout else "development"),
         "host": platform.platform(),
         "architecture": platform.machine(),
         "cpus": os.cpu_count(),
@@ -361,7 +360,13 @@ def main():
     start.add_argument("--pairs", type=positive, default=4)
     start.add_argument("--jobs", type=positive, default=2)
     start.add_argument("--seed", type=positive, default=126)
-    start.add_argument("--book", type=Path)
+    books = start.add_mutually_exclusive_group()
+    books.add_argument(
+        "--book", type=Path, help="Use a PGN or EPD instead of the 1,500 development openings."
+    )
+    books.add_argument(
+        "--holdout", action="store_true", help="Use the 500 reserved confirmation openings."
+    )
     start.add_argument("--sprt", choices=BOUNDS)
     commands.add_parser("start", parents=[start])
     pipeline = commands.add_parser("run", parents=[start])
@@ -378,8 +383,8 @@ def main():
     if args.action in ("start", "run"):
         if args.book and args.book.suffix.lower() not in (".pgn", ".epd"):
             parser.error("Use a PGN or EPD opening book.")
-        if args.sprt and (args.preset not in ("stc", "ltc") or not args.book):
-            parser.error("SPRT requires --preset stc or ltc and --book.")
+        if args.sprt and args.preset not in ("stc", "ltc"):
+            parser.error("SPRT requires --preset stc or ltc.")
         if args.action == "run":
             args.cases = tactics.load(args.suite)
         opts = prepare(args, fastchess, checks=args.action == "run")
