@@ -128,9 +128,9 @@ opam exec -- uv run --with chess==1.11.2 bin/tactics.py analysis/experiments/tac
   --base origin/main --candidate HEAD --suite all --depth 7
 ```
 
-Use a fresh directory. The default suite has 13 [EPD positions](test/fixtures/tactics.epd),
+Use a fresh directory. The default suite has 14 [EPD positions](test/fixtures/tactics.epd),
 including the threefold game below. It includes the seven inline mating
-tests, a benchmark mate, promotions, defense and the Saavedra and Réti studies.
+tests, a benchmark mate, promotions, defense, a pawn ending and the Saavedra and Réti studies.
 Pass `--suite path/to/file.epd` for one position per line with `bm` moves in
 SAN and optional unique `id` strings. The optional `history` string lists UCI
 moves from the starting position to the EPD position. Use `--movetime 200` for milliseconds
@@ -241,6 +241,11 @@ Fastchess settings and statistics, `games.pgn` contains annotated games,
 and each session has a separate log and `events-*.jsonl` stream.
 
 ### Regression: PV continues after threefold repetition
+
+The `pawn-draw` case starts without game history. The
+[six-piece tablebase](https://lichess.org/analysis/standard/8/8/8/8/3k2p1/2p3P1/2P1K3/8_w_-_-_0_1)
+gives Kf2 as White's only drawing move. Repeating Kf2 Ke4 Ke2 Kd4 twice
+reaches threefold in eight plies. Black also has other drawing replies.
 
 The `threefold` case uses [Hamppe–Meitner, Vienna 1872](https://en.wikipedia.org/wiki/Immortal_Draw).
 The players agreed to a draw after 18...Bb7+, the second occurrence of

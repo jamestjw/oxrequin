@@ -276,6 +276,13 @@ let%test_unit "completed depths report legal lines starting with the chosen move
   assert (T.equal_move (List.hd_exn final.pv) best)
 ;;
 
+let%test_unit "find the only drawing king move without prior game history" =
+  let pos = P.from_fen "8/8/8/8/3k2p1/2p3P1/2P1K3/8 w - - 0 1" |> Stdlib.Result.get_ok in
+  let best, infos = search_with_infos pos 8 in
+  [%test_result: string] (T.show_move best) ~expect:"e2f2";
+  [%test_result: int] (List.last_exn infos).score ~expect:T.value_draw
+;;
+
 let%test_unit "reported PV ends with the move that reaches threefold repetition" =
   let pos =
     play_uci_moves
