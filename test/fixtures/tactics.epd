@@ -10,4 +10,5 @@ r1bq3r/ppp1nQ2/2kp1N2/2b3n1/4P3/8/P2N1PPP/1RR3K1 w - - bm Qd5+; id "queen-sacrif
 8/8/8/8/3k4/8/3Kp3/8 w - - bm Kxe2; id "stop-promotion";
 8/2P5/8/8/3r4/8/2K5/k7 w - - bm c8=R; id "saavedra";
 7K/8/k1P5/7p/8/8/8/8 w - - bm Kg7; id "reti";
-4rrk1/pp1b1pbp/q2p2p1/P2P4/1BRp4/3P2PP/1P3PBK/3Q1R2 w - - bm Rc1; id "threefold"; history "e2e4 c7c5 b1c3 b8c6 g2g3 g7g6 d2d3 f8g7 f1g2 d7d6 g1f3 g8f6 e1g1 e8g8 h2h3 c6d4 c1d2 c8d7 a2a4 e7e5 f3d4 c5d4 c3d5 f6d5 e4d5 d8c8 g1h2 c8c5 c2c3 a8e8 c3d4 e5d4 a1c1 c5b6 a4a5 b6a6 d2b4 d7f5 c1c4 f5d7";
+8/8/8/8/3k2p1/2p3P1/2P1K3/8 w - - bm Kf2; id "pawn-draw";
+r2k3r/1bp2ppp/1pK5/p2pp3/8/P7/1PPP2PP/R1BQ2NR w - - bm Kb5; id "threefold"; history "e2e4 e7e5 b1c3 f8c5 c3a4 c5f2 e1f2 d8h4 f2e3 h4f4 e3d3 d7d5 d3c3 f4e4 c3b3 b8a6 a2a3 e4a4 b3a4 a6c5 a4b4 a7a5 b4c5 g8e7 f1b5 e8d8 b5c6 b7b6 c5b5 e7c6 b5c6 c8b7 c6b5 b7a6 b5c6 a6b7";

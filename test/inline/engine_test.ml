@@ -276,23 +276,43 @@ let%test_unit "completed depths report legal lines starting with the chosen move
   assert (T.equal_move (List.hd_exn final.pv) best)
 ;;
 
+let%test_unit "find the only drawing king move without prior game history" =
+  let pos = P.from_fen "8/8/8/8/3k2p1/2p3P1/2P1K3/8 w - - 0 1" |> Stdlib.Result.get_ok in
+  let best, infos = search_with_infos pos 8 in
+  [%test_result: string] (T.show_move best) ~expect:"e2f2";
+  [%test_result: int] (List.last_exn infos).score ~expect:T.value_draw
+;;
+
 let%test_unit "reported PV ends with the move that reaches threefold repetition" =
   let pos =
     play_uci_moves
       P.from_start_pos
       (Utils.words
-         "e2e4 c7c5 b1c3 b8c6 g2g3 g7g6 d2d3 f8g7 f1g2 d7d6 g1f3 g8f6 e1g1 e8g8 \
-          h2h3 c6d4 c1d2 c8d7 a2a4 e7e5 f3d4 c5d4 c3d5 f6d5 e4d5 d8c8 g1h2 c8c5 \
-          c2c3 a8e8 c3d4 e5d4 a1c1 c5b6 a4a5 b6a6 d2b4 d7f5 c1c4 f5d7")
+         "e2e4 e7e5 b1c3 f8c5 c3a4 c5f2 e1f2 d8h4 f2e3 h4f4 e3d3 d7d5 d3c3 f4e4 \
+          c3b3 b8a6 a2a3 e4a4 b3a4 a6c5 a4b4 a7a5 b4c5 g8e7 f1b5 e8d8 b5c6 b7b6 \
+          c5b5 e7c6 b5c6 c8b7 c6b5 b7a6 b5c6 a6b7")
   in
   let best, infos = search_with_infos pos 7 in
   let final = List.last_exn infos in
   [%test_result: int] final.depth ~expect:7;
-  [%test_result: string] (T.show_move best) ~expect:"c4c1";
+  [%test_result: string] (T.show_move best) ~expect:"c6b5";
   [%test_result: int] final.score ~expect:T.value_draw;
-  [%test_result: string list]
-    (List.map final.pv ~f:T.show_move)
-    ~expect:[ "c4c1"; "d7f5"; "c1c4"; "f5d7"; "c4c1" ]
+  let cycle = [ "c6b5"; "b7a6"; "b5c6"; "a6b7" ] in
+  [%test_result: string list] (List.map final.pv ~f:T.show_move) ~expect:cycle;
+  let repeated = play_uci_moves pos cycle in
+  assert (P.is_threefold_repetition repeated);
+  let module TT = Transposition_table in
+  let tt = TT.mk () in
+  ignore
+  @@ TT.store
+       tt
+       ~key:(P.key repeated)
+       ~m:best
+       ~depth:1
+       ~bound:TT.BOUND_EXACT
+       ~value:T.value_draw
+       ~eval_value:T.value_draw;
+  assert (List.is_empty (S.pv_from_tt repeated tt 1))
 ;;
 
 [@@@ocamlformat "disable"]

@@ -128,9 +128,9 @@ opam exec -- uv run --with chess==1.11.2 bin/tactics.py analysis/experiments/tac
   --base origin/main --candidate HEAD --suite all --depth 7
 ```
 
-Use a fresh directory. The default suite has 13 [EPD positions](test/fixtures/tactics.epd),
+Use a fresh directory. The default suite has 14 [EPD positions](test/fixtures/tactics.epd),
 including the threefold game below. It includes the seven inline mating
-tests, a benchmark mate, promotions, defense and the Saavedra and Réti studies.
+tests, a benchmark mate, promotions, defense, a pawn ending and the Saavedra and Réti studies.
 Pass `--suite path/to/file.epd` for one position per line with `bm` moves in
 SAN and optional unique `id` strings. The optional `history` string lists UCI
 moves from the starting position to the EPD position. Use `--movetime 200` for milliseconds
@@ -198,15 +198,25 @@ twice with colors reversed. `--jobs` sets concurrent games. Fastchess shuffles
 the book with `--seed` (default 126). Use the same seed, book and concurrency
 for comparisons. Scheduling and clock variation can still change the games.
 
-The bundled 24 lines are for smoke tests. For longer runs supply `--book`
+The default book has 124 lines. For longer runs supply `--book`
 with one position per EPD line or a PGN with one `[Event ...]` tag per
 opening. Use a curated book with at least as many distinct positions as
 requested pairs. The launcher checks the entry count, not uniqueness.
 
+The [balanced book](bin/balanced-2000.epd) contains 400 positions from
+each ECO group A–E, taken after eight moves from Stockfish's
+[8moves_v3.pgn](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/8moves_v3.pgn.zip)
+([CC0](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/LICENSE)).
+Each consecutive block of five contains one opening from each group before
+Fastchess shuffles the book. Stockfish 18 scored each start within ±60 cp
+at depth 10. Each start has a unique pawn structure. Its legal continuations
+through two plies share no position with those of any other balanced or
+default opening. Later transpositions remain possible.
+
 ```sh
 opam exec -- python3 bin/experiment.py start analysis/experiments/search-1 \
   --base origin/main --candidate HEAD --preset stc --jobs 4 \
-  --book /path/to/openings.epd --pairs 10000 --sprt gain
+  --book bin/balanced-2000.epd --pairs 2000 --sprt gain
 ```
 
 SPRT is optional and requires a custom book and a timed `stc` or `ltc`
@@ -232,9 +242,21 @@ and each session has a separate log and `events-*.jsonl` stream.
 
 ### Regression: PV continues after threefold repetition
 
+The `pawn-draw` case starts without game history. The
+[six-piece tablebase](https://lichess.org/analysis/standard/8/8/8/8/3k2p1/2p3P1/2P1K3/8_w_-_-_0_1)
+gives Kf2 as White's only drawing move. Repeating Kf2 Ke4 Ke2 Kd4 twice
+reaches threefold in eight plies. Black also has other drawing replies.
+
+The `threefold` case uses [Hamppe–Meitner, Vienna 1872](https://en.wikipedia.org/wiki/Immortal_Draw).
+The players agreed to a draw after 18...Bb7+, the second occurrence of
+the position after 16...Bb7+. Continuing with 19.Kb5 Ba6+ 20.Kc6 Bb7+
+reaches the third occurrence. White's other king moves allow mate and
+Black needs the checks to compensate for the material deficit.
+
 Fastchess 1.8.3-alpha flagged this in game 2 of the 2+0.02 smoke match
-on 2026-12-18. White was `56395e5`, Black was `e829e1d`. The `threefold`
-case in the tactical suite reproduces it at depth 7 on `56395e5`.
+on 2026-12-18. White was `56395e5`, Black was `e829e1d`. The original
+`threefold` case in `git show 0eb0ff6:test/fixtures/tactics.epd` reproduces
+it at depth 7 on `56395e5`. Other continuations are playable in that game.
 
 White to move after 40 plies:
 `4rrk1/pp1b1pbp/q2p2p1/P2P4/1BRp4/3P2PP/1P3PBK/3Q1R2 w - - 5 21`.
