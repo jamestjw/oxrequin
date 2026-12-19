@@ -23,6 +23,7 @@ class MatchTest(unittest.TestCase):
             candidate="new",
             directory=self.match,
             book=None,
+            holdout=False,
             preset="smoke",
             seed=123,
             pairs=4,
@@ -45,6 +46,8 @@ class MatchTest(unittest.TestCase):
     def test_paired_smoke(self):
         opts = self.prepare()
         self.assertIn("-repeat", opts)
+        self.assertIn("format=epd", opts)
+        self.assertEqual(opts[opts.index("-srand") + 1], "123")
         self.assertEqual(opts[opts.index("-rounds") + 1], "4")
         self.assertEqual(opts[1], "cmd=./candidate")
         self.assertIn("tc=2+0.02", opts)
@@ -96,8 +99,27 @@ class MatchTest(unittest.TestCase):
             self.assertIn(opt, opts)
         self.assertFalse(any(opt.startswith("depth=") for opt in opts))
 
+    def test_disjoint_opening_sets(self):
+        development, n = experiment.prepare_book(self.root, None, holdout=False)
+        self.assertEqual(n, 1500)
+        self.args.holdout = True
+        self.args.pairs = 500
+        self.prepare()
+        a = development.read_text().splitlines()
+        b = (self.match / "book.epd").read_text().splitlines()
+        self.assertEqual(len(b), 500)
+        self.assertEqual(len(set(a + b)), 2000)
+        self.assertEqual(a + b, experiment.DEFAULT_BOOK.read_text().splitlines())
+
+    def test_custom_pgn_preserves_history(self):
+        self.args.book = self.root / "custom.pgn"
+        self.args.book.write_text('[Event "Test"]\n\n1. e4 e5 *\n')
+        self.args.pairs = 1
+        self.assertIn("format=pgn", self.prepare())
+        self.assertEqual((self.match / "book.pgn").read_bytes(), self.args.book.read_bytes())
+
     def test_no_book_recycling(self):
-        self.args.pairs = 1000
+        self.args.pairs = 1501
         with self.assertRaisesRegex(SystemExit, "openings"):
             self.prepare()
 
@@ -125,7 +147,7 @@ class MatchTest(unittest.TestCase):
                     "manifest.json",
                     "candidate",
                     "baseline",
-                    "book.pgn",
+                    "book.epd",
                     "match.json",
                     "games.pgn",
                 ]
