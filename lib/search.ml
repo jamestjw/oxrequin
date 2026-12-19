@@ -291,10 +291,9 @@ let rec pv_search
     then value + ply
     else value
   in
-  let remaining_depth = max_depth - curr_ply in
   if P.is_draw pos ply
   then T.value_draw
-  else if curr_ply >= T.max_ply
+  else if ply >= T.max_ply || curr_ply >= T.max_ply
   then static_eval stats pos is_white
   else (
     stats.tt_probes <- stats.tt_probes + 1;
@@ -311,6 +310,10 @@ let rec pv_search
       | None -> static_eval stats pos is_white
     in
     let is_in_check = P.is_in_check pos in
+    let curr_ply =
+      if is_in_check && ply < 2 * (max_depth + 1) then curr_ply - 1 else curr_ply
+    in
+    let remaining_depth = max_depth - curr_ply in
     (* All consumers of the static eval (NMP, RFP, TT eval slot) are gated on
        not being in check, so don't pay for an eval here when in check. *)
     let eval_value = if is_in_check then T.value_none else get_eval_value tt_entry in
