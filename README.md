@@ -54,6 +54,37 @@ opam exec -- dune exec --profile release oxrequin
 Send `uci`, `isready`, `position startpos`, and `go depth 5` on separate
 lines. The engine prints a `bestmove` line after searching. Send `quit` to exit.
 
+## Optional Syzygy tablebases
+
+The default build needs no tablebase library. To enable Syzygy, make
+[Fathom](https://github.com/jdart1/Fathom)'s headers and `libfathom` available
+to the C compiler and linker, then build with:
+
+```sh
+OXREQUIN_FATHOM=1 opam exec -- dune build --profile release
+```
+
+If Fathom is outside your system search paths, set `C_INCLUDE_PATH` to the
+directory with `tbprobe.h` and `tbconfig.h` and `LIBRARY_PATH` to the library
+directory. For a shared library, make it available to the loader as well
+(`LD_LIBRARY_PATH` on Linux).
+
+Send `setoption name SyzygyPath value /path/to/tables` to load `.rtbw` files.
+Use a colon to separate directories on Unix. Send
+`setoption name SyzygyPath value <empty>` to disable probes. The engine searches
+normally when no matching table is available. `tbhits` in UCI search output
+counts successful probes.
+
+The engine probes interior search positions only when the halfmove clock is
+zero and there are no castling rights. Cursed wins and blessed losses count as
+draws under the fifty-move rule. Wins and losses use a non-mate score. The
+engine still searches for a move. It does not probe distance to zero, rank
+root moves with tablebases, or guarantee progress in won endings.
+
+Fathom is [MIT-licensed](https://github.com/jdart1/Fathom/blob/master/LICENSE)
+and is compatible with this project's GPL-3.0-only license. The repository
+does not bundle Fathom or tablebase files.
+
 ## Time control
 
 `go` reads `wtime`, `btime`, `winc`, `binc`, `movestogo`, and `movetime`, all in

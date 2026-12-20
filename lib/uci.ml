@@ -76,9 +76,10 @@ let parse_go args =
     args
 ;;
 
-let format_info ({ depth; seldepth; score; nodes; nps; tthit; cut; pv; _ } : S.info) =
+let format_info ({ depth; seldepth; score; nodes; nps; tthit; tbhits; cut; pv; _ } : S.info) =
+  let tablebase_info = if tbhits = 0 then "" else Printf.sprintf " tbhits %d" tbhits in
   Printf.sprintf
-    "info depth %d seldepth %d %s nodes %d nps %d tthit %d cut %d pv %s"
+    "info depth %d seldepth %d %s nodes %d nps %d tthit %d cut %d%s pv %s"
     depth
     seldepth
     (format_uci_score score)
@@ -86,6 +87,7 @@ let format_info ({ depth; seldepth; score; nodes; nps; tthit; cut; pv; _ } : S.i
     nps
     tthit
     cut
+    tablebase_info
     (String.concat ~sep:" " (List.map pv ~f:T.show_move))
 ;;
 
@@ -108,7 +110,7 @@ let handle_go ~send { pos; max_depth; move_overhead } args =
   send ("bestmove " ^ format_move best_move)
 ;;
 
-let handle_setoption state args =
+let handle_setoption ~send ~line state args =
   let name, value =
     List.split_while args ~f:(fun word -> not (String.equal word "value"))
   in
@@ -118,6 +120,23 @@ let handle_setoption state args =
     (match Int.of_string_opt n with
      | Some n -> { state with move_overhead = Int.clamp_exn n ~min:0 ~max:5000 }
      | None -> state)
+  | [ "name"; "SyzygyPath" ], _ ->
+    let path =
+      match value with
+      | [] -> ""
+      | _ ->
+        let start = String.substr_index_exn line ~pattern:"value" + String.length "value" in
+        String.drop_prefix line start |> String.strip
+    in
+    let message =
+      match Syzygy.set_path path with
+      | Disabled -> "Syzygy disabled"
+      | Unavailable -> "Syzygy unavailable in this build"
+      | No_tables -> "No Syzygy tables found"
+      | Ready largest -> Printf.sprintf "Syzygy loaded (up to %d pieces)" largest
+    in
+    send ("info string " ^ message);
+    state
   | _ -> state
 ;;
 
@@ -143,7 +162,7 @@ let handle_line ~send state line =
      | Error message ->
        send ("info string " ^ message);
        Some state)
-  | "setoption" :: args -> Some (handle_setoption state args)
+  | "setoption" :: args -> Some (handle_setoption ~send ~line state args)
   | "go" :: args ->
     handle_go ~send state args;
     Some state

@@ -38,6 +38,24 @@ let%test_unit "UCI accepts legal castling and rejects illegal moves and malforme
     ~f:(fun command -> assert (Result.is_error (parse command)))
 ;;
 
+let%test_unit "UCI searches normally with an unusable SyzygyPath" =
+  let replies = ref [] in
+  let send line = replies := line :: !replies in
+  let command state line = Uci.handle_line ~send state line |> Option.value_exn in
+  let state =
+    command Uci.initial_state "setoption name SyzygyPath value /dev/null/no such tables:"
+  in
+  assert (
+    List.equal String.equal !replies [ "info string Syzygy unavailable in this build" ]
+    || List.equal String.equal !replies [ "info string No Syzygy tables found" ]);
+  let state = command state "position fen k7/8/8/8/8/5n2/6b1/7K w - - 0 1" in
+  let state = command state "go depth 1" in
+  assert (List.exists !replies ~f:(String.equal "bestmove h1g2"));
+  assert (not (List.exists !replies ~f:(String.is_substring ~substring:"tbhits")));
+  ignore (command state "setoption name SyzygyPath value <empty>" : Uci.t);
+  [%test_result: string] (List.hd_exn !replies) ~expect:"info string Syzygy disabled"
+;;
+
 let%test_unit "promotion hashes match a freshly loaded position" =
   let pos = position "7k/P7/8/8/8/8/8/4K3 w - - 0 1" in
   let promoted = position "Q6k/8/8/8/8/8/8/4K3 b - - 0 1" in

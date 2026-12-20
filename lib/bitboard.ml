@@ -26,6 +26,7 @@ module Bitboard : sig
 
   val box : int64_u -> t
   val unbox : t -> int64_u
+  val to_int64 : t -> int64
   val show : t -> string
   val sexp_of_t : t -> Sexp.t
   val compare : t -> t -> int
@@ -127,6 +128,7 @@ end = struct
 
   let box = UInt64.box
   let unbox = UInt64.unbox
+  let to_int64 = UInt64.to_int64
 
   let sexp_of_t t = Sexp.Atom (UInt64.to_string t)
   let compare = UInt64.compare
