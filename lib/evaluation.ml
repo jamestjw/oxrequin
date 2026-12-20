@@ -126,6 +126,41 @@ let threatened_by_pawn_penalty =
   List.map ~f:(Utils.uncurry Score.mk) data |> Array.of_list
 ;;
 
+let king_zones colour =
+  Array.init 64 ~f:(fun i ->
+    let king = Option.value_exn (Types.square_of_enum i) in
+    let ring = BB.attacks_bb Types.KING king in
+    let row = BB.bb_or_sq (BB.bb_and ring (BB.rank_bb_of_sq king)) king in
+    let front = BB.shift row (Types.pawn_push_direction colour) in
+    if BB.bb_is_empty front then row else front)
+;;
+
+let white_zones = king_zones Types.WHITE
+let black_zones = king_zones Types.BLACK
+
+let king_zone pos colour =
+  let king = P.square_of_pt_and_colour pos Types.KING colour in
+  let zones =
+    if Types.equal_colour colour Types.WHITE then white_zones else black_zones
+  in
+  zones.(Types.square_to_enum king)
+;;
+
+let shelter_weakness pos colour front =
+  let pawns = P.pieces_of_colour_and_pt pos colour Types.PAWN in
+  let gaps = BB.bb_and front (BB.bb_not pawns) in
+  let advanced = BB.shift gaps (Types.pawn_push_direction colour) in
+  (3 * BB.popcount gaps) - (BB.popcount (BB.bb_and advanced pawns) * 2)
+;;
+
+let shelter_penalty pos colour =
+  let front = king_zone pos colour in
+  let weakness = shelter_weakness pos colour front in
+  let danger = (3 * weakness * weakness / 4) + (4 * weakness) in
+  let queens = P.pieces_of_colour_and_pt pos (Types.other_colour colour) Types.QUEEN in
+  Score.mk (if BB.bb_not_zero queens then danger else danger / 4) 0
+;;
+
 let evaluate_pieces pos us enemy_pawns =
   let mobility_area = BB.bb_not (BB.bb_or enemy_pawns (P.pieces_of_colour pos us)) in
   let occupied = P.pieces pos in
@@ -167,6 +202,8 @@ let evaluate ~pawn_table pos =
     Score.Infix.(
       score
       + Pawns.score pawns
+      + shelter_penalty pos Types.BLACK
+      - shelter_penalty pos Types.WHITE
       + evaluate_pieces pos Types.WHITE (Pawns.attacks pawns Types.BLACK)
       - evaluate_pieces pos Types.BLACK (Pawns.attacks pawns Types.WHITE))
   in
