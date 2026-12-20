@@ -1769,22 +1769,33 @@ module Position = struct
   ;;
 
   let is_threefold_repetition { st = { repetition; _ }; _ } = repetition < 0
+  let dark_squares = BB.box (UInt64.unbox (UInt64.of_int64 0xaa55aa55aa55aa55L))
+  let light_squares = BB.bb_not dark_squares
+
+  let has_dead_material { by_type_bb = { pawns; knights; bishops; rooks; queens; _ }; _ } =
+    BB.bb_is_empty pawns
+    && BB.bb_is_empty (BB.bb_or rooks queens)
+    && ((not (BB.more_than_one (BB.bb_or knights bishops)))
+        || (BB.bb_is_empty knights
+            && (BB.bb_is_empty (BB.bb_and bishops dark_squares)
+                || BB.bb_is_empty (BB.bb_and bishops light_squares))))
+  ;;
 
   (*
-   * Tests whether the position is drawn by 50-move rule
-   * or by repetition. It does not detect stalemates.
+   * Tests for draws by dead material, the 50-move rule, or repetition.
+   * It does not detect stalemates.
    *)
   (* TODO: Document what the argument `ply` here means *)
   let is_draw ({ st = { rule50; repetition; _ }; _ } as pos) ply =
     (* 50-move rule *)
     (* TODO: Check that move list is not empty*)
     (rule50 > 99 && (BB.bb_is_empty @@ checkers pos))
-    ||
     (* Return a draw score if a position repeats once earlier but strictly
           after the root, or repeats twice before or at the root. *)
     (* Note that negative values represent 3-fold repetitions, and 0 means
           that there was no repetition at all *)
-    (repetition <> 0 && repetition < ply)
+    || (repetition <> 0 && repetition < ply)
+    || has_dead_material pos
   ;;
 
   (* Tests whether there has been at least one repetition
