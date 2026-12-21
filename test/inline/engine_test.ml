@@ -20,6 +20,50 @@ let play_uci_moves pos moves =
   | Error message -> failwith message
 ;;
 
+let%test_unit "is_draw recognizes dead material with no move history" =
+  List.iter
+    [ "4k3/8/8/8/8/8/8/4K3 w - - 0 1"
+    ; "4k3/8/8/8/8/8/2N5/4K3 w - - 0 1"
+    ; "4k3/8/8/1B6/8/8/8/4K3 b - - 0 1"
+    ; "4k3/8/2b5/8/B3B3/8/8/4K3 w - - 0 1"
+    ; "4k3/8/8/2b5/8/4B3/8/4K3 b - - 0 1"
+    ]
+    ~f:(fun fen ->
+      let pos = P.from_fen fen |> Stdlib.Result.get_ok in
+      [%test_result: bool] (P.is_draw pos 0) ~expect:true)
+;;
+
+let%test_unit "is_draw retains material that can allow mate" =
+  List.iter
+    [ "4k3/8/8/8/8/8/2N2N2/4K3 w - - 0 1"
+    ; "4k3/8/2n5/8/8/8/2N5/4K3 w - - 0 1"
+    ; "4k3/8/8/8/8/8/2N2B2/4K3 w - - 0 1"
+    ; "4k3/8/2b5/8/8/4B3/8/4K3 w - - 0 1"
+    ; "4k3/8/2b5/8/B7/8/7P/4K3 w - - 0 1"
+    ; "4k3/8/8/8/8/8/2R5/4K3 w - - 0 1"
+    ; "4k3/8/8/8/8/8/2Q5/4K3 w - - 0 1"
+    ]
+    ~f:(fun fen ->
+      let pos = P.from_fen fen |> Stdlib.Result.get_ok in
+      [%test_result: bool] (P.is_draw pos 1) ~expect:false)
+;;
+
+let%test_unit "qsearch scores a lone bishop versus king as a draw" =
+  let pos = P.from_fen "8/8/2b5/5k2/8/8/5K2/8 b - - 0 104" |> Stdlib.Result.get_ok in
+  let score =
+    S.qsearch
+      pos
+      (-T.value_infinite)
+      T.value_infinite
+      false
+      1
+      ~stats:(S.mk_stats ())
+      ~quiet_check_plies:S.qsearch_quiet_check_plies
+      ~check_depth:S.qsearch_check_depth
+  in
+  [%test_result: int] score ~expect:T.value_draw
+;;
+
 let%test_unit "qsearch scores stalemate before stand pat and depth limits" =
   let pos = P.from_fen "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1" |> Stdlib.Result.get_ok in
   assert (not (P.is_in_check pos));
@@ -121,7 +165,7 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
     [ (* Unpinned pawn push, king move, and a position where only the knight
          can move exercise the two fast paths and the full-generation fallback. *)
       "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-    ; "7k/8/6K1/8/8/8/8/8 b - - 0 1"
+    ; "7k/R7/6K1/8/8/8/8/8 b - - 0 1"
     ; "n6k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
     ; (* Stalemate, including a pinned knight that has pseudo-legal moves. *)
       "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
@@ -157,6 +201,19 @@ let search_with_infos ?budget pos depth =
   let on_info info = infos := info :: !infos in
   let best_move = S.get_best_move ~on_info ?budget pos depth in
   best_move, List.rev !infos
+;;
+
+let%test_unit "search scores Kxf2 after the queen trade as a draw" =
+  let pos = P.from_fen "8/8/2b5/5k2/8/8/5q2/4K3 w - - 0 104" |> Stdlib.Result.get_ok in
+  let best, infos = search_with_infos pos 3 in
+  [%test_result: string] (T.show_move best) ~expect:"e1f2";
+  [%test_result: int] (List.last_exn infos).score ~expect:T.value_draw
+;;
+
+let%test_unit "search can find mate with two knights against a lone king" =
+  let pos = P.from_fen "7k/5K2/5N2/4N3/8/8/8/8 w - - 0 1" |> Stdlib.Result.get_ok in
+  let _, infos = search_with_infos pos 2 in
+  [%test_result: int] (List.last_exn infos).score ~expect:(T.value_mate - 1)
 ;;
 
 let check_cumulative_infos infos =
