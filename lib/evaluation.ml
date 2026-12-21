@@ -152,14 +152,17 @@ let shelter_weakness pos colour front =
   let pawns = P.pieces_of_colour_and_pt pos colour Types.PAWN in
   let gaps = BB.bb_and front (BB.bb_not pawns) in
   let advanced = BB.shift gaps (Types.pawn_push_direction colour) in
+  (* TODO: Tune the gap cost (3) and the credit for an advanced pawn (2) together. *)
   (3 * BB.popcount gaps) - (BB.popcount (BB.bb_and advanced pawns) * 2)
 ;;
 
 let shelter_penalty pos colour =
   let front = king_shelter_mask pos colour in
   let weakness = shelter_weakness pos colour front in
+  (* TODO: Fit the quadratic (3/4) and linear (4) weights across shelter strengths. *)
   let danger = (3 * weakness * weakness / 4) + (4 * weakness) in
   let queens = P.pieces_of_colour_and_pt pos (Types.other_colour colour) Types.QUEEN in
+  (* TODO: Tune the quarter penalty on positions where the opponent has no queen. *)
   Score.mk (if BB.bb_not_zero queens then danger else danger / 4) 0
 ;;
 
