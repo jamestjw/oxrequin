@@ -10,6 +10,13 @@ type t =
   }
 
 let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 }
+
+let syzygy_path =
+  match Stdlib.Sys.getenv_opt "OXREQUIN_SYZYGY_PATH" with
+  | Some path when not (String.is_empty path) -> path
+  | _ -> "<empty>"
+;;
+
 let format_move m = if T.move_is_none m then "0000" else T.show_move m
 
 let play_moves pos moves =
@@ -76,7 +83,9 @@ let parse_go args =
     args
 ;;
 
-let format_info ({ depth; seldepth; score; nodes; nps; tthit; tbhits; cut; pv; _ } : S.info) =
+let format_info
+      ({ depth; seldepth; score; nodes; nps; tthit; tbhits; cut; pv; _ } : S.info)
+  =
   let tablebase_info = if tbhits = 0 then "" else Printf.sprintf " tbhits %d" tbhits in
   Printf.sprintf
     "info depth %d seldepth %d %s nodes %d nps %d tthit %d cut %d%s pv %s"
@@ -125,7 +134,9 @@ let handle_setoption ~send ~line state args =
       match value with
       | [] -> ""
       | _ ->
-        let start = String.substr_index_exn line ~pattern:"value" + String.length "value" in
+        let start =
+          String.substr_index_exn line ~pattern:"value" + String.length "value"
+        in
         String.drop_prefix line start |> String.strip
     in
     let message =
@@ -148,7 +159,7 @@ let handle_line ~send state line =
     send "option name Move Overhead type spin default 30 min 0 max 5000";
     send "option name Threads type spin default 1 min 1 max 1024";
     send "option name Hash type spin default 16 min 1 max 33554432";
-    send "option name SyzygyPath type string default <empty>";
+    send ("option name SyzygyPath type string default " ^ syzygy_path);
     send "option name UCI_ShowWDL type check default false";
     send "uciok";
     Some state
@@ -171,6 +182,8 @@ let handle_line ~send state line =
 ;;
 
 let run () =
+  if not (String.equal syzygy_path "<empty>")
+  then ignore (Syzygy.set_path syzygy_path : Syzygy.path_status);
   let rec loop state =
     match Stdlib.read_line () with
     | line ->

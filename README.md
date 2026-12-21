@@ -56,7 +56,17 @@ lines. The engine prints a `bestmove` line after searching. Send `quit` to exit.
 
 ## Optional Syzygy tablebases
 
-The default build needs no tablebase library. To enable Syzygy, make
+The Docker image links Fathom statically and loads all 145 three- through
+five-piece WDL tables from `/app/syzygy` at startup. The build downloads
+about 378 MiB from [Lichess](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/)
+and verifies each file against `deploy/syzygy.sha256`. No runtime download or
+bot configuration change is needed. The engine only uses WDL tables.
+
+To add six-piece WDL tables, mount them read-only at `/extra` and set
+`OXREQUIN_SYZYGY_PATH=/app/syzygy:/extra`. The `SyzygyPath` UCI option
+overrides this startup default.
+
+The default local build needs no tablebase library. To enable Syzygy, make
 [Fathom](https://github.com/jdart1/Fathom)'s headers and `libfathom` available
 to the C compiler and linker, then build with:
 
