@@ -24,8 +24,11 @@ sudo install -d -m 0755 "$install_dir/data"
 sudo chmod 0600 "$install_dir/deploy/.env"
 sudo chmod 0600 "$install_dir/deploy/config/config.yml"
 sudo install -m 0644 "$install_dir/deploy/oxrequin.service" /etc/systemd/system/oxrequin.service
+sudo install -m 0644 "$install_dir/deploy/oxrequin-update.service" /etc/systemd/system/oxrequin-update.service
+sudo install -m 0644 "$install_dir/deploy/oxrequin-update.timer" /etc/systemd/system/oxrequin-update.timer
 sudo systemctl daemon-reload
 sudo docker compose -f "$install_dir/deploy/compose.yaml" pull
 sudo systemctl enable oxrequin.service
+sudo systemctl enable --now oxrequin-update.timer
 sudo systemctl restart oxrequin.service
-printf '%s\n' "OxRequin is installed and enabled. Run 'sudo systemctl restart oxrequin' to pull and start the latest image."
+printf '%s\n' "OxRequin is installed and enabled. A timer checks for a new image every 15 minutes and restarts the bot when one arrives."
