@@ -126,7 +126,7 @@ let threatened_by_pawn_penalty =
   List.map ~f:(Utils.uncurry Score.mk) data |> Array.of_list
 ;;
 
-let king_zones colour =
+let king_shelter_masks colour =
   Array.init 64 ~f:(fun i ->
     let king = Option.value_exn (Types.square_of_enum i) in
     let ring = BB.attacks_bb Types.KING king in
@@ -135,15 +135,17 @@ let king_zones colour =
     if BB.bb_is_empty front then row else front)
 ;;
 
-let white_zones = king_zones Types.WHITE
-let black_zones = king_zones Types.BLACK
+let white_shelter_masks = king_shelter_masks Types.WHITE
+let black_shelter_masks = king_shelter_masks Types.BLACK
 
-let king_zone pos colour =
+let king_shelter_mask pos colour =
   let king = P.square_of_pt_and_colour pos Types.KING colour in
-  let zones =
-    if Types.equal_colour colour Types.WHITE then white_zones else black_zones
+  let masks =
+    if Types.equal_colour colour Types.WHITE
+    then white_shelter_masks
+    else black_shelter_masks
   in
-  zones.(Types.square_to_enum king)
+  masks.(Types.square_to_enum king)
 ;;
 
 let shelter_weakness pos colour front =
@@ -154,7 +156,7 @@ let shelter_weakness pos colour front =
 ;;
 
 let shelter_penalty pos colour =
-  let front = king_zone pos colour in
+  let front = king_shelter_mask pos colour in
   let weakness = shelter_weakness pos colour front in
   let danger = (3 * weakness * weakness / 4) + (4 * weakness) in
   let queens = P.pieces_of_colour_and_pt pos (Types.other_colour colour) Types.QUEEN in

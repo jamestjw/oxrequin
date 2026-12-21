@@ -8,7 +8,7 @@ let position fen = P.from_fen fen |> Stdlib.Result.get_ok
 
 let shelter fen colour =
   let pos = position fen in
-  let front = E.king_zone pos colour in
+  let front = E.king_shelter_mask pos colour in
   E.shelter_weakness pos colour front
 ;;
 
