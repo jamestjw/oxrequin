@@ -86,7 +86,7 @@ module Types = struct
   let value_mate_in_max_ply = value_mate - max_ply
   let value_mated_in_max_ply = -value_mate_in_max_ply
 
-  (* TODO: What is `tb`? *)
+  (* Tablebase scores stay below mate scores and encode wins/losses by distance. *)
   let value_tb = value_mate_in_max_ply - 1
   let value_tb_win_in_max_ply = value_tb - max_ply
   let value_tb_loss_in_max_ply = -value_tb_win_in_max_ply

@@ -72,7 +72,8 @@ module Position = struct
     ; castling_rights : int
     ; (* 50-move rule counter, draw if this reaches 100 as we count in plies *)
       rule50 : int
-    ; plies_from_null : int (* TODO: What's this? *)
+    ; (* Plies since the last null move; repetition search cannot cross it. *)
+      plies_from_null : int
     ; (* En passant square, i.e. the square that the enemy pawn will land on
        after capturing en passant. This conveniently handles the case when
        two possible pawns could capture en passant.*)
@@ -280,7 +281,7 @@ module Position = struct
 
   let game_ply { game_ply; _ } = game_ply
 
-  (* FIXME: Document what this means *)
+  (* Half-moves since the last pawn move or capture, for the 50-move rule. *)
   let rule50_count { st = { rule50; _ }; _ } = rule50
   let is_chess960 { chess960; _ } = chess960
 
@@ -288,7 +289,7 @@ module Position = struct
     Types.castling_right_to_enum cr land castling_rights <> 0
   ;;
 
-  (* FIXME: I think this returns moves generated during the capture stage? *)
+  (* True when the move captures a piece, including en passant. *)
   let is_capture pos m =
     assert (Types.move_is_ok m);
     (* If the destination square is already occupied, then this is a capture. *)
@@ -1785,7 +1786,8 @@ module Position = struct
    * Tests for draws by dead material, the 50-move rule, or repetition.
    * It does not detect stalemates.
    *)
-  (* TODO: Document what the argument `ply` here means *)
+  (* `ply` is the search distance from the root, used to distinguish
+     repetitions inside the current search from those before it. *)
   let is_draw ({ st = { rule50; repetition; _ }; _ } as pos) ply =
     (* 50-move rule *)
     (* TODO: Check that move list is not empty*)
@@ -1812,7 +1814,8 @@ module Position = struct
 
   (* Tests if the position has a move which draws by repetition,
      or an earlier position has a move that directly reaches the current position. *)
-  (* TODO: Document the argument `ply` *)
+  (* `ply` is the search distance from the root, used to distinguish
+     a cycle reached in this search from one that predates the root. *)
   let has_game_cycle
         ({ st = { rule50; plies_from_null; key = original_key; previous; _ }
          ; side_to_move

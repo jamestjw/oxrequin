@@ -25,22 +25,21 @@ module MoveGen = struct
       - EVASIONS | NON_EVASIONS -> We assume that the destination square
       is always legit, and we generate all the promotions to that square.
       _ _others_ -> We generate nothing. *)
-  (* TODO: Why are we passing in the move_list here? Just return a new list? *)
-  let mk_promotions gt dir enemy move_list dst =
+  let mk_promotions gt dir enemy moves dst =
     let src = Types.sq_sub_dir dst dir |> Stdlib.Option.get in
     let all =
       match gt with
       | EVASIONS | NON_EVASIONS -> true
       | _ -> false
     in
-    let move_list =
+    let moves =
       if equal_gen_type gt CAPTURES || all
       then
         Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.QUEEN) dst src
-        :: move_list
-      else move_list
+        :: moves
+      else moves
     in
-    let move_list =
+    let moves =
       if
         (equal_gen_type gt CAPTURES && enemy)
         || (equal_gen_type gt QUIETS && not enemy)
@@ -49,10 +48,10 @@ module MoveGen = struct
         Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.ROOK) dst src
         :: Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.BISHOP) dst src
         :: Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.KNIGHT) dst src
-        :: move_list
-      else move_list
+        :: moves
+      else moves
     in
-    move_list
+    moves
   ;;
 
   let generate_pawn_moves us gt pos target =
@@ -256,8 +255,8 @@ module MoveGen = struct
       let moves_bb =
         if
           checks
-          (* TODO: What's this special treatment of the queen? This is odd
-             since a queen is never a blocker anyway *)
+          (* Queens are filtered to their direct-check squares; other pieces
+             can also give check by moving off a blocker square. *)
           (* If the piece is not a king blocker, then it won't be the case
              that any random move would give check, hence we filter out the
              moves.*)
