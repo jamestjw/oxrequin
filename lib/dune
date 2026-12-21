@@ -1,6 +1,11 @@
 (library
  (name requin)
  (libraries base unix)
+ (foreign_stubs
+  (language c)
+  (names syzygy_stubs)
+  (flags (:standard -DOXREQUIN_FATHOM=%{env:OXREQUIN_FATHOM=0})))
+ (c_library_flags (:include fathom_link_flags.sexp))
  (inline_tests)
  (preprocess
   (pps
@@ -12,6 +17,14 @@
    ppx_inline_test
    ppx_assert
    ppx_let)))
+
+(rule
+ (target fathom_link_flags.sexp)
+ (action
+  (with-stdout-to %{target}
+   (run sh -c
+    "case \"$1\" in 0) echo '()';; 1) echo '(-lfathom)';; *) echo 'OXREQUIN_FATHOM must be 0 or 1' >&2; exit 1;; esac"
+    sh %{env:OXREQUIN_FATHOM=0}))))
 
 (env
  (release

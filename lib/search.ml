@@ -75,6 +75,7 @@ type stats =
   ; mutable cutoffs : int
   ; mutable tt_probes : int
   ; mutable tt_hits : int
+  ; mutable tbhits : int
   ; pawn_table : Pawns.table
   ; mutable lmr_attempts : int
   ; mutable lmr_reruns : int
@@ -104,6 +105,7 @@ type info =
   ; aspiration_retries : int
   ; aspiration_nodes : int
   ; tthit : int
+  ; tbhits : int
   ; cut : int
   ; lmr : int
   ; lmr_re : int
@@ -156,6 +158,7 @@ let mk_stats ?(stop = Stop.unlimited ()) () =
   ; cutoffs = 0
   ; tt_probes = 0
   ; tt_hits = 0
+  ; tbhits = 0
   ; pawn_table = Pawns.create ()
   ; lmr_attempts = 0
   ; lmr_reruns = 0
@@ -291,11 +294,28 @@ let rec pv_search
     then value + ply
     else value
   in
-  if P.is_draw pos ply
-  then T.value_draw
-  else if ply >= T.max_ply || curr_ply >= T.max_ply
-  then static_eval stats pos is_white
-  else (
+  let is_draw = P.is_draw pos ply in
+  let at_ply_limit = ply >= T.max_ply || curr_ply >= T.max_ply in
+  let wdl = if is_draw || at_ply_limit then None else Syzygy.probe pos in
+  match wdl with
+  | Some wdl ->
+    stats.tbhits <- stats.tbhits + 1;
+    let in_check = P.is_in_check pos in
+    let has_move =
+      if in_check
+      then not (List.is_empty (Move_picker.qsearch_evasions pos))
+      else M.has_legal_non_check_move pos
+    in
+    if not has_move
+    then if in_check then T.mated_in ply else T.value_draw
+    else (
+      match wdl with
+      | Loss -> -T.value_tb
+      | Draw -> T.value_draw
+      | Win -> T.value_tb)
+  | None when is_draw -> T.value_draw
+  | None when at_ply_limit -> static_eval stats pos is_white
+  | None ->
     stats.tt_probes <- stats.tt_probes + 1;
     let tt_entry = TT.probe tt (P.key pos) in
     let eval_value_from_tt = function
@@ -581,7 +601,7 @@ let rec pv_search
             ~killer_moves:(K.get_killers killers ply)
             ~init:(alpha, None, 0, [])
             ~f:do_move
-            ~finish))
+            ~finish)
 ;;
 
 let get_best_move
@@ -695,6 +715,7 @@ let get_best_move
           ; aspiration_retries = !aspiration_retries
           ; aspiration_nodes = !aspiration_nodes
           ; tthit
+          ; tbhits = stats.tbhits
           ; cut
           ; lmr = stats.lmr_attempts
           ; lmr_re = stats.lmr_reruns

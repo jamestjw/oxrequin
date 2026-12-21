@@ -10,6 +10,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  syzygy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the bot image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: oxrequin:check
+          cache-from: type=gha,scope=syzygy
+          cache-to: type=gha,scope=syzygy,mode=max
+      - name: Check that the engine probes the bundled Syzygy tables offline
+        shell: bash
+        run: |
+          printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' |
+            docker run --rm -i --network none --entrypoint /app/engines/requin oxrequin:check |
+            grep -E 'tbhits [1-9]'
+
   ci:
     runs-on: ubuntu-latest
 

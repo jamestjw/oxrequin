@@ -1,84 +1,136 @@
 # OxRequin
 
-OxRequin is a standalone OxCaml port of [Requin](https://github.com/jamestjw/requin_ocaml/tree/ffee5e9fb51e44ac4c92076a90e9293875a61825).
+OxRequin is a UCI chess engine written in OxCaml. It ports
+[Requin](https://github.com/jamestjw/requin_ocaml/tree/ffee5e9fb51e44ac4c92076a90e9293875a61825)
+to a standalone executable.
 
-## Run the Lichess bot with Docker and systemd
+[Run the Lichess bot](#run-the-lichess-bot) with Docker, or
+[build the engine locally](#build-the-engine-locally) to use it with a chess GUI.
+The [UCI reference](UCI.md) covers time controls and Syzygy tablebases.
 
-On a Linux host with Docker Engine, the Docker Compose plugin, Git, and systemd:
+## Run the Lichess bot
 
-1. Clone this repository.
-2. Copy `deploy/config/config.example.yml` to `deploy/config/config.yml`.
-3. Copy `deploy/.env.example` to `deploy/.env` and set `LICHESS_BOT_TOKEN` to
-   your Lichess bot token.
-4. From the repository root, run `sh deploy/install.sh`. The script copies the
-   checkout to `/opt/oxrequin`, pulls the prebuilt image, and enables the
-   `oxrequin` systemd service to start at boot. It stores matchmaking history
-   in `/opt/oxrequin/data`, which survives container restarts. No local image
-   build is needed.
+Use a Linux host with Git, Docker Engine, the Docker Compose plugin, systemd,
+and `sudo`. Have your Lichess bot token ready.
 
-To restart the bot and pull the latest image:
+1. Clone the repository and copy the sample configuration.
+
+   ```sh
+   git clone https://github.com/jamestjw/oxrequin.git
+   cd oxrequin
+   cp deploy/config/config.example.yml deploy/config/config.yml
+   cp deploy/.env.example deploy/.env
+   ```
+
+2. Set `LICHESS_BOT_TOKEN` in `deploy/.env`. Keep the token private.
+3. Run the installer as your regular user. The installer uses `sudo` to copy
+   the checkout to `/opt/oxrequin`, pull the image, and start the service.
+
+   ```sh
+   sh deploy/install.sh
+   ```
+
+4. Check that the service is active and the bot connects to Lichess.
+
+   ```sh
+   sudo systemctl status oxrequin
+   sudo journalctl -u oxrequin -f
+   ```
+
+The service starts at boot. Matchmaking history persists in `/opt/oxrequin/data`.
+
+### Update or remove the bot
+
+To pull the latest image and restart the bot, run:
 
 ```sh
 sudo systemctl restart oxrequin
 ```
 
-To stop and remove the systemd service without deleting the checkout or token:
+If an older installation loses matchmaking history on restart, update your
+original checkout with `git pull --ff-only origin main`. Add
+`history_file: /data/matchmaking.json` under `matchmaking` in
+`deploy/config/config.yml`. Run `sh deploy/install.sh` again.
+
+To remove the service and keep the checkout, token, and history, run:
 
 ```sh
 sh /opt/oxrequin/deploy/uninstall.sh
 ```
 
-Check the service with `sudo systemctl status oxrequin`. Follow its logs with
-`sudo journalctl -u oxrequin -f`. The token stays in the untracked
-`deploy/.env`. Do not commit or share the token.
+## Build the engine locally
 
-For an existing installation, add `history_file: /data/matchmaking.json` under
-`matchmaking` in `deploy/config/config.yml`. Then pull the latest `main` and run
-`sh deploy/install.sh` again. The installer creates
-`/opt/oxrequin/data` for persistent matchmaking history.
+Run these commands from the repository root after you initialize opam.
 
-## Build and run
+1. If you do not have the `5.4.0+ox` switch, create it.
 
-With opam initialized, create the switch once. Skip `switch create` if you
-already have `5.4.0+ox`.
+   ```sh
+   opam update default
+   opam switch create 5.4.0+ox --repos ox=git+https://github.com/oxcaml/opam-repository.git,default
+   ```
+
+2. Link the switch to the checkout and build the engine.
+
+   ```sh
+   opam switch link 5.4.0+ox .
+   opam install . --deps-only --with-test
+   opam exec -- dune build --profile release
+   ```
+
+3. Test the engine from the starting position.
+
+   ```sh
+   printf 'uci\nisready\nposition startpos\ngo depth 5\nquit\n' | _build/default/bin/main.exe
+   ```
+
+Look for `uciok`, `readyok`, and a line that starts with `bestmove`.
+In your chess GUI, select `_build/default/bin/main.exe` as the UCI engine.
+
+## Use Syzygy tablebases
+
+The Docker image includes Fathom and the three-, four-, and five-piece
+win, draw, and loss (WDL) tables. The engine loads them from `/app/syzygy`
+at startup. You can use the bundled tables offline.
+
+### Check the Docker image
+
+Run a promotion search without a network connection or a bot token.
+Replace the image name if you built the image locally.
 
 ```sh
-opam update default
-opam switch create 5.4.0+ox --repos ox=git+https://github.com/oxcaml/opam-repository.git,default
-opam switch link 5.4.0+ox .
-opam install . --deps-only --with-test
-opam exec -- dune build --profile release
-opam exec -- dune exec --profile release oxrequin
+printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' |
+	docker run --rm -i --network none --entrypoint /app/engines/requin ghcr.io/jamestjw/oxrequin:latest
 ```
 
-Send `uci`, `isready`, `position startpos`, and `go depth 5` on separate
-lines. The engine prints a `bestmove` line after searching. Send `quit` to exit.
+Look for `tbhits` followed by a positive number in the `info` line.
+The engine omits `tbhits` when no probe succeeds.
 
-## Time control
+To add six-piece tables, mount their directory at `/extra` with read-only
+access. Set `OXREQUIN_SYZYGY_PATH=/app/syzygy:/extra` in `deploy/.env`.
 
-`go` reads `wtime`, `btime`, `winc`, `binc`, `movestogo`, and `movetime`, all in
-milliseconds. Without any of them, `go` searches to depth 5. With a clock, it
-searches up to depth 64 until the time budget runs out. An explicit `depth N`
-still caps the search.
+### Enable Syzygy in a local build
 
-The budget has a soft limit and a hard limit. With `movetime`, both equal
-`movetime - overhead`. Otherwise, for the side to move:
+The default local build skips Fathom. To enable probes on Linux:
 
-- `avail = time - overhead`
-- `soft = min(avail / movestogo + 3/4 * inc, avail / 2)`, with `movestogo`
-  clamped to 1 to 50 and 30 when absent
-- `hard = min(4 * soft, avail / 2)`, but never below `soft`
+1. Build [Fathom](https://github.com/jdart1/Fathom) and download the
+   [WDL files](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/).
+2. If Fathom is outside the system search paths, set `C_INCLUDE_PATH` to the
+   directory with `tbprobe.h` and `tbconfig.h`. Set `LIBRARY_PATH` to the
+   directory with `libfathom`. For a shared library, add that directory to
+   `LD_LIBRARY_PATH` too.
+3. Build the engine and start it with the directory that contains your `.rtbw` files.
 
-Each limit is at least 1 ms. After each completed depth, the engine stops if
-twice the elapsed time reaches the soft limit, because the next depth usually
-costs about as much as all earlier ones together. At the hard limit it aborts
-the current depth and plays the best move of the last completed depth. Depth 1
-always finishes, so the engine always has a legal move.
+   ```sh
+   OXREQUIN_FATHOM=1 opam exec -- dune build --profile release
+   OXREQUIN_SYZYGY_PATH=/path/to/tables _build/default/bin/main.exe
+   ```
 
-`setoption name Move Overhead value N` sets the overhead from 0 to 5000 ms. The
-default is 30 ms. It covers network and GUI lag.
+To change the directory or disable probes during a session, use
+[`SyzygyPath`](UCI.md#syzygypath).
 
 ## Check correctness
+
+Run the test suite and check legal move counts through depth 4.
 
 ```sh
 opam exec -- dune runtest
@@ -87,28 +139,21 @@ opam exec -- dune exec --profile release bin/perft.exe -- suite 4
 
 ## Compare search performance
 
-Run the 22-position suite with the release build:
+Run the [search benchmark](SEARCH_PERF.md#benchmark-output-and-port-results)
+with the release build.
 
 ```sh
 opam exec -- dune exec --profile release bin/bench.exe
 ```
 
-See [Search performance](SEARCH_PERF.md) for experiments and how to compare builds.
-
-For a paired Fastchess match between two committed revisions, install
-[Fastchess](https://github.com/Disservin/fastchess/releases/tag/v1.8.3-alpha)
-on `PATH` and run:
+To compare two commits, install [Fastchess](https://github.com/Disservin/fastchess/releases/tag/v1.8.3-alpha)
+on `PATH`. Choose a new output directory for each match.
 
 ```sh
-opam exec -- python3 bin/experiment.py start analysis/experiments/smoke --base origin/main --candidate HEAD
+git fetch origin main
+opam exec -- python3 bin/experiment.py start analysis/experiments/smoke \
+	--base origin/main --candidate HEAD --preset smoke --pairs 4
 ```
 
-See [Fastchess presets, SPRT, and resumption](SEARCH_PERF.md#fastchess-matches).
-
-Fastchess draws from 1,500 development positions by default. Add
-`--preset depth --pairs 100 --seed 126` for 200 depth-10 games.
-Use `--holdout --pairs 500` for a separate confirmation run.
-
-See [benchmark output and port results](SEARCH_PERF.md#benchmark-output-and-port-results)
-for benchmark field definitions, historical port measurements, and Rule-50
-hashing instructions.
+The match excludes uncommitted changes. See [Fastchess matches](SEARCH_PERF.md#fastchess-matches)
+for longer runs, holdout positions, and how to resume a match.

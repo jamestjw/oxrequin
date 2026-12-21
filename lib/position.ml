@@ -284,6 +284,7 @@ module Position = struct
   (* Half-moves since the last pawn move or capture, for the 50-move rule. *)
   let rule50_count { st = { rule50; _ }; _ } = rule50
   let is_chess960 { chess960; _ } = chess960
+  let has_castling_rights { st = { castling_rights; _ }; _ } = castling_rights <> 0
 
   let can_castle { st = { castling_rights; _ }; _ } cr =
     Types.castling_right_to_enum cr land castling_rights <> 0
