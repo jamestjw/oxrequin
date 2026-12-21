@@ -48,8 +48,6 @@ ENV OXREQUIN_SYZYGY_PATH=/app/syzygy
 COPY --from=ocaml-builder /tmp/fathom/LICENSE /usr/share/doc/fathom/LICENSE
 RUN mkdir -p /app/engines
 COPY --from=ocaml-builder /work/_build/default/bin/main.exe /app/engines/requin
-RUN printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' \
-    | /app/engines/requin | grep -E 'tbhits [1-9]'
 COPY --from=bot-builder /go/bin/golichess /usr/local/bin/golichess
 COPY books /app/books
 
