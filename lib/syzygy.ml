@@ -14,6 +14,7 @@ type wdl =
   | Draw
   | Win
 
+(* The C stub reads these fields by index in declaration order. *)
 type bitboards =
   { white : int64
   ; black : int64
@@ -24,6 +25,7 @@ type bitboards =
   ; knights : int64
   ; pawns : int64
   }
+[@@warning "-69"]
 
 external init : string -> int = "oxrequin_syzygy_init"
 external probe_wdl : bitboards -> int -> bool -> int = "oxrequin_syzygy_probe_wdl"
