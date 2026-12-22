@@ -1,6 +1,8 @@
 open Base
 open Types
 module UInt64 = U64.UInt64
+module Mutex = Stdlib.Mutex
+module Atomic = Stdlib.Atomic
 
 (* Inspired by https://github.com/kobolabs/stockfish/blob/master/tt.h *)
 
@@ -38,10 +40,24 @@ let generation_mask = 31
 
 type t =
   { data : Bytes.t
-  ; mutable generation : int
+  ; generation : int Atomic.t
+  ; mutable locks : Mutex.t array
   }
 
-let mk () = { data = Bytes.make (num_clusters * cluster_bytes) '\000'; generation = 0 }
+let mk () =
+  { data = Bytes.make (num_clusters * cluster_bytes) '\000'
+  ; generation = Atomic.make 0
+  ; locks = [||]
+  }
+;;
+
+let set_shared tt shared =
+  if not shared
+  then tt.locks <- [||]
+  else if Array.is_empty tt.locks
+  then tt.locks <- Array.init 256 ~f:(fun _ -> Mutex.create ())
+;;
+
 let clear { data; _ } = Bytes.fill data ~pos:0 ~len:(Bytes.length data) '\000'
 
 let cluster_pos key =
@@ -81,8 +97,17 @@ let entry_of_word word =
   }
 ;;
 
-let probe { data; _ } key =
+let with_cluster tt key f =
   let cluster = cluster_pos key in
+  let n = Array.length tt.locks in
+  if n = 0
+  then f cluster
+  else (
+    let stripe = cluster / cluster_bytes land (n - 1) in
+    Mutex.protect tt.locks.(stripe) (fun () -> f cluster))
+;;
+
+let probe_cluster data key cluster =
   let rec find i =
     if i = cluster_size
     then None
@@ -98,10 +123,12 @@ let probe { data; _ } key =
   find 0
 ;;
 
-let store { data; generation } ~key ~m ~depth ~bound ~value ~eval_value =
+let probe tt key = with_cluster tt key (fun cluster -> probe_cluster tt.data key cluster)
+
+let store_cluster { data; generation; _ } ~key ~m ~depth ~bound ~value ~eval_value cluster
+  =
   assert (depth >= 0 && depth <= 0xFF && not (equal_bound bound BOUND_NONE));
-  let generation = generation land generation_mask in
-  let cluster = cluster_pos key in
+  let generation = Atomic.get generation land generation_mask in
   let rec find_set_pos i best =
     if i = cluster_size
     then m, best
@@ -148,10 +175,15 @@ let store { data; generation } ~key ~m ~depth ~bound ~value ~eval_value =
   Stdlib.Bytes.set_int64_ne data (pos + 8) (Int64.of_int word)
 ;;
 
+let store tt ~key ~m ~depth ~bound ~value ~eval_value =
+  with_cluster tt key (fun cluster ->
+    store_cluster tt ~key ~m ~depth ~bound ~value ~eval_value cluster)
+;;
+
 (*
    * `new_search` is called at the beginning of every new search.
  * It increments the `generation` variable, which is used to
  * distinguish transposition table entries from previous searches
  * from entries from the current search.
 *)
-let new_search tt = tt.generation <- tt.generation + 1
+let new_search tt = Atomic.incr tt.generation

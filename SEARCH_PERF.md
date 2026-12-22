@@ -136,8 +136,10 @@ promotions, and positions where a side is in check.
 - Benchmark `time` and `total_time` are CPU seconds for complete searches,
   including setup. NPS divides cumulative nodes by that interval. Suite NPS
   divides total nodes by total time, not an average of per-position rates.
-- Search `info` callbacks report cumulative counters and CPU time since search
-  entry. The last callback contains the totals.
+- The benchmark runs one worker. Its search `info` callbacks use CPU time.
+  With multiple workers, `info` uses wall time and includes the latest
+  helper counts for nodes, tablebase hits, table probes and cutoffs.
+  Depth, score, PV and move-ordering diagnostics come from the main worker.
 - Search instrumentation reports fail-highs by stage, move-index bucket, and
   remaining depth. On the current suite, most occur at move index `0`, mainly
   in `hash`, `good_caps`, and `killers`.

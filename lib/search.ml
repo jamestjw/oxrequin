@@ -5,6 +5,7 @@ module T = Types.Types
 module K = Killer
 module TT = Transposition_table
 module Eval = Evaluation
+module Atomic = Stdlib.Atomic
 
 let null_move_reduction = 3
 let qsearch_check_depth = 1
@@ -52,15 +53,22 @@ module Stop = struct
 
   type t =
     { deadline : float
+    ; cancel : bool Atomic.t
+    ; publish : unit -> unit
     ; mutable ticks : int
     }
 
-  let unlimited () = { deadline = Float.infinity; ticks = 0 }
+  let unlimited () =
+    { deadline = Float.infinity; cancel = Atomic.make false; publish = ignore; ticks = 0 }
+  ;;
 
   let tick t =
     t.ticks <- t.ticks + 1;
-    if t.ticks land 2047 = 0 && Float.(Unix.gettimeofday () >= t.deadline)
-    then raise Out_of_time
+    if t.ticks land 2047 = 0
+    then (
+      t.publish ();
+      if Atomic.get t.cancel || Float.(Unix.gettimeofday () >= t.deadline)
+      then raise Out_of_time)
   ;;
 end
 
@@ -96,7 +104,7 @@ type info =
   ; main_nodes : int
   ; qnodes : int
   ; seldepth : int
-  ; elapsed : float (* CPU seconds since search entry, including setup. *)
+  ; elapsed : float
   ; nps : int
   ; aspiration_retries : int
   ; aspiration_nodes : int
@@ -593,32 +601,110 @@ let rec pv_search
             ~finish)
 ;;
 
-let get_best_move
-      ?(on_info : info -> unit = ignore)
-      ?(budget : Time_control.budget option)
-      ?(tt = TT.mk ())
-      (pos : P.t)
-      max_depth
-  : T.move
-  =
-  let start_time = Stdlib.Sys.time () in
-  let wall_start = Unix.gettimeofday () in
-  let soft_s, stop =
-    match budget with
-    | None -> Float.infinity, Stop.unlimited ()
-    | Some { soft_ms; hard_ms } ->
-      ( Float.of_int soft_ms /. 1000.
-      , { Stop.deadline = wall_start +. (Float.of_int hard_ms /. 1000.); ticks = 0 } )
-  in
+type counts =
+  { main : int
+  ; quiescence : int
+  ; probes : int
+  ; hits : int
+  ; tb : int
+  ; cuts : int
+  }
+
+let counts (stats : stats) =
+  { main = stats.nodes
+  ; quiescence = stats.qnodes
+  ; probes = stats.tt_probes
+  ; hits = stats.tt_hits
+  ; tb = stats.tbhits
+  ; cuts = stats.cutoffs
+  }
+;;
+
+let totals stats helpers =
+  Array.fold helpers ~init:(counts stats) ~f:(fun a progress ->
+    let b = Atomic.get progress in
+    { main = a.main + b.main
+    ; quiescence = a.quiescence + b.quiescence
+    ; probes = a.probes + b.probes
+    ; hits = a.hits + b.hits
+    ; tb = a.tb + b.tb
+    ; cuts = a.cuts + b.cuts
+    })
+;;
+
+type search =
+  { tt : TT.t
+  ; start : float
+  ; cpu_start : float
+  ; deadline : float
+  ; cancel : bool Atomic.t
+  ; helpers : counts Atomic.t array
+  }
+
+type worker =
+  | Main of (info -> unit)
+  | Helper of counts Atomic.t
+
+let run_worker search worker ~soft_s pos moves max_depth =
+  let tt = search.tt in
   let stats = mk_stats () in
+  let publish () =
+    match worker with
+    | Main _ -> ()
+    | Helper progress -> Atomic.set progress (counts stats)
+  in
+  let stop =
+    { Stop.deadline = search.deadline; cancel = search.cancel; publish; ticks = 0 }
+  in
   let nodes () = stats.nodes + stats.qnodes in
   let aspiration_retries = ref 0 in
   let aspiration_nodes = ref 0 in
   let best_so_far = ref None in
+  let report curr_depth best_move best_score =
+    match worker with
+    | Helper _ -> publish ()
+    | Main on_info ->
+      let total = totals stats search.helpers in
+      let elapsed =
+        Float.max
+          0.000001
+          (if Array.is_empty search.helpers
+           then Stdlib.Sys.time () -. search.cpu_start
+           else Unix.gettimeofday () -. search.start)
+      in
+      let nodes = total.main + total.quiescence in
+      let nps = Int.of_float (Float.of_int nodes /. elapsed) in
+      let tthit = if total.probes = 0 then 0 else total.hits * 100 / total.probes in
+      let cut = if nodes = 0 then 0 else total.cuts * 100 / nodes in
+      let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
+      on_info
+        { depth = curr_depth + 1
+        ; pv
+        ; score = best_score
+        ; nodes
+        ; main_nodes = total.main
+        ; qnodes = total.quiescence
+        ; seldepth = stats.seldepth
+        ; elapsed
+        ; nps
+        ; aspiration_retries = !aspiration_retries
+        ; aspiration_nodes = !aspiration_nodes
+        ; tthit
+        ; tbhits = total.tb
+        ; cut
+        ; lmr = stats.lmr_attempts
+        ; lmr_re = stats.lmr_reruns
+        ; fh_stage = Array.copy stats.search_fail_high_stage
+        ; fh_index = Array.copy stats.search_fail_high_index
+        ; fh_depth = Array.copy stats.search_fail_high_depth
+        }
+  in
   let rec iterative_deepening curr_depth moves killers history_tbl prev_score =
     if curr_depth < max_depth
     then (
-      TT.new_search tt;
+      (match worker with
+       | Main _ -> TT.new_search tt
+       | Helper _ -> ());
       History.decay history_tbl;
       let alpha, beta =
         match prev_score with
@@ -683,42 +769,15 @@ let get_best_move
         aspiration_nodes := !aspiration_nodes + (nodes () - nodes_before);
         iterative_deepening curr_depth moves killers history_tbl None)
       else (
-        let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start_time) in
-        let total_nodes = nodes () in
-        let nps = Int.of_float (Float.of_int total_nodes /. elapsed) in
-        let tthit =
-          if stats.tt_probes = 0 then 0 else stats.tt_hits * 100 / stats.tt_probes
-        in
-        let cut = if total_nodes = 0 then 0 else stats.cutoffs * 100 / total_nodes in
-        let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
-        on_info
-          { depth = curr_depth + 1
-          ; pv
-          ; score = best_score
-          ; nodes = total_nodes
-          ; main_nodes = stats.nodes
-          ; qnodes = stats.qnodes
-          ; seldepth = stats.seldepth
-          ; elapsed
-          ; nps
-          ; aspiration_retries = !aspiration_retries
-          ; aspiration_nodes = !aspiration_nodes
-          ; tthit
-          ; tbhits = stats.tbhits
-          ; cut
-          ; lmr = stats.lmr_attempts
-          ; lmr_re = stats.lmr_reruns
-          ; fh_stage = Array.copy stats.search_fail_high_stage
-          ; fh_index = Array.copy stats.search_fail_high_index
-          ; fh_depth = Array.copy stats.search_fail_high_depth
-          };
+        report curr_depth best_move best_score;
         let sorted_moves = sorted_moves |> List.map ~f:fst in
         best_so_far := Some best_move;
         (* The next depth costs about as much as all earlier depths combined, so
            it cannot finish inside the soft limit once half of it is spent. *)
         if
           score_is_resolved_mate best_score (curr_depth + 1)
-          || Float.(2. *. (Unix.gettimeofday () -. wall_start) >= soft_s)
+          || Atomic.get search.cancel
+          || Float.(2. *. (Unix.gettimeofday () -. search.start) >= soft_s)
         then best_move
         else
           iterative_deepening
@@ -729,12 +788,50 @@ let get_best_move
             (Some best_score)))
     else List.hd_exn moves
   in
-  let moves = M.generate_legal pos in
+  match iterative_deepening 0 moves (Killer.mk ()) (History.mk ()) None with
+  | move -> move
+  | exception Stop.Out_of_time -> Option.value !best_so_far ~default:(List.hd_exn moves)
+;;
+
+let get_best_move
+      ?(pool = Search_pool.single)
+      ?(cancel = Atomic.make false)
+      ?(on_info : info -> unit = ignore)
+      ?(budget : Time_control.budget option)
+      ?(tt = TT.mk ())
+      (pos : P.t)
+      max_depth
+  =
   if max_depth <= 0 then invalid_arg "depth needs to be > 0";
+  let cpu_start = Stdlib.Sys.time () in
+  let start = Unix.gettimeofday () in
+  let moves = M.generate_legal pos in
   if List.is_empty moves
   then T.none_move
   else (
-    match iterative_deepening 0 moves (Killer.mk ()) (History.mk ()) None with
-    | move -> move
-    | exception Stop.Out_of_time -> Option.value !best_so_far ~default:(List.hd_exn moves))
+    let soft_s, deadline =
+      match budget with
+      | None -> Float.infinity, Float.infinity
+      | Some { soft_ms; hard_ms } ->
+        Float.of_int soft_ms /. 1000., start +. (Float.of_int hard_ms /. 1000.)
+    in
+    let size = Search_pool.size pool in
+    TT.set_shared tt (size > 1);
+    let helpers =
+      Array.init (size - 1) ~f:(fun _ ->
+        Atomic.make { main = 0; quiescence = 0; probes = 0; hits = 0; tb = 0; cuts = 0 })
+    in
+    let search = { tt; start; cpu_start; deadline; cancel; helpers } in
+    let helper id =
+      let worker = Helper helpers.(id - 1) in
+      match run_worker search worker ~soft_s:Float.infinity pos moves max_depth with
+      | _ -> ()
+      | exception exn ->
+        Atomic.set cancel true;
+        raise exn
+    in
+    Search_pool.run pool ~helper ~main:(fun () ->
+      Exn.protect
+        ~f:(fun () -> run_worker search (Main on_info) ~soft_s pos moves max_depth)
+        ~finally:(fun () -> Atomic.set cancel true)))
 ;;
