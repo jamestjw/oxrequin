@@ -14,12 +14,8 @@ let qsearch_see_threshold = T.pawn_value
 let lmr_depth_threshold = 3
 let lmr_move_threshold = 3
 let root_search_ply = 1
-
-let reverse_futility_margin = function
-  | 1 -> T.bishop_value
-  | 2 -> T.rook_value + T.knight_value
-  | depth -> 300 * depth
-;;
+let reverse_futility_max_depth = 6
+let reverse_futility_margin depth = 170 * depth
 
 let lmr_reduction remaining_depth move_index =
   let reduction =
@@ -265,7 +261,6 @@ let rec pv_search
           is_white
           ply
           ~(stats : stats)
-          ~may_prune
           ~tt
           ~killers
           ~is_null_window
@@ -356,9 +351,10 @@ let rec pv_search
          | _ -> eval_value)
       | _ -> eval_value
     in
+    let has_non_pawn_material =
+      P.non_pawn_material_for_colour pos (P.side_to_move pos) > 0
+    in
     let maybe_attempt_nmp pos =
-      let stm = P.side_to_move pos in
-      let has_non_pawn_material = P.non_pawn_material_for_colour pos stm > 0 in
       let may_do_nmp =
         (* TODO: check for zugzwang, we could do something simple like check if there
         are only kings and pawns *)
@@ -384,7 +380,6 @@ let rec pv_search
               (not is_white)
               (ply + 1)
               ~stats
-              ~may_prune
               ~tt
               ~killers
               ~is_null_window:true
@@ -405,7 +400,6 @@ let rec pv_search
           (not is_white)
           (ply + 1)
           ~stats
-          ~may_prune:(not @@ P.is_capture pos move)
           ~tt
           ~killers
           ~is_null_window
@@ -421,7 +415,6 @@ let rec pv_search
         (* Skip very late quiet moves in shallow non-PV null-window nodes
          because they are unlikely to raise alpha. *)
         is_null_window
-        && may_prune
         && (not is_pv)
         && (not is_in_check)
         && is_quiet
@@ -438,8 +431,7 @@ let rec pv_search
             (* Search with null window, i.e. with [alpha , alpha + 1] *)
             (* Since this isn't the first move, by definition it isn't in the PV *)
             let can_lmr =
-              may_prune
-              && (not is_pv)
+              (not is_pv)
               && (not is_in_check)
               && remaining_depth >= lmr_depth_threshold
               && idx >= lmr_move_threshold
@@ -550,8 +542,8 @@ let rec pv_search
       else if
         (not is_in_check)
         && (not is_pv)
-        && remaining_depth <= 3
-        && may_prune
+        && remaining_depth <= reverse_futility_max_depth
+        && has_non_pawn_material
         && beta > T.value_mated_in_max_ply
         && pruning_eval >= beta + reverse_futility_margin remaining_depth
       then beta
@@ -650,7 +642,6 @@ let get_best_move
            (not (P.is_white_to_move pos))
            root_search_ply
            ~stats
-           ~may_prune:(not @@ P.is_capture pos move)
            ~tt
            ~killers
            ~is_null_window
