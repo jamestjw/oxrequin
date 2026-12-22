@@ -8,7 +8,7 @@
 | --- | --- |
 | `wtime`, `btime` | Time left for White and Black. |
 | `winc`, `binc` | Increment per move for White and Black. Each defaults to zero. |
-| `movestogo` | Moves until the next time control. The default is 30. The engine limits the value to 1 through 50. |
+| `movestogo` | Moves until the next time control. The default is 20. The engine limits the value to 1 through 50. |
 | `movetime` | Time for this move. Takes precedence over the clocks. |
 | `depth` | Maximum search depth in plies. The default is 64 with a time budget and 5 without one. |
 
@@ -29,6 +29,10 @@ hard = max(soft, min(4 * soft, available / 2))
 The engine always finishes depth 1. After each depth, the engine stops if
 twice the elapsed time reaches the soft limit. At the hard limit, the engine
 stops the current search and returns the best move from the last completed depth.
+
+## Hash table
+
+The hash table keeps its entries between `go` commands. `ucinewgame` clears it.
 
 ## SyzygyPath
 

@@ -56,6 +56,33 @@ let%test_unit "UCI searches normally with an unusable SyzygyPath" =
   [%test_result: string] (List.hd_exn !replies) ~expect:"info string Syzygy disabled"
 ;;
 
+let%test_unit "UCI reuses the hash table until a new game starts" =
+  let nodes = ref 0 in
+  let send line =
+    match Utils.words line with
+    | "info" :: "depth" :: words ->
+      let rest = List.drop_while words ~f:(fun word -> not (String.equal word "nodes")) in
+      nodes := Int.of_string (List.nth_exn rest 1)
+    | _ -> ()
+  in
+  let search state =
+    let state =
+      List.fold
+        [ "position startpos moves e2e4"; "go depth 4" ]
+        ~init:state
+        ~f:(fun state line -> Uci.handle_line ~send state line |> Option.value_exn)
+    in
+    state, !nodes
+  in
+  let state = Uci.handle_line ~send Uci.initial_state "ucinewgame" |> Option.value_exn in
+  let state, first = search state in
+  let state, repeated = search state in
+  assert (repeated < first);
+  let state = Uci.handle_line ~send state "ucinewgame" |> Option.value_exn in
+  let _, fresh = search state in
+  [%test_result: int] fresh ~expect:first
+;;
+
 let%test_unit "promotion hashes match a freshly loaded position" =
   let pos = position "7k/P7/8/8/8/8/8/4K3 w - - 0 1" in
   let promoted = position "Q6k/8/8/8/8/8/8/4K3 b - - 0 1" in
@@ -81,16 +108,14 @@ let%test_unit "zero is a valid transposition key" =
   let table = TT.mk () in
   assert (Option.is_none (TT.probe table 0L));
   let store key =
-    ignore
-      (TT.store
-         table
-         ~key
-         ~m:T.none_move
-         ~depth:1
-         ~bound:TT.BOUND_EXACT
-         ~value:7
-         ~eval_value:0
-       : TT.entry)
+    TT.store
+      table
+      ~key
+      ~m:T.none_move
+      ~depth:1
+      ~bound:TT.BOUND_EXACT
+      ~value:7
+      ~eval_value:0
   in
   store 0L;
   store 0x100000000L;

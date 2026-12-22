@@ -488,15 +488,14 @@ let rec pv_search
                 quiet_move
                 remaining_depth
                 (P.moved_piece_exn pos quiet_move)));
-          ignore
-          @@ TT.store
-               tt
-               ~key:(P.key pos)
-               ~m:move
-               ~depth:remaining_depth
-               ~eval_value
-               ~value:(value_to_tt score ply)
-               ~bound:TT.BOUND_LOWER;
+          TT.store
+            tt
+            ~key:(P.key pos)
+            ~m:move
+            ~depth:remaining_depth
+            ~eval_value
+            ~value:(value_to_tt score ply)
+            ~bound:TT.BOUND_LOWER;
           Continue_or_stop.Stop beta)
         else if score > alpha
         then
@@ -563,26 +562,24 @@ let rec pv_search
             else (
               (match best_move, is_null_window with
                | Some m, false ->
-                 ignore
-                 @@ TT.store
-                      tt
-                      ~key:(P.key pos)
-                      ~m
-                      ~depth:remaining_depth
-                      ~eval_value
-                      ~value:(value_to_tt score ply)
-                      ~bound:TT.BOUND_EXACT
+                 TT.store
+                   tt
+                   ~key:(P.key pos)
+                   ~m
+                   ~depth:remaining_depth
+                   ~eval_value
+                   ~value:(value_to_tt score ply)
+                   ~bound:TT.BOUND_EXACT
                | None, _ ->
                  (* It's fine to set an upper bound even if we are doing a null move search *)
-                 ignore
-                 @@ TT.store
-                      tt
-                      ~key:(P.key pos)
-                      ~m:T.none_move
-                      ~depth:remaining_depth
-                      ~eval_value
-                      ~value:(value_to_tt score ply)
-                      ~bound:TT.BOUND_UPPER
+                 TT.store
+                   tt
+                   ~key:(P.key pos)
+                   ~m:T.none_move
+                   ~depth:remaining_depth
+                   ~eval_value
+                   ~value:(value_to_tt score ply)
+                   ~bound:TT.BOUND_UPPER
                | _ -> ());
               score)
           in
@@ -599,6 +596,7 @@ let rec pv_search
 let get_best_move
       ?(on_info : info -> unit = ignore)
       ?(budget : Time_control.budget option)
+      ?(tt = TT.mk ())
       (pos : P.t)
       max_depth
   : T.move
@@ -617,10 +615,10 @@ let get_best_move
   let aspiration_retries = ref 0 in
   let aspiration_nodes = ref 0 in
   let best_so_far = ref None in
-  let rec iterative_deepening curr_depth moves tt killers history_tbl prev_score =
+  let rec iterative_deepening curr_depth moves killers history_tbl prev_score =
     if curr_depth < max_depth
     then (
-      let tt = TT.new_search tt in
+      TT.new_search tt;
       History.decay history_tbl;
       let alpha, beta =
         match prev_score with
@@ -683,7 +681,7 @@ let get_best_move
         (* Retain the failed attempt's work before re-searching this depth. *)
         Int.incr aspiration_retries;
         aspiration_nodes := !aspiration_nodes + (nodes () - nodes_before);
-        iterative_deepening curr_depth moves tt killers history_tbl None)
+        iterative_deepening curr_depth moves killers history_tbl None)
       else (
         let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start_time) in
         let total_nodes = nodes () in
@@ -726,7 +724,6 @@ let get_best_move
           iterative_deepening
             (curr_depth + 1)
             sorted_moves
-            tt
             killers
             history_tbl
             (Some best_score)))
@@ -737,7 +734,7 @@ let get_best_move
   if List.is_empty moves
   then T.none_move
   else (
-    match iterative_deepening 0 moves (TT.mk ()) (Killer.mk ()) (History.mk ()) None with
+    match iterative_deepening 0 moves (Killer.mk ()) (History.mk ()) None with
     | move -> move
     | exception Stop.Out_of_time -> Option.value !best_so_far ~default:(List.hd_exn moves))
 ;;

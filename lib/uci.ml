@@ -2,14 +2,18 @@ open Base
 module P = Position.Position
 module T = Types.Types
 module S = Search
+module TT = Transposition_table
 
 type t =
   { pos : P.t
   ; max_depth : int
   ; move_overhead : int
+  ; tt : TT.t
   }
 
-let initial_state = { pos = P.from_start_pos; max_depth = 5; move_overhead = 30 }
+let initial_state =
+  { pos = P.from_start_pos; max_depth = 5; move_overhead = 30; tt = TT.mk () }
+;;
 
 let syzygy_path =
   match Stdlib.Sys.getenv_opt "OXREQUIN_SYZYGY_PATH" with
@@ -100,7 +104,7 @@ let format_info
     (String.concat ~sep:" " (List.map pv ~f:T.show_move))
 ;;
 
-let handle_go ~send { pos; max_depth; move_overhead } args =
+let handle_go ~send { pos; max_depth; move_overhead; tt } args =
   let { clock; depth } = parse_go args in
   let budget =
     Time_control.budget
@@ -115,7 +119,7 @@ let handle_go ~send { pos; max_depth; move_overhead } args =
     | None, None -> max_depth
   in
   let on_info info = send (format_info info) in
-  let best_move = S.get_best_move ~on_info ?budget pos max_depth in
+  let best_move = S.get_best_move ~on_info ?budget ~tt pos max_depth in
   send ("bestmove " ^ format_move best_move)
 ;;
 
@@ -166,7 +170,7 @@ let handle_line ~send state line =
   | "isready" :: _ ->
     send "readyok";
     Some state
-  | "ucinewgame" :: _ -> Some { state with pos = P.from_start_pos }
+  | "ucinewgame" :: _ -> Some { state with pos = P.from_start_pos; tt = TT.mk () }
   | "position" :: args ->
     (match parse_position args with
      | Ok pos -> Some { state with pos }
