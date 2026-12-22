@@ -596,6 +596,7 @@ let rec pv_search
 let get_best_move
       ?(on_info : info -> unit = ignore)
       ?(budget : Time_control.budget option)
+      ?(tt = TT.mk ())
       (pos : P.t)
       max_depth
   : T.move
@@ -614,7 +615,7 @@ let get_best_move
   let aspiration_retries = ref 0 in
   let aspiration_nodes = ref 0 in
   let best_so_far = ref None in
-  let rec iterative_deepening curr_depth moves tt killers history_tbl prev_score =
+  let rec iterative_deepening curr_depth moves killers history_tbl prev_score =
     if curr_depth < max_depth
     then (
       TT.new_search tt;
@@ -680,7 +681,7 @@ let get_best_move
         (* Retain the failed attempt's work before re-searching this depth. *)
         Int.incr aspiration_retries;
         aspiration_nodes := !aspiration_nodes + (nodes () - nodes_before);
-        iterative_deepening curr_depth moves tt killers history_tbl None)
+        iterative_deepening curr_depth moves killers history_tbl None)
       else (
         let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start_time) in
         let total_nodes = nodes () in
@@ -723,7 +724,6 @@ let get_best_move
           iterative_deepening
             (curr_depth + 1)
             sorted_moves
-            tt
             killers
             history_tbl
             (Some best_score)))
@@ -734,7 +734,7 @@ let get_best_move
   if List.is_empty moves
   then T.none_move
   else (
-    match iterative_deepening 0 moves (TT.mk ()) (Killer.mk ()) (History.mk ()) None with
+    match iterative_deepening 0 moves (Killer.mk ()) (History.mk ()) None with
     | move -> move
     | exception Stop.Out_of_time -> Option.value !best_so_far ~default:(List.hd_exn moves))
 ;;

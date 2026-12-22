@@ -26,7 +26,7 @@ let budget clock ~white_to_move ~move_overhead_ms =
     Option.map time ~f:(fun time ->
       let avail = Int.max 1 (time - move_overhead_ms) in
       let mtg =
-        Option.value_map clock.movestogo ~default:30 ~f:(Int.clamp_exn ~min:1 ~max:50)
+        Option.value_map clock.movestogo ~default:20 ~f:(Int.clamp_exn ~min:1 ~max:50)
       in
       let soft_ms = Int.max 1 (Int.min ((avail / mtg) + (inc * 3 / 4)) (avail / 2)) in
       let hard_ms = Int.max soft_ms (Int.min (soft_ms * 4) (avail / 2)) in

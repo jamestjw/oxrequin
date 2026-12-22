@@ -20,14 +20,14 @@ let budget
   |> Option.map ~f:(fun { TC.soft_ms; hard_ms } -> soft_ms, hard_ms)
 ;;
 
-let%test_unit "sudden death spends a thirtieth of the clock" =
-  [%test_eq: (int * int) option] (budget ~wtime:60000 ~btime:1 ()) (Some (2000, 8000))
+let%test_unit "sudden death spends a twentieth of the clock" =
+  [%test_eq: (int * int) option] (budget ~wtime:60000 ~btime:1 ()) (Some (3000, 12000))
 ;;
 
 let%test_unit "increment adds three quarters of own increment" =
   [%test_eq: (int * int) option]
     (budget ~white_to_move:false ~wtime:1 ~btime:60000 ~winc:9000 ~binc:2000 ())
-    (Some (3500, 14000))
+    (Some (4500, 18000))
 ;;
 
 let%test_unit "movestogo divides the clock and is clamped" =
