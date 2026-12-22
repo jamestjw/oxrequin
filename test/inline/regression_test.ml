@@ -81,16 +81,14 @@ let%test_unit "zero is a valid transposition key" =
   let table = TT.mk () in
   assert (Option.is_none (TT.probe table 0L));
   let store key =
-    ignore
-      (TT.store
-         table
-         ~key
-         ~m:T.none_move
-         ~depth:1
-         ~bound:TT.BOUND_EXACT
-         ~value:7
-         ~eval_value:0
-       : TT.entry)
+    TT.store
+      table
+      ~key
+      ~m:T.none_move
+      ~depth:1
+      ~bound:TT.BOUND_EXACT
+      ~value:7
+      ~eval_value:0
   in
   store 0L;
   store 0x100000000L;

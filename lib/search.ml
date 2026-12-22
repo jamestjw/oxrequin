@@ -488,15 +488,14 @@ let rec pv_search
                 quiet_move
                 remaining_depth
                 (P.moved_piece_exn pos quiet_move)));
-          ignore
-          @@ TT.store
-               tt
-               ~key:(P.key pos)
-               ~m:move
-               ~depth:remaining_depth
-               ~eval_value
-               ~value:(value_to_tt score ply)
-               ~bound:TT.BOUND_LOWER;
+          TT.store
+            tt
+            ~key:(P.key pos)
+            ~m:move
+            ~depth:remaining_depth
+            ~eval_value
+            ~value:(value_to_tt score ply)
+            ~bound:TT.BOUND_LOWER;
           Continue_or_stop.Stop beta)
         else if score > alpha
         then
@@ -563,26 +562,24 @@ let rec pv_search
             else (
               (match best_move, is_null_window with
                | Some m, false ->
-                 ignore
-                 @@ TT.store
-                      tt
-                      ~key:(P.key pos)
-                      ~m
-                      ~depth:remaining_depth
-                      ~eval_value
-                      ~value:(value_to_tt score ply)
-                      ~bound:TT.BOUND_EXACT
+                 TT.store
+                   tt
+                   ~key:(P.key pos)
+                   ~m
+                   ~depth:remaining_depth
+                   ~eval_value
+                   ~value:(value_to_tt score ply)
+                   ~bound:TT.BOUND_EXACT
                | None, _ ->
                  (* It's fine to set an upper bound even if we are doing a null move search *)
-                 ignore
-                 @@ TT.store
-                      tt
-                      ~key:(P.key pos)
-                      ~m:T.none_move
-                      ~depth:remaining_depth
-                      ~eval_value
-                      ~value:(value_to_tt score ply)
-                      ~bound:TT.BOUND_UPPER
+                 TT.store
+                   tt
+                   ~key:(P.key pos)
+                   ~m:T.none_move
+                   ~depth:remaining_depth
+                   ~eval_value
+                   ~value:(value_to_tt score ply)
+                   ~bound:TT.BOUND_UPPER
                | _ -> ());
               score)
           in
@@ -620,7 +617,7 @@ let get_best_move
   let rec iterative_deepening curr_depth moves tt killers history_tbl prev_score =
     if curr_depth < max_depth
     then (
-      let tt = TT.new_search tt in
+      TT.new_search tt;
       History.decay history_tbl;
       let alpha, beta =
         match prev_score with

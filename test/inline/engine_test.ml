@@ -405,15 +405,14 @@ let%test_unit "find the only drawing king move without prior game history" =
 
 let store_pv_move tt pos m =
   let module TT = Transposition_table in
-  ignore
-  @@ TT.store
-       tt
-       ~key:(P.key pos)
-       ~m
-       ~depth:1
-       ~bound:TT.BOUND_EXACT
-       ~value:T.value_draw
-       ~eval_value:T.value_draw
+  TT.store
+    tt
+    ~key:(P.key pos)
+    ~m
+    ~depth:1
+    ~bound:TT.BOUND_EXACT
+    ~value:T.value_draw
+    ~eval_value:T.value_draw
 ;;
 
 let%test_unit "reported PV stops at halfmove 100 even when the last move gives check" =
