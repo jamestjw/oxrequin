@@ -46,6 +46,7 @@ class MatchTest(unittest.TestCase):
     def test_paired_smoke(self):
         opts = self.prepare()
         self.assertIn("-repeat", opts)
+        self.assertEqual(opts[opts.index("-report") + 1], "penta=true")
         self.assertIn("format=epd", opts)
         self.assertEqual(opts[opts.index("-srand") + 1], "123")
         self.assertEqual(opts[opts.index("-rounds") + 1], "4")

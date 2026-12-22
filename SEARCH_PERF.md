@@ -275,6 +275,25 @@ at depth 10. Each start has a unique pawn structure. Its legal continuations
 through two plies share no position with those of any other opening in
 the book. Later transpositions remain possible.
 
+### Score pairs, not single games
+
+Always judge a match by its pentanomial result. Both games of a pair share an
+opening, so they are not independent. An opening that favors White often gives
+each engine one win, which says nothing about their strength. Scoring the
+pair as a whole removes that noise and gives correct error margins.
+
+Fastchess prints the pair counts as `Ptnml(0-2)`, ordered by the candidate's
+score over the two games: 0, 0.5, 1, 1.5 and 2 points. For example,
+`[9, 26, 63, 66, 34]` means the candidate lost both games in 9 pairs and won
+both in 34. The launcher always plays pairs and sets `-report penta=true`, so
+the Elo error margins and the SPRT use these counts.
+
+- Quote the pentanomial counts with every Elo or SPRT result.
+- Do not calculate error margins or an SPRT from wins, losses and draws alone.
+- If you run Fastchess directly, pass `-repeat` and keep `penta=true`.
+
+### Run a sequential test
+
 ```sh
 opam exec -- python3 bin/experiment.py start analysis/experiments/search-1 \
   --base origin/main --candidate HEAD --preset stc --jobs 4 \

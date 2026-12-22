@@ -139,6 +139,8 @@ def options(args, book):
         "-rounds",
         str(args.pairs),
         "-repeat",
+        "-report",
+        "penta=true",
         "-concurrency",
         str(args.jobs),
         "-pgnout",
