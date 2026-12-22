@@ -1,6 +1,6 @@
 (library
  (name requin)
- (libraries base unix)
+ (libraries base unix threads)
  (foreign_stubs
   (language c)
   (names syzygy_stubs)

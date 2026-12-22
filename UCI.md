@@ -1,5 +1,31 @@
 # OxRequin UCI reference
 
+## Parallel search
+
+`setoption name Threads value 4` selects four search workers, including
+the main worker. The default is one. The `uci` response gives the maximum
+for this host. OxRequin limits numeric requests to the advertised range.
+Workers stay available between moves and games.
+
+With multiple workers, OxRequin uses **Lazy SMP**. Each worker searches
+the same position, increasing depth at its own pace. They share a
+transposition table, a cache of positions they have already searched.
+For example, two sequences of moves can lead to the same position. If
+one worker has already found a strong reply there, another can try that
+reply first or use the saved score bound to skip the line.
+
+The workers keep their own move rankings. They encounter cached results
+at different times, so repeated searches can produce different lines.
+The main worker manages the clock and chooses the move. `stop` ends the
+search and returns one `bestmove` from the last completed depth.
+`isready` can return `readyok` during a search. A queued `quit` waits for
+the search to finish. Send `stop` before `quit` to interrupt it.
+
+The `info` line reports the main worker's depth, score and principal
+variation. With multiple workers, `nodes` includes work reported by the
+helpers and `nps` uses elapsed wall time. Workers can visit the same
+position, so a higher node count alone does not measure playing strength.
+
 ## Time control
 
 `go` uses the clock for the side to move. All times are in milliseconds.
@@ -10,7 +36,7 @@
 | `winc`, `binc` | Increment per move for White and Black. Each defaults to zero. |
 | `movestogo` | Moves until the next time control. The default is 20. The engine limits the value to 1 through 50. |
 | `movetime` | Time for this move. Takes precedence over the clocks. |
-| `depth` | Maximum search depth in plies. The default is 64 with a time budget and 5 without one. |
+| `depth` | Optional depth limit in plies. With a clock the engine searches up to its internal limit of 128 plies. Without a time or depth limit it searches 5 plies. |
 
 `setoption name Move Overhead value N` reserves time for network and GUI
 delays. The default is 30 ms. The engine limits `N` to 0 through 5000 ms.
@@ -32,7 +58,8 @@ stops the current search and returns the best move from the last completed depth
 
 ## Hash table
 
-The hash table keeps its entries between `go` commands. `ucinewgame` clears it.
+All workers share one hash table. It keeps its entries between `go` commands
+and when `Threads` changes. `ucinewgame` clears it.
 
 ## SyzygyPath
 

@@ -60,3 +60,94 @@ let%test_unit "parse_go accepts only a depth within the search's ply limit" =
   [%test_eq: int option] (depth [ "wtime"; "5000" ]) None;
   [%test_eq: int option] (depth []) None
 ;;
+
+let%test_unit "UCI changes the pool size between searches and keeps it across games" =
+  let replies = ref [] in
+  let send line = replies := line :: !replies in
+  let command state line = Uci.handle_line ~send state line |> Option.value_exn in
+  let threads (state : Uci.t) = Search_pool.size state.pool in
+  let state = command Uci.initial_state "uci" in
+  [%test_eq: int] (threads state) 1;
+  let state = command state "setoption name Threads value 2" in
+  [%test_eq: int] (threads state) (Int.min Uci.max_threads 2);
+  let state = command state "position fen k7/8/8/8/8/5n2/6b1/7K w - - 0 1" in
+  let state = command state "go depth 2" in
+  let state = command state "ucinewgame" in
+  let state = command state "setoption name Threads value bad" in
+  [%test_eq: int] (threads state) (Int.min Uci.max_threads 2);
+  let state = command state "setoption name Threads value 0" in
+  [%test_eq: int] (threads state) 1;
+  let state = command state "position fen 7k/6Q1/6K1/8/8/8/8/8 b - - 0 1" in
+  let state = command state "go wtime 10 btime 10" in
+  assert (Option.is_none (Uci.handle_line ~send state "quit"));
+  [%test_eq: string list]
+    (List.rev_filter !replies ~f:(String.is_prefix ~prefix:"bestmove"))
+    [ "bestmove h1g2"; "bestmove 0000" ]
+;;
+
+let%test_unit "stop drains the active search before accepting the next position" =
+  let moves = ref [] in
+  let ready = ref false in
+  let send line =
+    if String.equal line "readyok" then ready := true;
+    if String.is_prefix line ~prefix:"bestmove" then moves := line :: !moves
+  in
+  let command state line = Uci.dispatch ~send state line |> Option.value_exn in
+  let state = command Uci.initial_state "setoption name Threads value 2" in
+  let state = command state "go wtime 60000 btime 60000 winc 1000 binc 1000" in
+  let state = command state "" in
+  let state = command state "isready" in
+  assert !ready;
+  let state = command state "stop" in
+  let state = command state "stop" in
+  [%test_eq: int] (List.length !moves) 1;
+  let state = command state "position fen k7/8/8/8/8/5n2/6b1/7K w - - 0 1" in
+  let state = command state "go depth 2" in
+  assert (Option.is_none (Uci.dispatch ~send state "quit"));
+  [%test_eq: int] (List.length !moves) 2;
+  [%test_eq: string] (List.hd_exn !moves) "bestmove h1g2"
+;;
+
+let%test_unit "returning to one worker reproduces the default search" =
+  let replies = ref [] in
+  let send line =
+    let fields = Utils.words line in
+    match fields with
+    | "info" :: "depth" :: _ ->
+      let before, after = List.split_while fields ~f:(String.( <> ) "nps") in
+      replies := (before @ List.drop after 2) :: !replies
+    | "bestmove" :: _ -> replies := fields :: !replies
+    | _ -> ()
+  in
+  let command state line = Uci.handle_line ~send state line |> Option.value_exn in
+  let state = command Uci.initial_state "ucinewgame" in
+  let state = command state "go depth 3" in
+  let expected = !replies in
+  [%test_eq: int] (List.length expected) 4;
+  let state = command state "setoption name Threads value 2" in
+  let state = command state "go depth 3" in
+  let state = command state "setoption name Threads value 1" in
+  let state = command state "ucinewgame" in
+  replies := [];
+  let state = command state "go depth 3" in
+  assert (Option.is_none (Uci.handle_line ~send state "quit"));
+  [%test_eq: string list list] !replies expected
+;;
+
+let%test_unit "parallel searches populate the game table across thread changes" =
+  let module TT = Transposition_table in
+  let module P = Position.Position in
+  let command state line = Uci.handle_line ~send:ignore state line |> Option.value_exn in
+  let cached (state : Uci.t) =
+    List.exists (Movegen.MoveGen.generate_legal state.pos) ~f:(fun move ->
+      Option.is_some (TT.probe state.tt (P.key (P.do_move' state.pos move))))
+  in
+  let state = command Uci.initial_state "ucinewgame" in
+  let state = command state "setoption name Threads value 2" in
+  let state = command state "go depth 3" in
+  assert (cached state);
+  let state = command state "setoption name Threads value 1" in
+  assert (cached state);
+  let state = command state "ucinewgame" in
+  assert (not (cached state))
+;;

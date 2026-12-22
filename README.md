@@ -39,6 +39,11 @@ and `sudo`. Have your Lichess bot token ready.
 
 The service starts at boot. Matchmaking history persists in `/opt/oxrequin/data`.
 
+The sample configuration requests four [search workers](UCI.md#parallel-search)
+and lets the engine manage the game clock. Existing configurations retain
+their settings. Remove `engine.go_commands.depth` from a previous configuration
+to lift its depth cap. The engine now honors `engine.uci_options.Threads`.
+
 ### Update or remove the bot
 
 To pull the latest image and restart the bot, run:
