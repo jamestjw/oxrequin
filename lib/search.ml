@@ -686,6 +686,7 @@ type worker =
 type root_result =
   { best_move : T.move
   ; best_score : int
+  ; best_effort : float
   ; move_scores : (T.move * int) list
   }
 
@@ -707,12 +708,22 @@ let search_root worker ~depth ~alpha ~beta moves =
        ~history_tbl
        ~is_pv
   in
+  let nodes () = stats.nodes + stats.qnodes in
+  let start_nodes = nodes () in
   let first_move = List.hd_exn moves in
   let first_score = search_move first_move ~alpha ~beta ~is_pv:true in
-  let rec search_remaining best_move best_score scored = function
-    | [] -> { best_move; best_score; move_scores = List.rev scored }
+  let first_nodes = nodes () - start_nodes in
+  let rec search_remaining best_move best_score best_nodes scored = function
+    | [] ->
+      let total_nodes = Int.max 1 (nodes () - start_nodes) in
+      { best_move
+      ; best_score
+      ; best_effort = Float.of_int best_nodes /. Float.of_int total_nodes
+      ; move_scores = List.rev scored
+      }
     | move :: rest ->
       let alpha = best_score in
+      let move_start = nodes () in
       let probe = search_move move ~alpha ~beta:(alpha + 1) ~is_pv:false in
       let score =
         (* Fail-hard probes can return alpha for a worse move. Only a strict
@@ -723,10 +734,15 @@ let search_root worker ~depth ~alpha ~beta moves =
       in
       let scored = (move, score) :: scored in
       if score > best_score
-      then search_remaining move score scored rest
-      else search_remaining best_move best_score scored rest
+      then search_remaining move score (nodes () - move_start) scored rest
+      else search_remaining best_move best_score best_nodes scored rest
   in
-  search_remaining first_move first_score [ first_move, first_score ] (List.tl_exn moves)
+  search_remaining
+    first_move
+    first_score
+    first_nodes
+    [ first_move, first_score ]
+    (List.tl_exn moves)
 ;;
 
 let search_depth worker ~depth ~previous_score moves =
@@ -803,19 +819,31 @@ let report_depth worker ~depth { best_move; best_score; _ } =
       }
 ;;
 
-let soft_limit_reached worker =
+let soft_limit_factor search ~depth ~stability ~previous_scores result =
+  match List.nth previous_scores 2 with
+  | Some earlier_score
+    when depth >= 5 && Float.(search.start +. search.soft_s < search.deadline) ->
+    Time_control.soft_scale
+      ~stability
+      ~score_drop:(earlier_score - result.best_score)
+      ~best_effort:result.best_effort
+  | _ -> 1.
+;;
+
+let soft_limit_reached worker ~factor =
   match worker.role with
   | Helper _ -> false
   | Main _ ->
     (* The next depth costs about as much as all earlier depths combined. *)
-    Float.(2. *. (Unix.gettimeofday () -. worker.search.start) >= worker.search.soft_s)
+    let { start; soft_s; _ } = worker.search in
+    Float.(2. *. (Unix.gettimeofday () -. start) >= factor *. soft_s)
 ;;
 
-let should_stop worker ~depth ~score =
+let should_stop worker ~depth ~score ~soft_factor =
   depth >= worker.search.max_depth
   || score_is_resolved_mate score depth
   || Atomic.get worker.search.cancel
-  || soft_limit_reached worker
+  || soft_limit_reached worker ~factor:soft_factor
 ;;
 
 let order_root_moves move_scores =
@@ -842,21 +870,31 @@ let run_worker search role =
     }
   in
   let best_so_far = ref (List.hd_exn search.root_moves) in
-  let rec iterative_deepening ~depth ~previous_score moves =
+  let rec iterative_deepening ~depth ~stability ~previous_scores moves =
     (* Always finish depth one so an interruption has a move to return. *)
     if depth = 2 then worker.stats.stop <- stop;
+    let previous_score = List.hd previous_scores in
     let result = search_depth worker ~depth ~previous_score moves in
     report_depth worker ~depth result;
+    let stability =
+      if depth > 1 && T.equal_move result.best_move !best_so_far then stability + 1 else 0
+    in
     best_so_far := result.best_move;
-    if should_stop worker ~depth ~score:result.best_score
+    let soft_factor =
+      soft_limit_factor search ~depth ~stability ~previous_scores result
+    in
+    if should_stop worker ~depth ~score:result.best_score ~soft_factor
     then result.best_move
     else
       iterative_deepening
         ~depth:(depth + 1)
-        ~previous_score:(Some result.best_score)
+        ~stability
+        ~previous_scores:(result.best_score :: previous_scores)
         (order_root_moves result.move_scores)
   in
-  match iterative_deepening ~depth:1 ~previous_score:None search.root_moves with
+  match
+    iterative_deepening ~depth:1 ~stability:0 ~previous_scores:[] search.root_moves
+  with
   | move -> move
   | exception Stop.Out_of_time -> !best_so_far
 ;;
