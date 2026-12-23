@@ -3,7 +3,7 @@
  (libraries base unix threads)
  (foreign_stubs
   (language c)
-  (names syzygy_stubs)
+  (names syzygy_stubs tt_atomic)
   (flags (:standard -DOXREQUIN_FATHOM=%{env:OXREQUIN_FATHOM=0})))
  (c_library_flags (:include fathom_link_flags.sexp))
  (inline_tests)

@@ -173,6 +173,10 @@ let mk_stats ?(stop = Stop.unlimited ()) () =
   }
 ;;
 
+let valid_tt_move pos move =
+  T.move_not_none move && P.pseudo_legal pos move && P.legal pos move
+;;
+
 let pv_from_tt (pos : P.t) tt max_len =
   (* TODO: Build PV from search return instead of TT. *)
   let rec loop pos acc remaining =
@@ -181,7 +185,7 @@ let pv_from_tt (pos : P.t) tt max_len =
     else (
       match TT.probe tt (P.key pos) with
       | None -> List.rev acc
-      | Some entry when T.move_not_none entry.move && P.legal pos entry.move ->
+      | Some entry when valid_tt_move pos entry.move ->
         loop (P.do_move' pos entry.move) (entry.move :: acc) (remaining - 1)
       | Some _ -> List.rev acc)
   in
@@ -560,9 +564,7 @@ let rec pv_search
         | None ->
           let hash_move =
             Option.bind tt_entry ~f:(fun entry ->
-              if T.move_not_none entry.move && P.legal pos entry.move
-              then Some entry.move
-              else None)
+              if valid_tt_move pos entry.move then Some entry.move else None)
           in
           let finish (score, best_move, count, _) =
             if count = 0
@@ -816,7 +818,6 @@ let get_best_move
         Float.of_int soft_ms /. 1000., start +. (Float.of_int hard_ms /. 1000.)
     in
     let size = Search_pool.size pool in
-    TT.set_shared tt (size > 1);
     let helpers =
       Array.init (size - 1) ~f:(fun _ ->
         Atomic.make { main = 0; quiescence = 0; probes = 0; hits = 0; tb = 0; cuts = 0 })

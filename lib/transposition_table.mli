@@ -1,0 +1,33 @@
+open Types
+
+type t
+
+type bound =
+  | BOUND_NONE
+  | BOUND_UPPER
+  | BOUND_LOWER
+  | BOUND_EXACT
+[@@deriving eq]
+
+type entry =
+  { depth : int
+  ; bound : bound
+  ; move : Types.move
+  ; value : Types.value
+  ; eval_value : Types.value
+  }
+
+val mk : unit -> t
+val clear : t -> unit
+val new_search : t -> unit
+val probe : t -> U64.UInt64.t -> entry option
+
+val store
+  :  t
+  -> key:U64.UInt64.t
+  -> m:Types.move
+  -> depth:int
+  -> bound:bound
+  -> value:Types.value
+  -> eval_value:Types.value
+  -> unit

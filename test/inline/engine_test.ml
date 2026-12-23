@@ -415,6 +415,13 @@ let store_pv_move tt pos m =
     ~eval_value:T.value_draw
 ;;
 
+let%test_unit "reported PV ignores a cached move from an empty square" =
+  let tt = Transposition_table.mk () in
+  let pos = P.from_start_pos in
+  store_pv_move tt pos (T.mk_move T.E5 T.E4);
+  assert (List.is_empty (S.pv_from_tt pos tt 1))
+;;
+
 let%test_unit "reported PV stops at halfmove 100 even when the last move gives check" =
   let pos = P.from_fen "8/8/5K2/3r4/8/8/8/k7 b - - 99 1" |> Stdlib.Result.get_ok in
   let find_move pos uci =

@@ -93,23 +93,28 @@ let%test_unit "closing an idle pool is idempotent and prevents further searches"
   | exception Invalid_argument _ -> ()
 ;;
 
-let%test_unit "concurrent writes to one cluster retain each distinct key" =
+let%test_unit "concurrent updates to distinct occupied slots keep their scores" =
   let module TT = Transposition_table in
   with_pool 3 (fun pool ->
     let tt = TT.mk () in
-    TT.set_shared tt true;
+    let key id = Stdlib.Int64.shift_left (Int64.of_int id) 32 in
+    let put id depth =
+      TT.store
+        tt
+        ~key:(key id)
+        ~m:Types.Types.none_move
+        ~depth
+        ~bound:TT.BOUND_EXACT
+        ~value:id
+        ~eval_value:0
+    in
+    for id = 0 to Pool.size pool - 1 do
+      put id 1
+    done;
     let write id =
-      let key = Stdlib.Int64.shift_left (Int64.of_int id) 32 in
       for depth = 1 to 100 do
-        TT.store
-          tt
-          ~key
-          ~m:Types.Types.none_move
-          ~depth
-          ~bound:TT.BOUND_EXACT
-          ~value:id
-          ~eval_value:0;
-        let entry = Option.value_exn (TT.probe tt key) in
+        put id depth;
+        let entry = Option.value_exn (TT.probe tt (key id)) in
         [%test_eq: int] entry.value id;
         [%test_eq: int] entry.depth depth
       done
@@ -123,7 +128,6 @@ let%test_unit "a packed entry never returns a different key's score during repla
   let module TT = Transposition_table in
   with_pool 3 (fun pool ->
     let tt = TT.mk () in
-    TT.set_shared tt true;
     let exercise id =
       for round = 0 to 999 do
         let value = (id * 4) + Int.rem round 4 in

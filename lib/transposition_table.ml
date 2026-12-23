@@ -1,7 +1,6 @@
 open Base
 open Types
 module UInt64 = U64.UInt64
-module Mutex = Stdlib.Mutex
 module Atomic = Stdlib.Atomic
 
 (* Inspired by https://github.com/kobolabs/stockfish/blob/master/tt.h *)
@@ -25,8 +24,9 @@ type entry =
   ; eval_value : Types.value
   }
 
-(* An entry takes 16 bytes: the key, then one packed word. A word of zero marks
-   an empty slot, because a stored entry always has a bound.
+(* Hyatt's XOR verification: store (key XOR word, word) as two atomic words.
+   A reader mixing two writes will normally reconstruct a different key and
+   miss. Zero marks an empty payload because a stored entry always has a bound.
      bits  0-15: move
      bits 16-31: value + 32768
      bits 32-47: static eval + 32768
@@ -41,22 +41,22 @@ let generation_mask = 31
 type t =
   { data : Bytes.t
   ; generation : int Atomic.t
-  ; mutable locks : Mutex.t array
   }
 
 let mk () =
-  { data = Bytes.make (num_clusters * cluster_bytes) '\000'
-  ; generation = Atomic.make 0
-  ; locks = [||]
-  }
+  { data = Bytes.make (num_clusters * cluster_bytes) '\000'; generation = Atomic.make 0 }
 ;;
 
-let set_shared tt shared =
-  if not shared
-  then tt.locks <- [||]
-  else if Array.is_empty tt.locks
-  then tt.locks <- Array.init 256 ~f:(fun _ -> Mutex.create ())
-;;
+external load64 : Bytes.t -> int -> (int64[@unboxed]) = "ox_tt_load_bc" "ox_tt_load"
+[@@noalloc]
+
+external store64
+  :  Bytes.t
+  -> int
+  -> (int64[@unboxed])
+  -> unit
+  = "ox_tt_store_bc" "ox_tt_store"
+[@@noalloc]
 
 let clear { data; _ } = Bytes.fill data ~pos:0 ~len:(Bytes.length data) '\000'
 
@@ -67,8 +67,9 @@ let cluster_pos key =
   Int.rem key32 num_clusters * cluster_bytes
 ;;
 
-let key_at data pos = Stdlib.Bytes.get_int64_ne data pos
-let word_at data pos = Int64.to_int_trunc (Stdlib.Bytes.get_int64_ne data (pos + 8))
+let word_at data pos = Int64.to_int_trunc (load64 data (pos + 8))
+let verification_key key word = UInt64.logxor key (Int64.of_int word)
+let matches data pos key word = UInt64.equal (load64 data pos) (verification_key key word)
 let move_of_word word = Types.Move (word land 0xFFFF)
 let depth_of_word word = (word lsr 48) land 0xFF
 let generation_of_word word = (word lsr 58) land generation_mask
@@ -97,17 +98,8 @@ let entry_of_word word =
   }
 ;;
 
-let with_cluster tt key f =
+let probe { data; _ } key =
   let cluster = cluster_pos key in
-  let n = Array.length tt.locks in
-  if n = 0
-  then f cluster
-  else (
-    let stripe = cluster / cluster_bytes land (n - 1) in
-    Mutex.protect tt.locks.(stripe) (fun () -> f cluster))
-;;
-
-let probe_cluster data key cluster =
   let rec find i =
     if i = cluster_size
     then None
@@ -116,18 +108,16 @@ let probe_cluster data key cluster =
       let word = word_at data pos in
       if word = 0
       then None
-      else if UInt64.equal key (key_at data pos)
+      else if matches data pos key word
       then Some (entry_of_word word)
       else find (i + 1))
   in
   find 0
 ;;
 
-let probe tt key = with_cluster tt key (fun cluster -> probe_cluster tt.data key cluster)
-
-let store_cluster { data; generation; _ } ~key ~m ~depth ~bound ~value ~eval_value cluster
-  =
+let store { data; generation } ~key ~m ~depth ~bound ~value ~eval_value =
   assert (depth >= 0 && depth <= 0xFF && not (equal_bound bound BOUND_NONE));
+  let cluster = cluster_pos key in
   let generation = Atomic.get generation land generation_mask in
   let rec find_set_pos i best =
     if i = cluster_size
@@ -137,7 +127,7 @@ let store_cluster { data; generation; _ } ~key ~m ~depth ~bound ~value ~eval_val
       let word = word_at data pos in
       (* Entry is either empty, or we found an old entry that we should
          update *)
-      if word = 0 || UInt64.equal key (key_at data pos)
+      if word = 0 || matches data pos key word
       then
         (* If the new move is none, then we preserve the old move *)
         (if Types.move_is_none m then move_of_word word else m), pos
@@ -171,13 +161,8 @@ let store_cluster { data; generation; _ } ~key ~m ~depth ~bound ~value ~eval_val
     lor (bound_to_int bound lsl 56)
     lor (generation lsl 58)
   in
-  Stdlib.Bytes.set_int64_ne data pos key;
-  Stdlib.Bytes.set_int64_ne data (pos + 8) (Int64.of_int word)
-;;
-
-let store tt ~key ~m ~depth ~bound ~value ~eval_value =
-  with_cluster tt key (fun cluster ->
-    store_cluster tt ~key ~m ~depth ~bound ~value ~eval_value cluster)
+  store64 data pos (verification_key key word);
+  store64 data (pos + 8) (Int64.of_int word)
 ;;
 
 (*
@@ -187,3 +172,28 @@ let store tt ~key ~m ~depth ~bound ~value ~eval_value =
  * from entries from the current search.
 *)
 let new_search tt = Atomic.incr tt.generation
+
+let%test_unit "both orders of mixed TT writes miss" =
+  let tt = mk () in
+  let put key value =
+    store tt ~key ~m:Types.none_move ~depth:3 ~bound:BOUND_EXACT ~value ~eval_value:0
+  in
+  let a = 0L in
+  let b = 0x8000000000000000L in
+  put a 17;
+  let check_a = load64 tt.data 0 in
+  let word_a = load64 tt.data 8 in
+  clear tt;
+  put b 42;
+  let check_b = load64 tt.data 0 in
+  let miss () =
+    assert (Option.is_none (probe tt a));
+    assert (Option.is_none (probe tt b))
+  in
+  store64 tt.data 0 check_a;
+  miss ();
+  store64 tt.data 8 word_a;
+  [%test_eq: int] (Option.value_exn (probe tt a)).value 17;
+  store64 tt.data 0 check_b;
+  miss ()
+;;
