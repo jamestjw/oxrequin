@@ -67,12 +67,15 @@ type entry =
   #{ key : int64_u
    ; white_attacks : int64_u
    ; black_attacks : int64_u
+   ; passed : int64_u
    ; mg : int
    ; eg : int
    ; occupied : bool
    }
 
 let score entry = Score.mk entry.#mg entry.#eg
+
+let passed entry = BB.box entry.#passed
 
 let attacks entry = function
   | T.WHITE -> BB.box entry.#white_attacks
@@ -85,20 +88,22 @@ let evaluate pos =
   let white_attacks = BB.pawn_attacks_bb T.WHITE white in
   let black_attacks = BB.pawn_attacks_bb T.BLACK black in
   let all = BB.bb_or white black in
-  let side us ours theirs attacks enemy_attacks =
-    let passed = passed_pawns us ours ~all ~enemy_attacks in
+  let white_passed = passed_pawns T.WHITE white ~all ~enemy_attacks:black_attacks in
+  let black_passed = passed_pawns T.BLACK black ~all ~enemy_attacks:white_attacks in
+  let side us ours theirs attacks enemy_attacks passed =
     let pawns = structure us ours ~theirs ~attacks ~enemy_attacks in
     Score.add (passed_score us passed) (structure_score pawns)
   in
   let score =
     Score.sub
-      (side T.WHITE white black white_attacks black_attacks)
-      (side T.BLACK black white black_attacks white_attacks)
+      (side T.WHITE white black white_attacks black_attacks white_passed)
+      (side T.BLACK black white black_attacks white_attacks black_passed)
   in
   let material = T.pawn_value * (BB.popcount white - BB.popcount black) in
   #{ key = UInt64.unbox (P.pawn_key pos)
    ; white_attacks = BB.unbox white_attacks
    ; black_attacks = BB.unbox black_attacks
+   ; passed = BB.unbox (BB.bb_or white_passed black_passed)
    ; mg = material + score.mg
    ; eg = material + score.eg
    ; occupied = true
@@ -118,6 +123,7 @@ let create () =
     #{ key = #0L
      ; white_attacks = #0L
      ; black_attacks = #0L
+     ; passed = #0L
      ; mg = 0
      ; eg = 0
      ; occupied = false
