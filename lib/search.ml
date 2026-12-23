@@ -18,6 +18,14 @@ let root_search_ply = 1
 let reverse_futility_max_depth = 6
 let reverse_futility_margin depth = 170 * depth
 
+let see_pruning_max_depth = 8
+
+let see_threshold ~is_quiet depth =
+  if is_quiet then -129 * depth else -40 * depth * depth
+;;
+
+let see_check_threshold depth = -173 * depth
+
 let lmr_reduction remaining_depth move_index =
   let reduction =
     0.75
@@ -433,7 +441,21 @@ let rec pv_search
         && remaining_depth = 2
         && idx >= lmp_move_threshold remaining_depth
       in
-      if can_lmp
+      let loses_material () =
+        idx > 0
+        && (not is_in_check)
+        && remaining_depth <= see_pruning_max_depth
+        && alpha > T.value_tb_loss_in_max_ply
+        && has_non_pawn_material
+        && (match stage with
+            | Move_picker.Killers | Quiets | Bad_captures -> true
+            | Hash | Evasions | Good_captures -> false)
+        && not (P.see_ge pos move (see_threshold ~is_quiet remaining_depth))
+        && not
+             (P.gives_check pos move
+              && P.see_ge pos move (see_check_threshold remaining_depth))
+      in
+      if can_lmp || loses_material ()
       then Continue_or_stop.Continue (alpha, best_move, idx + 1, quiet_moves)
       else (
         let score =
