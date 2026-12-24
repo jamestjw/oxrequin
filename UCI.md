@@ -26,6 +26,9 @@ variation. With multiple workers, `nodes` includes work reported by the
 helpers and `nps` uses elapsed wall time. Workers can visit the same
 position, so a higher node count alone does not measure playing strength.
 
+See [how a search runs](SEARCH_FLOW.md) for the worker lifecycle and a
+step-by-step example of iterative deepening.
+
 ## Time control
 
 `go` uses the clock for the side to move. All times are in milliseconds.

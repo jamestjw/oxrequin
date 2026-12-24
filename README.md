@@ -7,6 +7,7 @@ to a standalone executable.
 [Run the Lichess bot](#run-the-lichess-bot) with Docker, or
 [build the engine locally](#build-the-engine-locally) to use it with a chess GUI.
 The [UCI reference](UCI.md) covers time controls and Syzygy tablebases.
+[Trace a search](SEARCH_FLOW.md) from `go` through one depth to `bestmove`.
 
 ## Run the Lichess bot
 

@@ -622,8 +622,8 @@ let counts (stats : stats) =
   }
 ;;
 
-let totals stats helpers =
-  Array.fold helpers ~init:(counts stats) ~f:(fun a progress ->
+let total_counts stats helper_progress =
+  Array.fold helper_progress ~init:(counts stats) ~f:(fun a progress ->
     let b = Atomic.get progress in
     { main = a.main + b.main
     ; quiescence = a.quiescence + b.quiescence
@@ -635,164 +635,208 @@ let totals stats helpers =
 ;;
 
 type search =
-  { tt : TT.t
+  { root : P.t
+  ; root_moves : T.move list
+  ; max_depth : int
+  ; tt : TT.t
   ; start : float
   ; cpu_start : float
+  ; soft_s : float
   ; deadline : float
   ; cancel : bool Atomic.t
-  ; helpers : counts Atomic.t array
+  ; helper_progress : counts Atomic.t array
   }
 
-type worker =
+type role =
   | Main of (info -> unit)
   | Helper of counts Atomic.t
 
-let run_worker search worker ~soft_s pos moves max_depth =
-  let tt = search.tt in
-  let stats = mk_stats () in
-  let publish () =
-    match worker with
-    | Main _ -> ()
-    | Helper progress -> Atomic.set progress (counts stats)
+type worker =
+  { search : search
+  ; role : role
+  ; stats : stats
+  ; killers : K.t
+  ; history_tbl : History.t
+  ; mutable aspiration_retries : int
+  ; mutable aspiration_nodes : int
+  }
+
+type root_result =
+  { best_move : T.move
+  ; best_score : int
+  ; move_scores : (T.move * int) list
+  }
+
+let search_root worker ~depth ~alpha ~beta moves =
+  let { search; stats; killers; history_tbl; _ } = worker in
+  let search_move move ~alpha ~beta ~is_pv =
+    -pv_search
+       (P.do_move' search.root move)
+       0
+       (depth - 1)
+       (-beta)
+       (-alpha)
+       (not (P.is_white_to_move search.root))
+       root_search_ply
+       ~stats
+       ~tt:search.tt
+       ~killers
+       ~is_null_window:(not is_pv)
+       ~history_tbl
+       ~is_pv
+  in
+  let first_move = List.hd_exn moves in
+  let first_score = search_move first_move ~alpha ~beta ~is_pv:true in
+  let rec search_remaining best_move best_score scored = function
+    | [] -> { best_move; best_score; move_scores = List.rev scored }
+    | move :: rest ->
+      let alpha = best_score in
+      let probe = search_move move ~alpha ~beta:(alpha + 1) ~is_pv:false in
+      let score =
+        (* Fail-hard probes can return alpha for a worse move. Only a strict
+           improvement warrants a wider search. *)
+        if probe > alpha && beta - alpha > 1
+        then search_move move ~alpha ~beta ~is_pv:true
+        else probe
+      in
+      let scored = (move, score) :: scored in
+      if score > best_score
+      then search_remaining move score scored rest
+      else search_remaining best_move best_score scored rest
+  in
+  search_remaining first_move first_score [ first_move, first_score ] (List.tl_exn moves)
+;;
+
+let search_depth worker ~depth ~previous_score moves =
+  let attempt ~alpha ~beta =
+    (match worker.role with
+     | Main _ -> TT.new_search worker.search.tt
+     | Helper _ -> ());
+    History.decay worker.history_tbl;
+    search_root worker ~depth ~alpha ~beta moves
+  in
+  let full_window () = attempt ~alpha:initial_alpha ~beta:initial_beta in
+  match previous_score with
+  | None -> full_window ()
+  | Some score ->
+    let alpha = score - aspiration_window in
+    let beta = score + aspiration_window in
+    let nodes () = worker.stats.nodes + worker.stats.qnodes in
+    let before = nodes () in
+    let result = attempt ~alpha ~beta in
+    if alpha < result.best_score && result.best_score < beta
+    then result
+    else (
+      worker.aspiration_retries <- worker.aspiration_retries + 1;
+      worker.aspiration_nodes <- worker.aspiration_nodes + (nodes () - before);
+      full_window ())
+;;
+
+let publish_progress worker =
+  match worker.role with
+  | Main _ -> ()
+  | Helper progress -> Atomic.set progress (counts worker.stats)
+;;
+
+let report_depth worker ~depth { best_move; best_score; _ } =
+  match worker.role with
+  | Helper _ -> publish_progress worker
+  | Main on_info ->
+    let { search; stats; _ } = worker in
+    let total = total_counts stats search.helper_progress in
+    let elapsed =
+      Float.max
+        0.000001
+        (if Array.is_empty search.helper_progress
+         then Stdlib.Sys.time () -. search.cpu_start
+         else Unix.gettimeofday () -. search.start)
+    in
+    let nodes = total.main + total.quiescence in
+    let nps = Int.of_float (Float.of_int nodes /. elapsed) in
+    let tthit = if total.probes = 0 then 0 else total.hits * 100 / total.probes in
+    let cut = if nodes = 0 then 0 else total.cuts * 100 / nodes in
+    let pv =
+      best_move :: pv_from_tt (P.do_move' search.root best_move) search.tt (depth - 1)
+    in
+    on_info
+      { depth
+      ; pv
+      ; score = best_score
+      ; nodes
+      ; main_nodes = total.main
+      ; qnodes = total.quiescence
+      ; seldepth = stats.seldepth
+      ; elapsed
+      ; nps
+      ; aspiration_retries = worker.aspiration_retries
+      ; aspiration_nodes = worker.aspiration_nodes
+      ; tthit
+      ; tbhits = total.tb
+      ; cut
+      ; lmr = stats.lmr_attempts
+      ; lmr_re = stats.lmr_reruns
+      ; fh_stage = Array.copy stats.search_fail_high_stage
+      ; fh_index = Array.copy stats.search_fail_high_index
+      ; fh_depth = Array.copy stats.search_fail_high_depth
+      }
+;;
+
+let soft_limit_reached worker =
+  match worker.role with
+  | Helper _ -> false
+  | Main _ ->
+    (* The next depth costs about as much as all earlier depths combined. *)
+    Float.(2. *. (Unix.gettimeofday () -. worker.search.start) >= worker.search.soft_s)
+;;
+
+let should_stop worker ~depth ~score =
+  depth >= worker.search.max_depth
+  || score_is_resolved_mate score depth
+  || Atomic.get worker.search.cancel
+  || soft_limit_reached worker
+;;
+
+let order_root_moves move_scores =
+  List.stable_sort move_scores ~compare:(fun (_, a) (_, b) -> compare b a)
+  |> List.map ~f:fst
+;;
+
+let run_worker search role =
+  let worker =
+    { search
+    ; role
+    ; stats = mk_stats ()
+    ; killers = K.mk ()
+    ; history_tbl = History.mk ()
+    ; aspiration_retries = 0
+    ; aspiration_nodes = 0
+    }
   in
   let stop =
-    { Stop.deadline = search.deadline; cancel = search.cancel; publish; ticks = 0 }
+    { Stop.deadline = search.deadline
+    ; cancel = search.cancel
+    ; publish = (fun () -> publish_progress worker)
+    ; ticks = 0
+    }
   in
-  let nodes () = stats.nodes + stats.qnodes in
-  let aspiration_retries = ref 0 in
-  let aspiration_nodes = ref 0 in
-  let best_so_far = ref None in
-  let report curr_depth best_move best_score =
-    match worker with
-    | Helper _ -> publish ()
-    | Main on_info ->
-      let total = totals stats search.helpers in
-      let elapsed =
-        Float.max
-          0.000001
-          (if Array.is_empty search.helpers
-           then Stdlib.Sys.time () -. search.cpu_start
-           else Unix.gettimeofday () -. search.start)
-      in
-      let nodes = total.main + total.quiescence in
-      let nps = Int.of_float (Float.of_int nodes /. elapsed) in
-      let tthit = if total.probes = 0 then 0 else total.hits * 100 / total.probes in
-      let cut = if nodes = 0 then 0 else total.cuts * 100 / nodes in
-      let pv = best_move :: pv_from_tt (P.do_move' pos best_move) tt curr_depth in
-      on_info
-        { depth = curr_depth + 1
-        ; pv
-        ; score = best_score
-        ; nodes
-        ; main_nodes = total.main
-        ; qnodes = total.quiescence
-        ; seldepth = stats.seldepth
-        ; elapsed
-        ; nps
-        ; aspiration_retries = !aspiration_retries
-        ; aspiration_nodes = !aspiration_nodes
-        ; tthit
-        ; tbhits = total.tb
-        ; cut
-        ; lmr = stats.lmr_attempts
-        ; lmr_re = stats.lmr_reruns
-        ; fh_stage = Array.copy stats.search_fail_high_stage
-        ; fh_index = Array.copy stats.search_fail_high_index
-        ; fh_depth = Array.copy stats.search_fail_high_depth
-        }
+  let best_so_far = ref (List.hd_exn search.root_moves) in
+  let rec iterative_deepening ~depth ~previous_score moves =
+    (* Always finish depth one so an interruption has a move to return. *)
+    if depth = 2 then worker.stats.stop <- stop;
+    let result = search_depth worker ~depth ~previous_score moves in
+    report_depth worker ~depth result;
+    best_so_far := result.best_move;
+    if should_stop worker ~depth ~score:result.best_score
+    then result.best_move
+    else
+      iterative_deepening
+        ~depth:(depth + 1)
+        ~previous_score:(Some result.best_score)
+        (order_root_moves result.move_scores)
   in
-  let rec iterative_deepening curr_depth moves killers history_tbl prev_score =
-    if curr_depth < max_depth
-    then (
-      (match worker with
-       | Main _ -> TT.new_search tt
-       | Helper _ -> ());
-      History.decay history_tbl;
-      let alpha, beta =
-        match prev_score with
-        | None -> initial_alpha, initial_beta
-        | Some score ->
-          let a = score - aspiration_window in
-          let b = score + aspiration_window in
-          a, b
-      in
-      if curr_depth = 1 then stats.stop <- stop;
-      let nodes_before = nodes () in
-      let root_search_move move alpha beta ~is_null_window ~is_pv =
-        -pv_search
-           (P.do_move' pos move)
-           0
-           curr_depth
-           (-beta)
-           (-alpha)
-           (not (P.is_white_to_move pos))
-           root_search_ply
-           ~stats
-           ~tt
-           ~killers
-           ~is_null_window
-           ~history_tbl
-           ~is_pv
-      in
-      let first_move = List.hd_exn moves in
-      let first_score =
-        root_search_move first_move alpha beta ~is_null_window:false ~is_pv:true
-      in
-      let rest_moves = List.tl_exn moves in
-      let rec search_root_moves best_move best_score move_scores = function
-        | [] -> List.rev move_scores, best_move, best_score
-        | move :: rest ->
-          let alpha = best_score in
-          let probe_score =
-            root_search_move move alpha (alpha + 1) ~is_null_window:true ~is_pv:false
-          in
-          let score =
-            (* Fail-hard: a probe returning exactly alpha means the move failed
-               low, so only a strictly greater score warrants a full-window
-               re-search. *)
-            if probe_score > alpha && beta - alpha > 1
-            then root_search_move move alpha beta ~is_null_window:false ~is_pv:true
-            else probe_score
-          in
-          if score > best_score
-          then search_root_moves move score ((move, score) :: move_scores) rest
-          else search_root_moves best_move best_score ((move, score) :: move_scores) rest
-      in
-      let move_scores, best_move, best_score =
-        search_root_moves first_move first_score [ first_move, first_score ] rest_moves
-      in
-      let sorted_moves =
-        List.stable_sort move_scores ~compare:(fun (_, s1) (_, s2) -> compare s2 s1)
-      in
-      if Option.is_some prev_score && (best_score <= alpha || best_score >= beta)
-      then (
-        (* Retain the failed attempt's work before re-searching this depth. *)
-        Int.incr aspiration_retries;
-        aspiration_nodes := !aspiration_nodes + (nodes () - nodes_before);
-        iterative_deepening curr_depth moves killers history_tbl None)
-      else (
-        report curr_depth best_move best_score;
-        let sorted_moves = sorted_moves |> List.map ~f:fst in
-        best_so_far := Some best_move;
-        (* The next depth costs about as much as all earlier depths combined, so
-           it cannot finish inside the soft limit once half of it is spent. *)
-        if
-          score_is_resolved_mate best_score (curr_depth + 1)
-          || Atomic.get search.cancel
-          || Float.(2. *. (Unix.gettimeofday () -. search.start) >= soft_s)
-        then best_move
-        else
-          iterative_deepening
-            (curr_depth + 1)
-            sorted_moves
-            killers
-            history_tbl
-            (Some best_score)))
-    else List.hd_exn moves
-  in
-  match iterative_deepening 0 moves (Killer.mk ()) (History.mk ()) None with
+  match iterative_deepening ~depth:1 ~previous_score:None search.root_moves with
   | move -> move
-  | exception Stop.Out_of_time -> Option.value !best_so_far ~default:(List.hd_exn moves)
+  | exception Stop.Out_of_time -> !best_so_far
 ;;
 
 let get_best_move
@@ -818,21 +862,34 @@ let get_best_move
         Float.of_int soft_ms /. 1000., start +. (Float.of_int hard_ms /. 1000.)
     in
     let size = Search_pool.size pool in
-    let helpers =
+    let helper_progress =
       Array.init (size - 1) ~f:(fun _ ->
         Atomic.make { main = 0; quiescence = 0; probes = 0; hits = 0; tb = 0; cuts = 0 })
     in
-    let search = { tt; start; cpu_start; deadline; cancel; helpers } in
-    let helper id =
-      let worker = Helper helpers.(id - 1) in
-      match run_worker search worker ~soft_s:Float.infinity pos moves max_depth with
+    let search =
+      { root = pos
+      ; root_moves = moves
+      ; max_depth
+      ; tt
+      ; start
+      ; cpu_start
+      ; soft_s
+      ; deadline
+      ; cancel
+      ; helper_progress
+      }
+    in
+    let run_helper id =
+      match run_worker search (Helper helper_progress.(id - 1)) with
       | _ -> ()
       | exception exn ->
         Atomic.set cancel true;
         raise exn
     in
-    Search_pool.run pool ~helper ~main:(fun () ->
+    let run_main () =
       Exn.protect
-        ~f:(fun () -> run_worker search (Main on_info) ~soft_s pos moves max_depth)
-        ~finally:(fun () -> Atomic.set cancel true)))
+        ~f:(fun () -> run_worker search (Main on_info))
+        ~finally:(fun () -> Atomic.set cancel true)
+    in
+    Search_pool.run pool ~helper:run_helper ~main:run_main)
 ;;

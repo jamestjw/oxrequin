@@ -148,6 +148,19 @@ let%test_unit "a packed entry never returns a different key's score during repla
     Pool.run pool ~helper:exercise ~main:(fun () -> exercise 0))
 ;;
 
+let%test_unit "an immediate stop still reports depth one and returns its move" =
+  with_pool 2 (fun pool ->
+    let cancel = Atomic.make true in
+    let reports = ref [] in
+    let on_info (info : Search.info) = reports := info :: !reports in
+    let best =
+      Search.get_best_move ~pool ~cancel ~on_info Position.Position.from_start_pos 6
+    in
+    match !reports with
+    | [ { depth = 1; pv = move :: _; _ } ] -> assert (Types.Types.equal_move best move)
+    | _ -> failwith "expected a single depth-one report")
+;;
+
 let%test_unit "cancel returns the last completed move and a new search starts cleanly" =
   let module P = Position.Position in
   let module T = Types.Types in
