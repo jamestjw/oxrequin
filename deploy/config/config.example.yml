@@ -7,8 +7,6 @@ engine:
   uci_options:
     Move Overhead: 100
     Threads: 4
-  go_commands:
-    depth: 10
   polyglot:
     enabled: true
     books:

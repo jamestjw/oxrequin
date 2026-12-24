@@ -124,6 +124,27 @@ let%test_unit "zero is a valid transposition key" =
   assert (Option.is_none (TT.probe table 0L))
 ;;
 
+let%test_unit "TT updates preserve the move across generation wraparound" =
+  let table = TT.mk () in
+  let key = 0x80000000ffffffffL in
+  let move = T.mk_move T.E4 T.E2 in
+  for i = 0 to 32 do
+    TT.new_search table;
+    TT.store
+      table
+      ~key
+      ~m:(if i = 0 then move else T.none_move)
+      ~depth:i
+      ~bound:TT.BOUND_LOWER
+      ~value:i
+      ~eval_value:(-i);
+    let entry = Option.value_exn (TT.probe table key) in
+    assert (T.equal_move move entry.move);
+    [%test_eq: int] entry.value i;
+    [%test_eq: int] entry.eval_value (-i)
+  done
+;;
+
 let%test_unit "finished games have no best move" =
   List.iter
     [ "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1"; "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1" ]

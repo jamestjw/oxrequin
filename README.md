@@ -7,6 +7,7 @@ to a standalone executable.
 [Run the Lichess bot](#run-the-lichess-bot) with Docker, or
 [build the engine locally](#build-the-engine-locally) to use it with a chess GUI.
 The [UCI reference](UCI.md) covers time controls and Syzygy tablebases.
+[Trace a search](SEARCH_FLOW.md) from `go` through one depth to `bestmove`.
 
 ## Run the Lichess bot
 
@@ -38,6 +39,11 @@ and `sudo`. Have your Lichess bot token ready.
    ```
 
 The service starts at boot. Matchmaking history persists in `/opt/oxrequin/data`.
+
+The sample configuration requests four [search workers](UCI.md#parallel-search)
+and lets the engine manage the game clock. Existing configurations retain
+their settings. Remove `engine.go_commands.depth` from a previous configuration
+to lift its depth cap. The engine now honors `engine.uci_options.Threads`.
 
 ### Opening books
 

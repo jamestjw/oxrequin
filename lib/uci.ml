@@ -3,16 +3,34 @@ module P = Position.Position
 module T = Types.Types
 module S = Search
 module TT = Transposition_table
+module Atomic = Stdlib.Atomic
+
+let max_threads =
+  Int.min Stdlib.Domain.max_domain_count (Stdlib.Domain.recommended_domain_count ())
+;;
+
+type running =
+  { cancel : bool Atomic.t
+  ; thread : Thread.t
+  }
 
 type t =
   { pos : P.t
   ; max_depth : int
   ; move_overhead : int
   ; tt : TT.t
+  ; pool : Search_pool.t
+  ; running : running option
   }
 
 let initial_state =
-  { pos = P.from_start_pos; max_depth = 5; move_overhead = 30; tt = TT.mk () }
+  { pos = P.from_start_pos
+  ; max_depth = 5
+  ; move_overhead = 30
+  ; tt = TT.mk ()
+  ; pool = Search_pool.single
+  ; running = None
+  }
 ;;
 
 let syzygy_path =
@@ -104,7 +122,7 @@ let format_info
     (String.concat ~sep:" " (List.map pv ~f:T.show_move))
 ;;
 
-let handle_go ~send { pos; max_depth; move_overhead; tt } args =
+let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; pool; _ } args =
   let { clock; depth } = parse_go args in
   let budget =
     Time_control.budget
@@ -115,11 +133,24 @@ let handle_go ~send { pos; max_depth; move_overhead; tt } args =
   let max_depth =
     match depth, budget with
     | Some depth, _ -> depth
-    | None, Some _ -> 64
+    | None, Some _ -> T.max_ply
     | None, None -> max_depth
   in
-  let on_info info = send (format_info info) in
-  let best_move = S.get_best_move ~on_info ?budget ~tt pos max_depth in
+  let last_move = ref None in
+  let on_info (info : S.info) =
+    last_move := List.hd info.pv;
+    send (format_info info)
+  in
+  let best_move =
+    match S.get_best_move ~tt ~pool ~cancel ~on_info ?budget pos max_depth with
+    | move -> move
+    | exception exn ->
+      send ("info string Search failed: " ^ Exn.to_string exn);
+      (match !last_move with
+       | Some move -> move
+       | None ->
+         List.hd (Movegen.MoveGen.generate_legal pos) |> Option.value ~default:T.none_move)
+  in
   send ("bestmove " ^ format_move best_move)
 ;;
 
@@ -128,6 +159,23 @@ let handle_setoption ~send ~line state args =
     List.split_while args ~f:(fun word -> not (String.equal word "value"))
   in
   match name, value with
+  | [ "name"; name ], [ "value"; n ] when String.Caseless.equal name "Threads" ->
+    (match Int.of_string_opt n with
+     | None -> state
+     | Some n ->
+       let threads = Int.clamp_exn n ~min:1 ~max:max_threads in
+       if threads = Search_pool.size state.pool
+       then state
+       else (
+         Search_pool.close state.pool;
+         let pool =
+           match Search_pool.create threads with
+           | pool -> pool
+           | exception (Failure _ | Sys_error _) ->
+             send "info string Cannot start search workers, using one thread";
+             Search_pool.single
+         in
+         { state with pool }))
   | "name" :: name, [ "value"; n ]
     when String.equal (String.concat ~sep:" " name) "Move Overhead" ->
     (match Int.of_string_opt n with
@@ -155,46 +203,68 @@ let handle_setoption ~send ~line state args =
   | _ -> state
 ;;
 
-let handle_line ~send state line =
+let finish ?(stop = false) state =
+  match state.running with
+  | None -> state
+  | Some { cancel; thread } ->
+    if stop then Atomic.set cancel true;
+    Thread.join thread;
+    { state with running = None }
+;;
+
+let dispatch ~send state line =
   match Utils.words line with
+  | "isready" :: _ ->
+    send "readyok";
+    Some state
+  | "stop" :: _ -> Some (finish ~stop:true state)
   | "uci" :: _ ->
     send "id name requin";
     send "id author James Tan";
     send "option name Move Overhead type spin default 30 min 0 max 5000";
-    send "option name Threads type spin default 1 min 1 max 1024";
+    send
+      (Printf.sprintf "option name Threads type spin default 1 min 1 max %d" max_threads);
     send "option name Hash type spin default 16 min 1 max 33554432";
     send ("option name SyzygyPath type string default " ^ syzygy_path);
     send "option name UCI_ShowWDL type check default false";
     send "uciok";
     Some state
-  | "isready" :: _ ->
-    send "readyok";
-    Some state
-  | "ucinewgame" :: _ -> Some { state with pos = P.from_start_pos; tt = TT.mk () }
+  | "ucinewgame" :: _ ->
+    let state = finish state in
+    Some { state with pos = P.from_start_pos; tt = TT.mk () }
   | "position" :: args ->
+    let state = finish state in
     (match parse_position args with
      | Ok pos -> Some { state with pos }
      | Error message ->
        send ("info string " ^ message);
        Some state)
-  | "setoption" :: args -> Some (handle_setoption ~send ~line state args)
+  | "setoption" :: args -> Some (handle_setoption ~send ~line (finish state) args)
   | "go" :: args ->
-    handle_go ~send state args;
-    Some state
-  | "quit" :: _ -> None
+    let state = finish state in
+    let cancel = Atomic.make false in
+    let thread = Thread.create (handle_go ~send ~cancel state) args in
+    Some { state with running = Some { cancel; thread } }
+  | "quit" :: _ ->
+    Search_pool.close (finish state).pool;
+    None
   | _ -> Some state
 ;;
+
+let handle_line ~send state line = Option.map (dispatch ~send state line) ~f:finish
 
 let run () =
   if not (String.equal syzygy_path "<empty>")
   then ignore (Syzygy.set_path syzygy_path : Syzygy.path_status);
+  let output = Stdlib.Mutex.create () in
+  let send line = Stdlib.Mutex.protect output (fun () -> Stdlib.print_endline line) in
   let rec loop state =
     match Stdlib.read_line () with
     | line ->
-      (match handle_line ~send:Stdlib.print_endline state line with
+      (match dispatch ~send state line with
        | Some next -> loop next
        | None -> ())
-    | exception End_of_file -> ()
+    | exception End_of_file -> Search_pool.close (finish state).pool
   in
   loop initial_state
 ;;
