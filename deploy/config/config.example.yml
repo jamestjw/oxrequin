@@ -7,6 +7,14 @@ engine:
   uci_options:
     Move Overhead: 100
     Threads: 4
+  polyglot:
+    enabled: true
+    books:
+      - /app/books/book-overrides.bin
+      - /app/books/perfect2023/Perfect2023.bin
+    max_depth: 8
+    selection: weighted_random
+    min_weight: 1
   draw_or_resign:
     resign_enabled: false
     resign_score: -1000

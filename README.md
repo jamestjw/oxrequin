@@ -45,6 +45,18 @@ and lets the engine manage the game clock. Existing configurations retain
 their settings. Remove `engine.go_commands.depth` from a previous configuration
 to lift its depth cap. The engine now honors `engine.uci_options.Threads`.
 
+### Opening books
+
+The [sample configuration](deploy/config/config.example.yml) uses the first
+book with a matching move. `book-overrides.bin` plays `5...O-O` after
+`1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.O-O Nf6 5.Re1` to avoid the knight shuffle.
+Other positions fall through to Perfect2023, then to the engine.
+
+For an existing installation, put `/app/books/book-overrides.bin` first in
+`engine.polyglot.books` in `/opt/oxrequin/deploy/config/config.yml`. If the
+`polyglot` section is missing, copy it from the sample under `engine`.
+Restart the service with the updated image to load the books.
+
 ### Update or remove the bot
 
 To pull the latest image and restart the bot, run:
