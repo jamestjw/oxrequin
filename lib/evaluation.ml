@@ -194,94 +194,120 @@ let[@inline always] add_count score (weight : Score.t) bb =
   Score.add score (Score.mk (n * weight.mg) (n * weight.eg))
 ;;
 
+let bishop_pair_score bishops =
+  if BB.popcount bishops >= 2 then bishop_pair else Score.zero
+;;
+
+let shielded_minor_score pos us minors =
+  let behind = Types.pawn_push_direction (Types.other_colour us) in
+  let shielded = BB.shift (P.pieces_of_pt pos Types.PAWN) behind in
+  add_count Score.zero minor_behind_pawn (BB.bb_and minors shielded)
+;;
+
+let rook_file_score pos us rooks =
+  if BB.bb_is_empty rooks
+  then Score.zero
+  else (
+    let files_of pawns = BB.fill_files (Types.other_colour us) pawns in
+    let closed = files_of (P.pieces_of_pt pos Types.PAWN) in
+    let own_closed = files_of (P.pieces_of_colour_and_pt pos us Types.PAWN) in
+    let half_open = BB.bb_and closed (BB.bb_not own_closed) in
+    let score =
+      add_count Score.zero rook_open_file (BB.bb_and rooks (BB.bb_not closed))
+    in
+    add_count score rook_half_open_file (BB.bb_and rooks half_open))
+;;
+
+type attack_context =
+  { enemy_pawns : BB.t
+  ; mobility_area : BB.t
+  ; enemy_king_ring : BB.t
+  }
+
+let[@inline always] attack_score
+                      { enemy_pawns; mobility_area; enemy_king_ring }
+                      pt
+                      pieces
+                      ~blockers
+                      ~majors
+                      ~major_bonus
+                      ~loose_minors
+  =
+  let idx = Types.piece_type_to_enum pt in
+  let mobility_bonuses = mobility_bonus.(idx) in
+  let pawn_threat = threatened_by_pawn_penalty.(idx) in
+  let ring_bonus = king_ring_attack.(idx) in
+  BB.fold_sq pieces ~init:Score.zero ~f:(fun score sq ->
+    let attacks = BB.attacks_bb_occupied pt sq blockers in
+    let mobility = BB.popcount (BB.bb_and attacks mobility_area) in
+    let score = Score.add score mobility_bonuses.(mobility) in
+    let score = add_count score ring_bonus (BB.bb_and attacks enemy_king_ring) in
+    let score = add_count score major_bonus (BB.bb_and attacks majors) in
+    let score = add_count score attacks_loose_minor (BB.bb_and attacks loose_minors) in
+    if BB.bb_not_zero (BB.bb_and_sq enemy_pawns sq)
+    then Score.sub score pawn_threat
+    else score)
+;;
+
 let evaluate_pieces pos us enemy_pawns =
   let them = Types.other_colour us in
-  let behind = Types.pawn_push_direction them in
   let ours pt = P.pieces_of_colour_and_pt pos us pt in
   let theirs pt = P.pieces_of_colour_and_pt pos them pt in
-  let mobility_area = BB.bb_not (BB.bb_or enemy_pawns (P.pieces_of_colour pos us)) in
-  let occupied = P.pieces pos in
-  let pawns = P.pieces_of_pt pos Types.PAWN in
-  let queens = ours Types.QUEEN in
-  let rooks = ours Types.ROOK in
-  let bishops = ours Types.BISHOP in
   let knights = ours Types.KNIGHT in
-  let bishop_blockers = BB.bb_xor occupied queens in
-  let rook_blockers = BB.bb_xor bishop_blockers rooks in
+  let bishops = ours Types.BISHOP in
+  let rooks = ours Types.ROOK in
+  let queens = ours Types.QUEEN in
+  let minors = BB.bb_or knights bishops in
   let enemy_queens = theirs Types.QUEEN in
   let enemy_majors = BB.bb_or enemy_queens (theirs Types.ROOK) in
-  let loose =
-    BB.bb_and
-      (BB.bb_or (theirs Types.KNIGHT) (theirs Types.BISHOP))
-      (BB.bb_not enemy_pawns)
+  let enemy_minors = BB.bb_or (theirs Types.KNIGHT) (theirs Types.BISHOP) in
+  let loose_minors = BB.bb_and enemy_minors (BB.bb_not enemy_pawns) in
+  let occupied = P.pieces pos in
+  let through_queens = BB.bb_xor occupied queens in
+  let through_majors = BB.bb_xor through_queens rooks in
+  let enemy_king = P.square_of_pt_and_colour pos Types.KING them in
+  let context =
+    { enemy_pawns
+    ; mobility_area = BB.bb_not (BB.bb_or enemy_pawns (P.pieces_of_colour pos us))
+    ; enemy_king_ring = king_ring.(Types.square_to_enum enemy_king)
+    }
   in
-  let ring =
-    king_ring.(Types.square_to_enum (P.square_of_pt_and_colour pos Types.KING them))
-  in
-  let[@inline always] add_piece_type score pt pieces blockers targets target_bonus prey =
-    let idx = Types.piece_type_to_enum pt in
-    let bonuses = mobility_bonus.(idx) in
-    let penalty = threatened_by_pawn_penalty.(idx) in
-    let ring_bonus = king_ring_attack.(idx) in
-    BB.fold_sq pieces ~init:score ~f:(fun score sq ->
-      let attacks = BB.attacks_bb_occupied pt sq blockers in
-      let mobility = BB.popcount (BB.bb_and attacks mobility_area) in
-      let score = Score.add score bonuses.(mobility) in
-      let score = add_count score ring_bonus (BB.bb_and attacks ring) in
-      let score = add_count score target_bonus (BB.bb_and attacks targets) in
-      let score = add_count score attacks_loose_minor (BB.bb_and attacks prey) in
-      if BB.bb_not_zero (BB.bb_and_sq enemy_pawns sq)
-      then Score.sub score penalty
-      else score)
-  in
-  let score = if BB.popcount bishops >= 2 then bishop_pair else Score.zero in
-  let score =
-    add_count
-      score
-      minor_behind_pawn
-      (BB.bb_and (BB.bb_or knights bishops) (BB.shift pawns behind))
-  in
-  let score =
-    if BB.bb_is_empty rooks
-    then score
-    else (
-      let closed = BB.fill_files them pawns in
-      let own_closed = BB.fill_files them (ours Types.PAWN) in
-      let half_open = BB.bb_and closed (BB.bb_not own_closed) in
-      let score = add_count score rook_open_file (BB.bb_and rooks (BB.bb_not closed)) in
-      add_count score rook_half_open_file (BB.bb_and rooks half_open))
-  in
-  let score =
-    add_piece_type
-      score
-      Types.KNIGHT
-      knights
-      occupied
-      enemy_majors
-      minor_attacks_major
-      loose
-  in
-  let score =
-    add_piece_type
-      score
-      Types.BISHOP
-      bishops
-      bishop_blockers
-      enemy_majors
-      minor_attacks_major
-      loose
-  in
-  let score =
-    add_piece_type
-      score
-      Types.ROOK
-      rooks
-      rook_blockers
-      enemy_queens
-      rook_attacks_queen
-      loose
-  in
-  add_piece_type score Types.QUEEN queens occupied BB.empty Score.zero BB.empty
+  Score.Infix.(
+    bishop_pair_score bishops
+    + shielded_minor_score pos us minors
+    + rook_file_score pos us rooks
+    + attack_score
+        context
+        Types.KNIGHT
+        knights
+        ~blockers:occupied
+        ~majors:enemy_majors
+        ~major_bonus:minor_attacks_major
+        ~loose_minors
+    + attack_score
+        context
+        Types.BISHOP
+        bishops
+        ~blockers:through_queens
+        ~majors:enemy_majors
+        ~major_bonus:minor_attacks_major
+        ~loose_minors
+    + attack_score
+        context
+        Types.ROOK
+        rooks
+        ~blockers:through_majors
+        ~majors:enemy_queens
+        ~major_bonus:rook_attacks_queen
+        ~loose_minors
+    + attack_score
+        context
+        Types.QUEEN
+        queens
+        ~blockers:occupied
+        ~majors:BB.empty
+        ~major_bonus:Score.zero
+        ~loose_minors:BB.empty)
 ;;
 
 let passer_own_king = Score.mk 3 (-9)
