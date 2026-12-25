@@ -61,3 +61,15 @@ let%test_unit "no clock means no budget" =
   [%test_eq: (int * int) option] (budget ()) None;
   [%test_eq: (int * int) option] (budget ~btime:60000 ()) None
 ;;
+
+let%test_unit "soft limit shrinks for settled moves and grows for falling scores" =
+  let factor ?(stability = 5) ?(score_drop = 0) ?(best_effort = 0.6) () =
+    TC.soft_scale ~stability ~score_drop ~best_effort
+  in
+  let base = factor () in
+  assert (Float.(factor ~stability:10 () < base && factor ~stability:0 () > base));
+  assert (Float.(factor ~stability:50 () = factor ~stability:10 ()));
+  assert (Float.(factor ~score_drop:100 () > base && factor ~score_drop:(-50) () < base));
+  assert (Float.(factor ~score_drop:30000 () = factor ~score_drop:208 ()));
+  assert (Float.(factor ~best_effort:0.95 () < base && factor ~best_effort:0.2 () > base))
+;;

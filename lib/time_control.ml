@@ -32,3 +32,12 @@ let budget clock ~white_to_move ~move_overhead_ms =
       let hard_ms = Int.max soft_ms (Int.min (soft_ms * 4) (avail / 2)) in
       { soft_ms; hard_ms })
 ;;
+
+let soft_scale ~stability ~score_drop ~best_effort =
+  let stable = 1.2 -. (0.04 *. Float.of_int (Int.min 10 stability)) in
+  let falling =
+    Float.clamp_exn (1. +. (Float.of_int score_drop /. 416.)) ~min:0.85 ~max:1.5
+  in
+  let effort = Float.max 0.5 ((2. *. (1. -. best_effort)) +. 0.4) in
+  0.86 *. stable *. falling *. effort
+;;
