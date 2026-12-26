@@ -112,7 +112,9 @@ module Position = struct
     }
 
   let no_piece = '\255'
-  let piece_code board sq = board.[Types.square_to_enum sq]
+
+  (* A board always has 64 bytes, so no square is out of range. *)
+  let piece_code board sq = String.unsafe_get board (Types.square_to_enum sq)
   let piece_at board sq = Types.piece_of_enum (Char.to_int (piece_code board sq))
 
   let show { board; _ } =
