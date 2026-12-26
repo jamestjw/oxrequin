@@ -351,10 +351,30 @@ pruning. History-aware reductions and continuation history also failed to
 improve the suite. Revisit them only with a specific hypothesis and a fresh
 baseline.
 
-The port's boxed versus unboxed attack-table comparison did not establish a
-clear timing win. [`Attack_table.get`](lib/attack_table.ml) boxes the loaded
-value. Check generated code and allocation counts before extending that design
-to other tables.
+### Speed changes that showed no gain
+
+These changes kept the search identical on eight positions at depth 12. The
+table gives the change in instructions per node, which repeats exactly between
+runs. We measured them on 2026-12-26 with an interim NNUE network and with the
+classical evaluation.
+
+| Change | NNUE | Classical |
+| --- | ---: | ---: |
+| Pick the best remaining move on demand instead of sorting the list | +1.0% | +0.9% |
+| Run static exchange evaluation only when a capture's turn comes | +0.8% | +1.0% |
+| Store the board as eight words instead of a string | +0.7% | +0.3% |
+| Sort moves as integers that hold the score and the move | +0.2% | +0.1% |
+| Reuse the position when a move is searched again | +0.2% | +0.1% |
+| Skip slider lookups when no slider shares a line with the square | +0.1% | +0.1% |
+| Read late move reductions from a table | -0.4% | -0.3% |
+| Unbox the keys in the position state | -0.4% | -0.3% |
+| Update each bitboard once per piece instead of once per square | -0.4% | -0.3% |
+
+The last three save a little, but not enough to justify the extra code.
+
+Different minor heap sizes and compiler settings for inlining did not help
+either. Small edits can change what the compiler inlines, so count instructions
+after every change.
 
 ### Search changes that showed no gain
 
