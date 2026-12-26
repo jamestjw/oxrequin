@@ -149,11 +149,6 @@ module Position = struct
   let is_white_to_move pos = Types.equal_colour (side_to_move pos) Types.WHITE
   let piece_on { board; _ } sq = piece_at board sq
   let piece_on_exn pos sq = piece_on pos sq |> Stdlib.Option.get
-
-  let piece_type_on_exn pos sq =
-    piece_on pos sq |> Stdlib.Option.get |> Types.type_of_piece
-  ;;
-
   let is_empty pos sq = piece_on pos sq |> Option.is_none
   let moved_piece pos m = piece_on pos @@ Types.move_src m
   let moved_piece_exn pos m = moved_piece pos m |> Stdlib.Option.get
@@ -179,8 +174,6 @@ module Position = struct
     count_by_colour_and_pt pos (Types.color_of_piece piece) (Types.type_of_piece piece)
   ;;
 
-  let count_by_pt pos pt = BB.popcount (pieces_of_pt pos pt)
-
   (* When there is only one of this piece on the board, get its square. *)
   let square_of_pt_and_colour pos pt colour =
     assert (count_by_colour_and_pt pos colour pt = 1);
@@ -201,26 +194,6 @@ module Position = struct
     match cr with
     | Types.WHITE_OO | Types.WHITE_OOO | Types.BLACK_OO | Types.BLACK_OOO ->
       Map.find castling_rook_square cr
-  ;;
-
-  (* Returns all the squares attacked by a certain colour *)
-  let attacks_by pos pt colour =
-    let rec helper threats attackers pt obstacles =
-      if BB.bb_not_zero attackers
-      then (
-        let attacker, attackers = BB.pop_lsb attackers in
-        let attacker_sq = BB.bb_to_square attacker in
-        helper
-          (BB.bb_or threats @@ BB.attacks_bb_occupied pt attacker_sq obstacles)
-          attackers
-          pt
-          obstacles)
-      else threats
-    in
-    match pt with
-    | Types.PAWN ->
-      BB.pawn_attacks_bb colour (pieces_of_colour_and_pt pos colour Types.PAWN)
-    | _ -> helper BB.empty (pieces_of_colour_and_pt pos colour pt) pt (pieces pos)
   ;;
 
   let checkers { st = { checkers_bb; _ }; _ } = checkers_bb
@@ -277,7 +250,6 @@ module Position = struct
 
   (* Half-moves since the last pawn move or capture, for the 50-move rule. *)
   let rule50_count { st = { rule50; _ }; _ } = rule50
-  let is_chess960 { chess960; _ } = chess960
   let has_castling_rights { st = { castling_rights; _ }; _ } = castling_rights <> 0
 
   let can_castle { st = { castling_rights; _ }; _ } cr =
@@ -291,16 +263,6 @@ module Position = struct
     ((not (is_empty pos @@ Types.move_dst m))
      && not (Types.equal_move_type (Types.get_move_type m) Types.CASTLING))
     || Types.equal_move_type (Types.get_move_type m) Types.EN_PASSANT
-  ;;
-
-  (* Returns true if a move is generated from the capture stage, having also
-     queen promotions covered, i.e. consistency with the capture stage move
-     generation is needed to avoid the generation of duplicate moves. *)
-  let is_capture_stage pos m =
-    assert (Types.move_is_ok m);
-    match is_capture pos m, Types.get_ppt m with
-    | true, _ | _, Some Types.QUEEN -> true
-    | _ -> false
   ;;
 
   let captured_piece { st = { captured_piece; _ }; _ } = captured_piece
@@ -1614,18 +1576,6 @@ module Position = struct
           that there was no repetition at all *)
     || (repetition <> 0 && repetition < ply)
     || has_dead_material pos
-  ;;
-
-  (* Tests whether there has been at least one repetition
-     of positions since the last capture or pawn move. *)
-  let has_repeated { st = { rule50; plies_from_null; _ } as st; _ } =
-    let end_idx = Int.min rule50 plies_from_null in
-    let rec helper { repetition; previous; _ } idx =
-      if idx >= 4
-      then if repetition <> 0 then true else helper (Stdlib.Option.get previous) (idx - 1)
-      else false
-    in
-    helper st end_idx
   ;;
 
   (* Tests if the position has a move which draws by repetition,
