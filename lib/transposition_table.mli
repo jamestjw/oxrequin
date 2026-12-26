@@ -22,6 +22,9 @@ val max_megabytes : int
 val mk : ?megabytes:int -> unit -> t
 val clear : t -> unit
 val new_search : t -> unit
+(** Starts loading the entries for a key that will be probed soon. *)
+val prefetch : t -> U64.UInt64.t -> unit
+
 val probe : t -> U64.UInt64.t -> entry option
 
 val store

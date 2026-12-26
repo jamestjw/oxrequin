@@ -62,6 +62,11 @@ let cluster_pos clusters key =
   ((key32 * clusters) lsr 32) * cluster_bytes
 ;;
 
+external prefetch_bytes : Bytes.t -> (int[@untagged]) -> unit
+  = "ox_tt_prefetch_bc" "ox_tt_prefetch"
+[@@noalloc]
+
+let prefetch { data; clusters; _ } key = prefetch_bytes data (cluster_pos clusters key)
 let word_at data pos = Int64.to_int_trunc (load64 data (pos + 8))
 let verification_key key word = UInt64.logxor key (Int64.of_int word)
 let matches data pos key word = UInt64.equal (load64 data pos) (verification_key key word)
