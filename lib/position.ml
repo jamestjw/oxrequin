@@ -115,9 +115,9 @@ module Position = struct
     ; st : state_info
     }
 
-  let piece_at board sq =
-    Types.piece_of_enum (Char.to_int board.[Types.square_to_enum sq])
-  ;;
+  let no_piece = '\255'
+  let piece_code board sq = board.[Types.square_to_enum sq]
+  let piece_at board sq = Types.piece_of_enum (Char.to_int (piece_code board sq))
 
   let show { board; _ } =
     let res =
@@ -148,10 +148,14 @@ module Position = struct
   let side_to_move { side_to_move; _ } = side_to_move
   let is_white_to_move pos = Types.equal_colour (side_to_move pos) Types.WHITE
   let piece_on { board; _ } sq = piece_at board sq
-  let piece_on_exn pos sq = piece_on pos sq |> Stdlib.Option.get
-  let is_empty pos sq = piece_on pos sq |> Option.is_none
+
+  let piece_on_exn { board; _ } sq =
+    Types.piece_of_enum_exn (Char.to_int (piece_code board sq))
+  ;;
+
+  let is_empty { board; _ } sq = Char.equal (piece_code board sq) no_piece
   let moved_piece pos m = piece_on pos @@ Types.move_src m
-  let moved_piece_exn pos m = moved_piece pos m |> Stdlib.Option.get
+  let moved_piece_exn pos m = piece_on_exn pos @@ Types.move_src m
   let pieces_of_pt { by_type_bb; _ } pt = by_type by_type_bb pt
   let rook_sliders pos = BB.bb_or pos.by_type_bb.rooks pos.by_type_bb.queens
   let bishop_sliders pos = BB.bb_or pos.by_type_bb.bishops pos.by_type_bb.queens
@@ -574,7 +578,7 @@ module Position = struct
   ;;
 
   let square_behind colour sq =
-    Types.sq_sub_dir sq (Types.pawn_push_direction colour) |> Stdlib.Option.get
+    Types.sq_sub_dir_exn sq (Types.pawn_push_direction colour)
   ;;
 
   (* Castling is encoded as the king capturing its own rook. Both end on the
@@ -959,7 +963,7 @@ module Position = struct
     fold_change
       change
       ~init:()
-      ~remove:(fun () _ sq -> Bytes.set board (Types.square_to_enum sq) '\255')
+      ~remove:(fun () _ sq -> Bytes.set board (Types.square_to_enum sq) no_piece)
       ~add:(fun () piece sq ->
         Bytes.set
           board
@@ -1311,7 +1315,7 @@ module Position = struct
 
   (* Make empty position *)
   let mk () =
-    { board = String.make 64 '\255'
+    { board = String.make 64 no_piece
     ; by_type_bb = no_pieces
     ; by_colour_bb = no_colours
     ; castling_rights_mask = Array.create ~len:64 0
