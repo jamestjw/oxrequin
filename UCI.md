@@ -20,7 +20,8 @@ transposition table. The selection persists across `ucinewgame`.
 For matches, start the engine with `--eval-file FILE` to require a network
 at startup. An invalid file stops the process. The UCI engine name includes
 the fingerprint when a network is active. The engine accepts single-output
-`OXNNUE02` and [phase-specific](training/phase-experiment.md) `OXNNUE03`
+`OXNNUE02`, [phase-specific](training/phase-experiment.md) `OXNNUE03`
+and [interpolated](training/interpolation.md) `OXNNUE04`
 files with safe signed 16-bit accumulators. Weights are supplied separately.
 
 ## Parallel search

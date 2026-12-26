@@ -14,11 +14,14 @@ HEADER = struct.Struct("<8s5I")
 CRELU = b"OXNNUE01"
 SCRELU = b"OXNNUE02"
 PHASED = b"OXNNUE03"
+INTERPOLATED = b"OXNNUE04"
 BUCKETS = 8
+PIECE_COUNTS = 27
+OUTPUT_COUNTS = {CRELU: 1, SCRELU: 1, PHASED: BUCKETS, INTERPOLATED: PIECE_COUNTS}
 
 
-def phase(pieces):
-    return (pieces - 6) * BUCKETS // 27
+def phase(pieces, buckets=BUCKETS):
+    return (pieces - 6) * buckets // PIECE_COUNTS
 
 
 def features(fen):
@@ -111,7 +114,8 @@ class Network:
             active = sums.clip(0, self.scale).ravel()
             if self.squared:
                 active = active**2
-            bucket = min(len(self.offset) - 1, max(0, phase(len(us))))
+            count = len(self.offset)
+            bucket = min(count - 1, max(0, phase(len(us), count)))
             scores.append(active @ self.output[bucket] + self.offset[bucket] * factor)
         raw = np.asarray(scores, dtype=np.int64)
         return centipawns(raw, self.scale * OUT * factor)
@@ -122,7 +126,7 @@ def load(path):
     if len(data) < HEADER.size:
         raise ValueError("truncated NNUE header")
     magic, inputs, width, ft, out, scale = HEADER.unpack_from(data)
-    if magic not in (CRELU, SCRELU, PHASED) or (inputs, out, scale) != (
+    if magic not in OUTPUT_COUNTS or (inputs, out, scale) != (
         INPUTS,
         OUT,
         SCALE,
@@ -130,7 +134,7 @@ def load(path):
         raise ValueError("unsupported NNUE header")
     if not 0 < ft <= FT or ft & (ft - 1) or (magic == CRELU and ft != FT):
         raise ValueError("unsupported accumulator scale")
-    buckets = BUCKETS if magic == PHASED else 1
+    buckets = OUTPUT_COUNTS[magic]
     count = (INPUTS + 1 + 2 * buckets) * width
     length = HEADER.size + 2 * count + 4 * buckets
     if width not in WIDTHS or len(data) != length:

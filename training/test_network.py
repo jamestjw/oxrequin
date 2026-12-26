@@ -5,6 +5,7 @@ from pathlib import Path
 import chess
 import numpy as np
 import torch
+from interpolate import interpolate
 from network import (
     FT,
     INPUTS,
@@ -142,6 +143,39 @@ class NetworkTest(unittest.TestCase):
         self.path.write_bytes(self.path.read_bytes()[:-4])
         with self.assertRaises(ValueError):
             load(self.path)
+
+    def test_interpolation_uses_bucket_centers_and_keeps_hidden_rows(self):
+        model = Model(squared=True, phased=True)
+        with torch.no_grad():
+            model.output.weight.zero_()
+            model.output.weight[:, 0] = torch.arange(8) * 7 / OUT
+            model.output.weight[:, WIDTH] = -model.output.weight[:, 0]
+            model.output.bias.copy_(torch.arange(8) / 8)
+        model.save(self.path)
+        before = load(self.path)
+        dest = self.path.with_name("smooth.nnue")
+        interpolate(self.path, dest)
+        after = load(dest)
+        np.testing.assert_array_equal(after.weights, before.weights)
+        np.testing.assert_array_equal(after.bias, before.bias)
+        self.assertEqual(before.scale, after.scale)
+        self.assertEqual(after.output.shape, (27, 2 * WIDTH))
+        expected = [0, 0, *range(1, 24, 2), *range(26, 45, 2), 47, 49, 49]
+        np.testing.assert_array_equal(after.output[:, 0], expected)
+        np.testing.assert_array_equal(after.output[:, WIDTH], np.negative(expected))
+        self.assertEqual(after.offset[0], before.offset[0])
+        self.assertEqual(after.offset[5], before.offset[1])
+        self.assertEqual(after.offset[-1], before.offset[-1])
+        self.assertEqual(
+            after.offset[13], round((2 * before.offset[3] + before.offset[4]) / 3)
+        )
+        with self.assertRaises(FileExistsError):
+            interpolate(self.path, dest)
+        with self.assertRaises(ValueError):
+            interpolate(dest, self.path)
+        dest.write_bytes(dest.read_bytes()[:-4])
+        with self.assertRaises(ValueError):
+            load(dest)
 
     def test_export_leaves_room_for_all_pieces_and_bias(self):
         weights = np.full((INPUTS, WIDTH), -0.25)

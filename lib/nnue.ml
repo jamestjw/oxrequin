@@ -31,6 +31,7 @@ let decode bytes =
     match String.sub bytes 0 8 with
     | "OXNNUE02" -> 1
     | "OXNNUE03" -> 8
+    | "OXNNUE04" -> 27
     | _ -> invalid_arg "unsupported NNUE version"
   in
   let width = int32 12
@@ -78,7 +79,7 @@ let load path =
   try
     In_channel.with_open_bin path (fun file ->
       let length = In_channel.length file in
-      if length > Int64.of_int (size 512 8) then invalid_arg "oversized network";
+      if length > Int64.of_int (size 512 27) then invalid_arg "oversized network";
       match In_channel.really_input_string file (Int64.to_int length) with
       | None -> Error "truncated network"
       | Some bytes -> Ok (decode bytes))
@@ -163,11 +164,12 @@ let to_cp scale total =
 ;;
 
 let output net pos =
-  if Array.length net.outputs = 1
+  let buckets = Array.length net.outputs in
+  if buckets = 1
   then net.outputs.(0)
   else (
     let pieces = B.popcount (P.pieces pos) in
-    net.outputs.(max 0 ((pieces - 6) * 8 / 27)))
+    net.outputs.(max 0 ((pieces - 6) * buckets / 27)))
 ;;
 
 let centipawns stack ply =

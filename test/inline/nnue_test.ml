@@ -89,6 +89,26 @@ let%test_unit "a capture switches output buckets without refreshing the hidden l
   assert (Nnue.centipawns (Nnue.create net P.from_start_pos) 0 = 125)
 ;;
 
+let%test_unit "interpolated outputs switch on a capture inside the old range" =
+  let width = 512 in
+  let biases = 28 + (2 * 823 * width) in
+  let data = Bytes.make (biases + (4 * 27)) '\000' in
+  Bytes.blit (fixture width) 0 data 0 28;
+  Bytes.set data 7 '4';
+  for i = 0 to 26 do
+    Bytes.set_int32_le data (biases + (4 * i)) (Int32.of_int ((i - 4) * 524288))
+  done;
+  let net = with_file data (fun path -> Result.get_ok (Nnue.load path)) in
+  let pos = P.from_fen "r3k3/5ppp/8/8/8/8/4PPPP/R3K3 w - - 0 1" |> Result.get_ok in
+  let stack = Nnue.create net pos in
+  assert (Nnue.centipawns stack 0 = 25);
+  Nnue.enter stack 1 (Uci.play_moves pos [ "a1a8" ] |> Result.get_ok);
+  assert (Nnue.centipawns stack 1 = 0);
+  assert (Nnue.centipawns (Nnue.create net P.from_start_pos) 0 = 550);
+  let kings = P.from_fen "4k3/8/8/8/8/8/8/4K3 w - - 0 1" |> Result.get_ok in
+  assert (Nnue.centipawns (Nnue.create net kings) 0 = -100)
+;;
+
 let%test_unit "lazy sums match full refresh across skipped plies and siblings" =
   let net = network 128 in
   let rng = Random.State.make [| 126 |] in
