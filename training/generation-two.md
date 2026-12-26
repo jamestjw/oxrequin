@@ -1,6 +1,6 @@
 # Compare the second NNUE generation
 
-SCReLU-128 reduced held-out loss by 30.3% against calibrated classical and 31.5% against the longer-trained pilot. It used the same 768 piece-square inputs and a single linear output. The short match left playing strength uncertain. Keep classical as the default.
+SCReLU-128 reduced held-out loss by 30.3% against calibrated classical and 31.5% against the longer-trained pilot. It used the same 768 piece-square inputs and a single linear output. The [3,000-game match](#integrated-engine-match) ended with a positive score and an inconclusive sequential test. Keep classical as the default.
 
 ## Prepare the previous network
 
@@ -167,3 +167,28 @@ After profiling the scalar version, we tested AVX2 row operations and scoring. T
 Both engines solved all 14 tactical fixtures at depth 7. Both used the 145 verified three-to-five-piece Syzygy WDL files from the Docker image and reported three tablebase hits on the promotion probe.
 
 Fastchess alpha 1.8.3 ran one thread per engine, six games concurrently and reversed colors for each opening. Four smoke pairs at 2+0.02 scored 4 wins, 3 losses and 1 draw. The separate 5+0.05 screen used development opening lines 101–132, shuffled with seed 126. All 64 games ended normally. The candidate scored **28 wins, 20 losses, 16 draws** (56.25%). Pair counts from 0 to 2 points were `[2, 5, 13, 7, 5]`. Resampling opening pairs 20,000 times gave a 95% score interval of 46.9–65.6%. That includes 50%. The holdout openings remain unused. A larger equal-time match is needed before changing the default.
+
+## Integrated engine match
+
+The frozen single-output network scored **51.87%** against classical over 3,000 games. The sequential test reached the game limit without crossing either decision boundary. The result is inconclusive under the predeclared rule, so we kept the 500 holdout openings for a candidate that passes this screen.
+
+Use the runner from `d39314c` or later with the verified Syzygy files, Fathom and Fastchess alpha 1.8.3. Set `model` to the seed-126 export above and `fastchess` to the executable. Both engines used one thread and 16 MB of hash. The time control was 5+0.05, with five concurrent games.
+
+```sh
+"$py" bin/experiment.py run analysis/g3/stc \
+    --base 98a3880 --candidate dc78701 --candidate-net "$model" \
+    --fastchess "$fastchess" --jobs 5 --repeats 6 --seed 126 --depth 7 \
+    --preset stc --pairs 1500 --sprt gain
+```
+
+The audit verified the binaries, weights, opening book and evaluator fingerprints, checked move legality and game results, and found 1,500 complete color-reversed pairs. All games ended normally. The prototype screen above used a subset of the same openings, so we kept its results separate.
+
+| Measure | Result for NNUE |
+| --- | --- |
+| Wins / losses / draws | 1,257 / 1,145 / 598 |
+| Pair counts at 0 / ½ / 1 / 1½ / 2 points | 236 / 213 / 523 / 259 / 269 |
+| Fastchess Elo estimate | +12.98 ± 11.33 |
+| Normalized Elo estimate | +14.26 ± 12.43 |
+| Final log likelihood ratio | +1.46, boundaries ±2.94 |
+
+The sequential probability ratio test compared 0 with +5 normalized Elo at 5% error rates. A separate descriptive 95% interval for score was 50.23–53.50%, resampling the 1,500 opening pairs 100,000 times with seed 126. This fixed-sample interval does not account for sequential stopping. The match decision uses the likelihood ratio.
