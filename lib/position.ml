@@ -1354,6 +1354,105 @@ module Position = struct
     }
   ;;
 
+  let piece_of_char = function
+    | 'P' -> Some Types.W_PAWN
+    | 'N' -> Some Types.W_KNIGHT
+    | 'B' -> Some Types.W_BISHOP
+    | 'R' -> Some Types.W_ROOK
+    | 'Q' -> Some Types.W_QUEEN
+    | 'K' -> Some Types.W_KING
+    | 'p' -> Some Types.B_PAWN
+    | 'n' -> Some Types.B_KNIGHT
+    | 'b' -> Some Types.B_BISHOP
+    | 'r' -> Some Types.B_ROOK
+    | 'q' -> Some Types.B_QUEEN
+    | 'k' -> Some Types.B_KING
+    | _ -> None
+  ;;
+
+  let parse_board board =
+    let rec scan pos rank file i =
+      if i = String.length board
+      then
+        if
+          rank = 0
+          && file = 8
+          && count_by_piece pos Types.W_KING = 1
+          && count_by_piece pos Types.B_KING = 1
+        then Ok pos
+        else Error "Invalid FEN board"
+      else (
+        match board.[i] with
+        | '/' when file = 8 && rank > 0 -> scan pos (rank - 1) 0 (i + 1)
+        | '1' .. '8' as n -> scan pos rank (file + Char.to_int n - Char.to_int '0') (i + 1)
+        | ch ->
+          (match piece_of_char ch with
+           | Some piece when file < 8 ->
+             let sq = Types.square_of_enum ((rank * 8) + file) |> Option.value_exn in
+             scan (put_piece pos piece sq) rank (file + 1) (i + 1)
+           | _ -> Error "Invalid FEN placement"))
+    in
+    scan (mk ()) 7 0 0
+  ;;
+
+  let parse_clocks clocks =
+    let number s =
+      if String.for_all s ~f:Char.is_digit then Int.of_string_opt s else None
+    in
+    match List.map clocks ~f:number with
+    | [] -> Ok (0, 1)
+    | [ Some rule50 ] -> Ok (rule50, 1)
+    | [ Some rule50; Some n ] when n <= Int.max_value / 2 -> Ok (rule50, n)
+    | _ -> Error "Invalid FEN clocks"
+  ;;
+
+  let is_castling_field s =
+    String.equal s "-"
+    || String.for_all s ~f:(fun ch -> String.mem "KQkqABCDEFGHabcdefgh" ch)
+  ;;
+
+  (* Compatible with 3 standards: Normal FEN standard,
+     Shredder-FEN that uses the letters of the columns on which the rooks began
+     the game instead of KQkq and also X-FEN standard that, in case of Chess960,
+     if an inner rook is associated with the castling right, the castling tag is
+     replaced by the file letter of the involved rook, as for the Shredder-FEN. *)
+  let add_castling pos ch =
+    let colour = if Char.is_lowercase ch then Types.BLACK else Types.WHITE in
+    let back_rank =
+      List.map (Types.sqs_of_rank Types.RANK_1) ~f:(Types.relative_sq colour)
+    in
+    let is_rook sq =
+      Option.exists
+        (piece_on pos sq)
+        ~f:(Types.equal_piece (Types.mk_piece colour Types.ROOK))
+    in
+    let rook_sq =
+      match Char.uppercase ch with
+      | 'K' -> List.find (List.rev back_rank) ~f:is_rook
+      | 'Q' -> List.find back_rank ~f:is_rook
+      | 'A' .. 'H' as file ->
+        Some (List.nth_exn back_rank (Char.to_int file - Char.to_int 'A'))
+      | _ -> None
+    in
+    Option.fold rook_sq ~init:pos ~f:(fun pos sq -> set_castling_right pos colour sq)
+  ;;
+
+  let is_ep_field s =
+    String.equal s "-"
+    || (String.length s = 2 && String.mem "abcdefgh" s.[0] && String.mem "36" s.[1])
+  ;;
+
+  let is_ep ({ side_to_move = us; _ } as pos) sq =
+    let them = Types.other_colour us in
+    Types.equal_rank Types.RANK_6 (Types.relative_rank_of_sq us sq)
+    && BB.contains (pieces_of_colour_and_pt pos them Types.PAWN) (square_behind us sq)
+    && is_empty pos sq
+    && is_empty pos (square_behind them sq)
+    && BB.overlaps
+         (BB.pawn_attacks_bb_from_sq them sq)
+         (pieces_of_colour_and_pt pos us Types.PAWN)
+  ;;
+
   (*
      *    A FEN string defines a particular position using only the ASCII character set.
    *
@@ -1389,194 +1488,27 @@ module Position = struct
    *       incremented after Black's move.
    *
   *)
-  let from_fen ?(chess960 = false) fen_str =
-    (* Helpers *)
-    let char_to_piece = function
-      | 'P' -> Some Types.W_PAWN
-      | 'N' -> Some Types.W_KNIGHT
-      | 'B' -> Some Types.W_BISHOP
-      | 'R' -> Some Types.W_ROOK
-      | 'Q' -> Some Types.W_QUEEN
-      | 'K' -> Some Types.W_KING
-      | 'p' -> Some Types.B_PAWN
-      | 'n' -> Some Types.B_KNIGHT
-      | 'b' -> Some Types.B_BISHOP
-      | 'r' -> Some Types.B_ROOK
-      | 'q' -> Some Types.B_QUEEN
-      | 'k' -> Some Types.B_KING
-      | _ -> None
-    in
-    let parse_board board =
-      let rec scan pos rank file i =
-        if i = String.length board
-        then
-          if
-            rank = 0
-            && file = 8
-            && count_by_piece pos Types.W_KING = 1
-            && count_by_piece pos Types.B_KING = 1
-          then Ok pos
-          else Error "Invalid FEN board"
-        else (
-          match board.[i] with
-          | '/' when file = 8 && rank > 0 -> scan pos (rank - 1) 0 (i + 1)
-          | '1' .. '8' as n ->
-            scan pos rank (file + Char.to_int n - Char.to_int '0') (i + 1)
-          | ch ->
-            (match char_to_piece ch with
-             | Some piece when file < 8 ->
-               let sq = Types.square_of_enum ((rank * 8) + file) |> Option.value_exn in
-               scan (put_piece pos piece sq) rank (file + 1) (i + 1)
-             | _ -> Error "Invalid FEN placement"))
-      in
-      scan (mk ()) 7 0 0
-    in
-    let fields = Utils.words fen_str in
-    let valid_castling s =
-      String.equal s "-"
-      || String.for_all s ~f:(fun c -> String.mem "KQkqABCDEFGHabcdefgh" c)
-    in
-    let valid_ep s =
-      String.equal s "-"
-      || (String.length s = 2 && String.mem "abcdefgh" s.[0] && String.mem "36" s.[1])
-    in
-    let number s =
-      if String.for_all s ~f:Char.is_digit then Int.of_string_opt s else None
-    in
-    match fields with
-    | board
-      :: (("w" | "b") as colour_string)
-      :: castling_string
-      :: ep_square_string
-      :: clocks
-      when valid_castling castling_string && valid_ep ep_square_string ->
-      let open Result.Let_syntax in
-      let%bind rule50, fullmove =
-        match List.map clocks ~f:number with
-        | [] -> Ok (0, 1)
-        | [ Some rule50 ] -> Ok (rule50, 1)
-        | [ Some rule50; Some n ] when n <= Int.max_value / 2 -> Ok (rule50, n)
-        | _ -> Error "Invalid FEN clocks"
-      in
+  let from_fen ?(chess960 = false) fen =
+    let open Result.Let_syntax in
+    match Utils.words fen with
+    | board :: (("w" | "b") as colour) :: castling :: ep_square :: clocks
+      when is_castling_field castling && is_ep_field ep_square ->
+      let%bind rule50, fullmove = parse_clocks clocks in
       let%bind pos = parse_board board in
-      let bottom_squares = Types.sqs_of_rank RANK_1 in
-      (* 2. Active colour *)
-      let side_to_move =
-        if String.equal colour_string "w" then Types.WHITE else Types.BLACK
-      in
-      (* 3. Castling availability. Compatible with 3 standards: Normal FEN standard,
-         Shredder-FEN that uses the letters of the columns on which the rooks began
-         the game instead of KQkq and also X-FEN standard that, in case of Chess960,
-         if an inner rook is associated with the castling right, the castling tag is
-         replaced by the file letter of the involved rook, as for the Shredder-FEN. *)
+      let us = if String.equal colour "w" then Types.WHITE else Types.BLACK in
       let pos =
-        List.fold
-          (String.to_list castling_string)
-          ~init:{ pos with side_to_move }
-          ~f:(fun pos ch ->
-            let colour = if Char.is_lowercase ch then Types.BLACK else Types.WHITE in
-            let rook = Types.mk_piece colour Types.ROOK in
-            let rsq =
-              match Stdlib.Char.uppercase_ascii ch with
-              | 'K' ->
-                (* Go right to left *)
-                List.fold_until
-                  (List.rev bottom_squares)
-                  ~init:None
-                  ~finish:(fun _ -> None)
-                  ~f:(fun acc sq ->
-                    let rsq = Types.relative_sq colour sq in
-                    match piece_on pos rsq with
-                    | Some piece when Types.equal_piece piece rook -> Stop (Some rsq)
-                    | _ -> Continue acc)
-              | 'Q' ->
-                (* Go left to right *)
-                List.fold_until
-                  bottom_squares
-                  ~init:None
-                  ~finish:(fun _ -> None)
-                  ~f:(fun acc sq ->
-                    let rsq = Types.relative_sq colour sq in
-                    match piece_on pos rsq with
-                    | Some piece when Types.equal_piece piece rook -> Stop (Some rsq)
-                    | _ -> Continue acc)
-              | 'A' .. 'H' as ch ->
-                Some
-                  (Types.mk_square
-                     ~file:
-                       (Stdlib.Option.get
-                        @@ Types.file_of_enum (Stdlib.Char.code ch - Stdlib.Char.code 'A')
-                       )
-                     ~rank:(Types.relative_rank colour Types.RANK_1))
-              | _ -> None
-            in
-            match rsq with
-            | Some rsq -> set_castling_right pos colour rsq
-            | None -> pos)
+        String.fold
+          castling
+          ~init:{ pos with side_to_move = us; chess960 }
+          ~f:add_castling
       in
-      let pos =
-        (* 4. En passant square.
-           Ignore if square is invalid or not on side to move relative rank 6. *)
-        match String.to_list ep_square_string with
-        | [ '-' ] -> pos
-        | [ col; row ] ->
-          (match col, row, pos.side_to_move with
-           | 'a' .. 'h', '6', WHITE | 'a' .. 'h', '3', BLACK ->
-             let ep_square =
-               Types.mk_square
-                 ~file:
-                   (Stdlib.Char.code col - Stdlib.Char.code 'a'
-                    |> Types.file_of_enum
-                    |> Stdlib.Option.get)
-                 ~rank:
-                   (Stdlib.Char.code row - Stdlib.Char.code '1'
-                    |> Types.rank_of_enum
-                    |> Stdlib.Option.get)
-             in
-             (* En passant square will be considered only if
-                   a) side to move have a pawn threatening epSquare
-                   b) there is an enemy pawn in front of epSquare
-                   c) there is no piece on epSquare or behind epSquare *)
-             let other_side_to_move = Types.other_colour pos.side_to_move in
-             let attackers =
-               BB.bb_and
-                 (BB.pawn_attacks_bb other_side_to_move (BB.square_bb ep_square))
-                 (pieces_of_colour_and_pt pos pos.side_to_move PAWN)
-             in
-             let ep_square_front =
-               BB.bb_and
-                 (pieces_of_colour_and_pt pos other_side_to_move PAWN)
-                 (Types.sq_plus_dir
-                    ep_square
-                    (Types.pawn_push_direction other_side_to_move)
-                  |> Stdlib.Option.get
-                  |> BB.square_bb)
-             in
-             let ep_square_on_behind =
-               BB.bb_and
-                 (pieces pos)
-                 (Types.sq_plus_dir ep_square (Types.pawn_push_direction pos.side_to_move)
-                  |> Stdlib.Option.get
-                  |> BB.square_bb
-                  |> BB.sq_or_bb ep_square)
-             in
-             let pos =
-               if
-                 BB.bb_not_zero attackers
-                 && BB.bb_not_zero ep_square_front
-                 && BB.bb_is_empty ep_square_on_behind
-               then { pos with st = { pos.st with ep_square = Some ep_square } }
-               else pos
-             in
-             pos
-           | _ -> pos)
-        | _ -> assert false
+      let ep_square =
+        Types.parse_algrebraic_sq ep_square |> Result.ok |> Option.filter ~f:(is_ep pos)
       in
       let game_ply =
-        Int.max (2 * (fullmove - 1)) 0
-        + Bool.to_int (Types.equal_colour side_to_move BLACK)
+        Int.max (2 * (fullmove - 1)) 0 + Bool.to_int (Types.equal_colour us Types.BLACK)
       in
-      let pos = set_state { pos with game_ply; chess960; st = { pos.st with rule50 } } in
+      let pos = set_state { pos with game_ply; st = { pos.st with rule50; ep_square } } in
       assert (pos_is_ok pos);
       Ok pos
     | _ -> Error "Invalid FEN format"
