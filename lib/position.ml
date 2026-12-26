@@ -289,9 +289,9 @@ module Position = struct
   *)
 
   type zobrist =
-    { psq : key array array
-    ; en_passant : key array
-    ; castling : key array
+    { psq : Int64_table.t
+    ; en_passant : Int64_table.t
+    ; castling : Int64_table.t
     ; side : key
     ; no_pawns : key
     }
@@ -329,29 +329,24 @@ module Position = struct
     Random.init 42;
     (* TODO: Find a better seed? *)
     let gen_uint64 () = Random.bits64 () |> UInt64.of_int64 in
-    let psq =
-      Array.make_matrix
-        ~dimx:(List.length Types.all_pieces)
-        ~dimy:(List.length Types.all_squares)
-        UInt64.zero
-    in
-    let en_passant = Array.create ~len:(List.length Types.all_files) UInt64.zero in
-    let castling = Array.create ~len:Types.castling_right_num_combinations UInt64.zero in
+    let psq = Int64_table.create_matrix ~rows:(List.length Types.all_pieces) in
+    let en_passant = Int64_table.create (List.length Types.all_files) in
+    let castling = Int64_table.create Types.castling_right_num_combinations in
     let side = gen_uint64 () in
     let no_pawns = gen_uint64 () in
     List.iter
       (List.cartesian_product Types.all_pieces Types.all_squares)
       ~f:(fun (piece, sq) ->
-        Utils.matrix_set
+        Int64_table.matrix_set
           psq
           (Types.piece_to_enum piece)
           (Types.square_to_enum sq)
           (gen_uint64 ()));
     List.iter Types.all_files ~f:(fun file ->
-      Array.set en_passant (Types.file_to_enum file) (gen_uint64 ()));
+      Int64_table.set en_passant (Types.file_to_enum file) (gen_uint64 ()));
     List.iter
       Utils.(0 -- (Types.castling_right_num_combinations - 1))
-      ~f:(fun i -> Array.set castling i (gen_uint64 ()));
+      ~f:(fun i -> Int64_table.set castling i (gen_uint64 ()));
     (* Setup tables with all possible piece movements, we ignore pawn moves as they
        reset the repetition count *)
     let count = ref 0 in
@@ -374,8 +369,8 @@ module Position = struct
                  let m = Types.mk_move s2 s1 in
                  let key =
                    UInt64.Infix.(
-                     Utils.matrix_get psq piece_enum s1_enum
-                     lxor Utils.matrix_get psq piece_enum s2_enum
+                     Int64_table.matrix_get psq piece_enum s1_enum
+                     lxor Int64_table.matrix_get psq piece_enum s2_enum
                      lxor side)
                  in
                  let i = h1 key in
@@ -388,18 +383,18 @@ module Position = struct
   ;;
 
   let get_zobrist_psq piece sq =
-    Utils.matrix_get
+    Int64_table.matrix_get
       zobrist_data.psq
       (Types.piece_to_enum piece)
       (Types.square_to_enum sq)
   ;;
 
   let get_zobrist_psq_with_count piece count =
-    Utils.matrix_get zobrist_data.psq (Types.piece_to_enum piece) count
+    Int64_table.matrix_get zobrist_data.psq (Types.piece_to_enum piece) count
   ;;
 
   let get_zobrist_ep sq =
-    Array.get zobrist_data.en_passant (Types.file_of_sq sq |> Types.file_to_enum)
+    Int64_table.get zobrist_data.en_passant (Types.file_of_sq sq |> Types.file_to_enum)
   ;;
 
   let toggle_piece_key key piece sq = UInt64.logxor key (get_zobrist_psq piece sq)
@@ -409,7 +404,9 @@ module Position = struct
       UInt64.logxor key (get_zobrist_ep sq))
   ;;
 
-  let toggle_castling_key key rights = UInt64.logxor key zobrist_data.castling.(rights)
+  let toggle_castling_key key rights = 
+    UInt64.logxor key (Int64_table.get zobrist_data.castling rights)
+  ;;
 
   let signed_psq_value piece sq =
     let colour = Types.color_of_piece piece in

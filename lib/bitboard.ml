@@ -348,17 +348,18 @@ end = struct
   ;;
 
   type magic =
-    { mask : t
-    ; magic : t
-    ; attacks_offset : int (* Offset into the table for this particular magic *)
+    { attacks_offset : int (* Offset into the table for this particular magic *)
     ; shift : int
+    ; mask : int64_u
+    ; magic : int64_u
     }
 
-  let empty_magic = { magic = empty; mask = empty; shift = 0; attacks_offset = 0 }
+  let empty_magic = { attacks_offset = 0; shift = 0; mask = #0L; magic = #0L }
 
   let magic_index { mask; magic; shift; _ } occupied =
     (* ((occupied & mask) * magic) >> shift *)
-    UInt64.Infix.((occupied land mask * magic) lsr shift) |> UInt64.to_int
+    UInt64.Infix.((occupied land UInt64.box mask * UInt64.box magic) lsr shift)
+    |> UInt64.to_int
   ;;
 
   let popcount b = UInt64.to_int (Int64.popcount b)
@@ -512,17 +513,18 @@ end = struct
   let init_magics pt =
     let attacks_tbl, magic_number_tbl =
       match pt with
-      | Types.BISHOP -> Attack_table.create 0x1480, bishop_magic_numbers
-      | Types.ROOK -> Attack_table.create 0x19000, rook_magic_numbers
+      | Types.BISHOP -> Int64_table.create 0x1480, bishop_magic_numbers
+      | Types.ROOK -> Int64_table.create 0x19000, rook_magic_numbers
       | _ -> failwith "Invalid piece type"
     in
     let magics_tbl = Array.create ~len:64 empty_magic in
     let do_square offset sq =
       let rec carry_rippler b size ({ mask; attacks_offset; _ } as m) =
-        Attack_table.set
+        Int64_table.set
           attacks_tbl
           (attacks_offset + magic_index m b)
           (sliding_attack pt sq b);
+        let mask = UInt64.box mask in
         let b = UInt64.Infix.((b - mask) land mask) in
         let size = size + 1 in
         if bb_not_zero b then carry_rippler b size m else size
@@ -548,7 +550,13 @@ end = struct
          refers to the N most significant bits of the 64bit integer. *)
       let shift = 64 - popcount mask in
       let magic_number = Array.get magic_number_tbl (Types.square_to_enum sq) in
-      let m = { mask; shift; attacks_offset = offset; magic = magic_number } in
+      let m =
+        { attacks_offset = offset
+        ; shift
+        ; mask = UInt64.unbox mask
+        ; magic = UInt64.unbox magic_number
+        }
+      in
       let size = carry_rippler empty 0 m in
       Array.set magics_tbl (Types.square_to_enum sq) m;
       offset + size
@@ -565,7 +573,7 @@ end = struct
       Array.get bishop_magics (Types.square_to_enum sq)
     in
     let index = magic_index magic occupied in
-    Attack_table.get bishop_attacks (index + attacks_offset)
+    Int64_table.get bishop_attacks (index + attacks_offset)
   ;;
 
   let rook_attacks_magical sq occupied =
@@ -573,7 +581,7 @@ end = struct
       Array.get rook_magics (Types.square_to_enum sq)
     in
     let index = magic_index magic occupied in
-    Attack_table.get rook_attacks (index + attacks_offset)
+    Int64_table.get rook_attacks (index + attacks_offset)
   ;;
 
   let pawn_attacks_bb colour bb =
@@ -584,11 +592,11 @@ end = struct
 
   (* Bitboard[2][64] *)
   let pawn_attacks =
-    let tbl = Array.make_matrix ~dimx:2 ~dimy:(List.length Types.all_squares) empty in
+    let tbl = Int64_table.create_matrix ~rows:2 in
     List.iter
       (List.cartesian_product Types.all_squares [ Types.WHITE; Types.BLACK ])
       ~f:(fun (sq, colour) ->
-        matrix_set
+        Int64_table.matrix_set
           tbl
           (Types.colour_to_enum colour)
           (Types.square_to_enum sq)
@@ -597,53 +605,48 @@ end = struct
   ;;
 
   let pawn_attacks_bb_from_sq colour sq =
-    matrix_get pawn_attacks (Types.colour_to_enum colour) (Types.square_to_enum sq)
+    Int64_table.matrix_get
+      pawn_attacks
+      (Types.colour_to_enum colour)
+      (Types.square_to_enum sq)
   ;;
 
   (* Bitboard[6][64]
      Squares that would be attacked by pieces if the board was completely empty. *)
   let pseudo_attacks =
-    let tbl =
-      Array.make_matrix
-        ~dimx:(List.length Types.all_piece_types)
-        ~dimy:(List.length Types.all_squares)
-        empty
+    let tbl = Int64_table.create_matrix ~rows:(List.length Types.all_piece_types) in
+    let steps sq directions =
+      List.fold directions ~init:empty ~f:(fun attacks step ->
+        UInt64.logor attacks (safe_destination sq step))
     in
-    let do_square sq =
-      let sq_enum = Types.square_to_enum sq in
-      (* Setup king moves *)
-      let king_tbl = Array.get tbl (Types.piece_type_to_enum Types.KING) in
-      List.iter Types.all_directions ~f:(fun dir ->
-        Array.set
-          king_tbl
-          sq_enum
-          (UInt64.logor
-             (Array.get king_tbl sq_enum)
-             (safe_destination sq (Types.direction_to_enum dir))));
-      let knight_tbl = Array.get tbl (Types.piece_type_to_enum Types.KNIGHT) in
-      (* Setup knight moves *)
-      List.iter Types.all_knight_directions ~f:(fun dir ->
-        Array.set
-          knight_tbl
-          sq_enum
-          (UInt64.logor
-             (Array.get knight_tbl sq_enum)
-             (safe_destination sq (Types.knight_direction_to_enum dir))));
-      (* Setup bishop, rook, and queen moves at the same time *)
+    let king_steps = List.map Types.all_directions ~f:Types.direction_to_enum in
+    let knight_steps =
+      List.map Types.all_knight_directions ~f:Types.knight_direction_to_enum
+    in
+    List.iter Types.all_squares ~f:(fun sq ->
+      let set pt attacks =
+        Int64_table.matrix_set
+          tbl
+          (Types.piece_type_to_enum pt)
+          (Types.square_to_enum sq)
+          attacks
+      in
       let bishop_attacks = bishop_attacks_magical sq empty in
       let rook_attacks = rook_attacks_magical sq empty in
-      matrix_set tbl (Types.piece_type_to_enum Types.BISHOP) sq_enum bishop_attacks;
-      matrix_set tbl (Types.piece_type_to_enum Types.ROOK) sq_enum rook_attacks;
-      matrix_set tbl (Types.piece_type_to_enum Types.QUEEN) sq_enum
-      @@ UInt64.logor bishop_attacks rook_attacks
-    in
-    List.iter ~f:do_square Types.all_squares;
+      set Types.KING (steps sq king_steps);
+      set Types.KNIGHT (steps sq knight_steps);
+      set Types.BISHOP bishop_attacks;
+      set Types.ROOK rook_attacks;
+      set Types.QUEEN (UInt64.logor bishop_attacks rook_attacks));
     tbl
   ;;
 
   let attacks_bb pt sq =
     assert (not @@ Types.equal_piece_type pt Types.PAWN);
-    matrix_get pseudo_attacks (Types.piece_type_to_enum pt) (Types.square_to_enum sq)
+    Int64_table.matrix_get
+      pseudo_attacks
+      (Types.piece_type_to_enum pt)
+      (Types.square_to_enum sq)
   ;;
 
   let attacks_bb_occupied pt sq occupied =
@@ -653,13 +656,12 @@ end = struct
     | Types.QUEEN ->
       UInt64.logor (bishop_attacks_magical sq occupied) (rook_attacks_magical sq occupied)
     | Types.PAWN -> failwith "Not allowed!"
-    | _ ->
-      matrix_get pseudo_attacks (Types.piece_type_to_enum pt) (Types.square_to_enum sq)
+    | Types.KNIGHT | Types.KING -> attacks_bb pt sq
   ;;
 
   let line_bb_tbl, between_bb_tbl =
-    let line_bb_tbl = Array.make_matrix ~dimx:64 ~dimy:64 empty in
-    let between_bb_tbl = Array.make_matrix ~dimx:64 ~dimy:64 empty in
+    let line_bb_tbl = Int64_table.create_matrix ~rows:64 in
+    let between_bb_tbl = Int64_table.create_matrix ~rows:64 in
     List.iter ~f:(fun (sq1, sq2) ->
       let sq1_enum = Types.square_to_enum sq1 in
       let sq2_enum = Types.square_to_enum sq2 in
@@ -667,33 +669,37 @@ end = struct
         ~f:(fun pt ->
           if
             bb_not_zero
-            @@ bb_and_sq
-                 (matrix_get pseudo_attacks (Types.piece_type_to_enum pt) sq1_enum)
-                 sq2
+            @@ bb_and_sq (attacks_bb pt sq1) sq2
           then (
-            matrix_set line_bb_tbl sq1_enum sq2_enum
+            Int64_table.matrix_set line_bb_tbl sq1_enum sq2_enum
             @@ (UInt64.logand
                   (attacks_bb_occupied pt sq1 empty)
                   (attacks_bb_occupied pt sq2 empty)
                 |> sq_or_bb sq1
                 |> sq_or_bb sq2);
-            matrix_set between_bb_tbl sq1_enum sq2_enum
+            Int64_table.matrix_set between_bb_tbl sq1_enum sq2_enum
             @@ UInt64.logand
                  (attacks_bb_occupied pt sq1 (square_bb sq2))
                  (attacks_bb_occupied pt sq2 (square_bb sq1))))
         [ Types.BISHOP; Types.ROOK ];
-      matrix_set between_bb_tbl sq1_enum sq2_enum
-      @@ bb_or_sq (matrix_get between_bb_tbl sq1_enum sq2_enum) sq2)
+      Int64_table.matrix_set between_bb_tbl sq1_enum sq2_enum
+      @@ bb_or_sq (Int64_table.matrix_get between_bb_tbl sq1_enum sq2_enum) sq2)
     @@ List.cartesian_product Types.all_squares Types.all_squares;
     line_bb_tbl, between_bb_tbl
   ;;
 
   let line_bb s1 s2 =
-    matrix_get line_bb_tbl (Types.square_to_enum s1) (Types.square_to_enum s2)
+    Int64_table.matrix_get
+      line_bb_tbl
+      (Types.square_to_enum s1)
+      (Types.square_to_enum s2)
   ;;
 
   let between_bb s1 s2 =
-    matrix_get between_bb_tbl (Types.square_to_enum s1) (Types.square_to_enum s2)
+    Int64_table.matrix_get
+      between_bb_tbl
+      (Types.square_to_enum s1)
+      (Types.square_to_enum s2)
   ;;
 
   let aligned s1 s2 s3 = bb_not_zero @@ bb_and_sq (line_bb s1 s2) s3
