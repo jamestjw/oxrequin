@@ -1155,176 +1155,88 @@ module Position = struct
     pos
   ;;
 
-  (* TODO: Could this be a null move? *)
-  (*
-   * Tests if the SEE (Static Exchange Evaluation)
-   * value of move is greater or equal to the given threshold. We'll use an
-   * algorithm similar to alpha-beta pruning with a null window.
-   *)
-  (* TODO: Unit test this *)
-  let see_ge ({ side_to_move; _ } as pos) m threshold =
-    let src = Types.move_src m in
-    let dst = Types.move_dst m in
-    let rec helper stm attackers occupied swap res =
-      (* FIXME: Changing the colour here is weird, I should change it
-         during the recursive call maybe? *)
-      let stm = Types.other_colour stm in
-      let them = Types.other_colour stm in
-      (* Occupied contains all the pieces on the board, we make sure that
-         the attackers contain only pieces that still exist. *)
-      let attackers = BB.bb_and attackers occupied in
-      let stm_attackers = BB.bb_and attackers (pieces_of_colour pos stm) in
-      (* If stm has no more attackers then give up: stm loses *)
-      if BB.bb_is_empty stm_attackers
-      then res
-      else (
-        (* Don't allow pinned pieces to attack as long as there are
-           pinners on their original square. *)
-        let stm_attackers =
-          if BB.bb_not_zero (pinners pos them |> BB.bb_and occupied)
-          then BB.bb_and stm_attackers (BB.bb_not @@ blockers_for_king pos stm)
-          else stm_attackers
-        in
-        (* Check again if there are any attackers left *)
-        (* TODO: Can I combine the two checks? Try this after adding unit
-           tests *)
-        if BB.bb_is_empty stm_attackers
-        then res
-        else (
-          (* Flip the result since the stm still has attackers, in the
-             recursive call if the other side has no more pieces, then this
-             shall be the final result. *)
-          let res = res lxor 1 in
-          (* FIXME: HMM maybe it would be nice to refactor these so that we don't
-             need to generate all the attackers in one go since we might not
-             require all of them. *)
-          let pawn_attackers = BB.bb_and stm_attackers (pieces_of_pt pos Types.PAWN) in
-          let knight_attackers =
-            BB.bb_and stm_attackers (pieces_of_pt pos Types.KNIGHT)
-          in
-          let bishop_attackers =
-            BB.bb_and stm_attackers (pieces_of_pt pos Types.BISHOP)
-          in
-          let rook_attackers = BB.bb_and stm_attackers (pieces_of_pt pos Types.ROOK) in
-          let queen_attackers = BB.bb_and stm_attackers (pieces_of_pt pos Types.QUEEN) in
-          (* Locate and remove the next least valuable attacker, and add to
-             the bitboard 'attackers' any X-ray attackers behind it. *)
-          if BB.bb_not_zero pawn_attackers
-          then (
-            let swap = Types.pawn_value - swap in
-            (* If giving up the least valuable piece isn't good enough, then
-               nothing will be. The same logic applies in the other branches
-               too. *)
-            if swap < res
-            then res
-            else (
-              let occupied = BB.bb_xor occupied (BB.lsb pawn_attackers) in
-              (* Since pawns attack like bishops, them moving could
-                 unleash other attackers that attack diagonally. *)
-              let attackers =
-                BB.bb_or
-                  attackers
-                  (BB.attacks_bb_occupied Types.BISHOP dst occupied
-                   |> BB.bb_and (bishop_sliders pos))
-              in
-              helper stm attackers occupied swap res))
-          else if BB.bb_not_zero knight_attackers
-          then (
-            let swap = Types.knight_value - swap in
-            if swap < res
-            then res
-            else (
-              let occupied = BB.bb_xor occupied (BB.lsb knight_attackers) in
-              (* By moving a knight, this will not unleash more attackers
-                 on the destination square. *)
-              helper stm attackers occupied swap res))
-          else if BB.bb_not_zero bishop_attackers
-          then (
-            let swap = Types.bishop_value - swap in
-            if swap < res
-            then res
-            else (
-              let occupied = BB.bb_xor occupied (BB.lsb bishop_attackers) in
-              let attackers =
-                BB.bb_or
-                  attackers
-                  (BB.attacks_bb_occupied Types.BISHOP dst occupied
-                   |> BB.bb_and (bishop_sliders pos))
-              in
-              helper stm attackers occupied swap res))
-          else if BB.bb_not_zero rook_attackers
-          then (
-            let swap = Types.rook_value - swap in
-            if swap < res
-            then res
-            else (
-              let occupied = BB.bb_xor occupied (BB.lsb rook_attackers) in
-              let attackers =
-                BB.bb_or
-                  attackers
-                  (BB.attacks_bb_occupied Types.ROOK dst occupied
-                   |> BB.bb_and (rook_sliders pos))
-              in
-              helper stm attackers occupied swap res))
-          else if BB.bb_not_zero queen_attackers
-          then (
-            let swap = Types.queen_value - swap in
-            if swap < res
-            then res
-            else (
-              let occupied = BB.bb_xor occupied (BB.lsb queen_attackers) in
-              let attackers =
-                BB.bb_or
-                  attackers
-                  (BB.attacks_bb_occupied Types.ROOK dst occupied
-                   |> BB.bb_and (rook_sliders pos))
-                |> BB.bb_or
-                     (BB.attacks_bb_occupied Types.BISHOP dst occupied
-                      |> BB.bb_and (bishop_sliders pos))
-              in
-              helper stm attackers occupied swap res))
-          else if
-            (* KING:
-               If we "capture" with the king but the opponent still has attackers,
-               reverse the result. *)
-            BB.bb_not_zero (BB.bb_and attackers @@ BB.bb_not (pieces_of_colour pos stm))
-          then res lxor 1
-          else res))
+  (* Don't allow pinned pieces to attack as long as there are
+     pinners on their original square. *)
+  let[@inline] free_attackers pos colour attackers occupied =
+    let ours = BB.bb_and attackers (pieces_of_colour pos colour) in
+    let is_pin_active () =
+      BB.overlaps occupied (pinners pos (Types.other_colour colour))
     in
-    assert (Types.move_is_ok m);
-    (* Only deal with normal moves, assume others pass a simple SEE, i.e.
-       we do a test with 0 as the value *)
-    if not @@ Types.equal_move_type Types.NORMAL @@ Types.get_move_type m
-    then Types.value_zero >= threshold
-    else (
-      (* Value of winning the destination piece *)
-      let dst_piece_value =
-        match piece_on pos dst with
-        | Some p -> Types.piece_value p
-        | None -> 0
-      in
-      let swap = dst_piece_value - threshold in
-      (* If taking it for free isn't good enough, then nothing will be *)
-      if swap < 0
-      then false
+    if BB.bb_not_zero ours && is_pin_active ()
+    then BB.bb_and ours (BB.bb_not (blockers_for_king pos colour))
+    else ours
+  ;;
+
+  (* Plays out the captures on [sq], cheapest piece first. [swap] is the material
+     that [stm] has to win back. [wins] says whether the side that started the
+     exchange comes out ahead if [stm] stops here. That side also wins ties. *)
+  let rec wins_exchange pos sq stm attackers occupied swap wins =
+    let attackers = BB.bb_and attackers occupied in
+    let ours = free_attackers pos stm attackers occupied in
+    let { pawns; knights; bishops; rooks; queens; _ } = pos.by_type_bb in
+    let them = Types.other_colour stm in
+    (* Moving a piece away can reveal a slider behind it. *)
+    let[@inline] capture_with pieces value ~reveals =
+      let swap = value - swap in
+      let is_decided = if wins then swap < 0 else swap <= 0 in
+      if is_decided
+      then not wins
       else (
-        let swap = (Types.piece_value @@ piece_on_exn pos src) - swap in
-        (* If trading our piece for the target is good enough, then we
-           don't have to look any further (since we won't be obliged to capture
-           back if this piece gets taken) *)
-        if swap <= 0
-        then true
-        else (
-          assert (
-            Types.equal_colour side_to_move
-            @@ Types.color_of_piece
-            @@ piece_on_exn pos src);
-          (* Occupancy after exchanging once
-             xoring `dst` is important for pinned piece logic *)
-          let occupied = pieces pos |> BB.sq_xor_bb src |> BB.sq_xor_bb dst in
-          let attackers = attackers_to_occupied pos dst occupied in
-          (* Convert the int to bool *)
-          helper side_to_move attackers occupied swap 1 <> 0)))
+        let occupied = BB.bb_xor occupied (BB.lsb (BB.bb_and ours pieces)) in
+        let attackers = BB.bb_or attackers (reveals occupied) in
+        wins_exchange pos sq them attackers occupied swap (not wins))
+    in
+    let nothing _ = BB.empty in
+    let diagonals occupied =
+      BB.bb_and (BB.attacks_bb_occupied Types.BISHOP sq occupied) (bishop_sliders pos)
+    in
+    let lines occupied =
+      BB.bb_and (BB.attacks_bb_occupied Types.ROOK sq occupied) (rook_sliders pos)
+    in
+    if BB.bb_is_empty ours
+    then wins
+    else if BB.overlaps ours pawns
+    then capture_with pawns Types.pawn_value ~reveals:diagonals
+    else if BB.overlaps ours knights
+    then capture_with knights Types.knight_value ~reveals:nothing
+    else if BB.overlaps ours bishops
+    then capture_with bishops Types.bishop_value ~reveals:diagonals
+    else if BB.overlaps ours rooks
+    then capture_with rooks Types.rook_value ~reveals:lines
+    else if BB.overlaps ours queens
+    then capture_with queens Types.queen_value ~reveals:(slider_attackers pos sq)
+    else (
+      let king_would_be_taken = BB.overlaps attackers (pieces_of_colour pos them) in
+      if king_would_be_taken then wins else not wins)
+  ;;
+
+  (* Tests if the static exchange evaluation of a move is at least [threshold].
+     Castling, promotions and en passant count as an even exchange. *)
+  let see_ge ({ side_to_move; _ } as pos) m threshold =
+    assert (Types.move_is_ok m);
+    match Types.get_move_type m with
+    | Types.PROMOTION | Types.EN_PASSANT | Types.CASTLING -> threshold <= 0
+    | Types.NORMAL ->
+      let src = Types.move_src m in
+      let dst = Types.move_dst m in
+      let gain =
+        Option.value_map (piece_on pos dst) ~default:0 ~f:Types.piece_value - threshold
+      in
+      let risk = Types.piece_value (piece_on_exn pos src) - gain in
+      if gain < 0
+      then false
+      else if risk <= 0
+      then true
+      else (
+        let occupied = pieces pos |> BB.sq_xor_bb src |> BB.sq_xor_bb dst in
+        wins_exchange
+          pos
+          dst
+          (Types.other_colour side_to_move)
+          (attackers_to_occupied pos dst occupied)
+          occupied
+          risk
+          true)
   ;;
 
   let is_threefold_repetition { st = { repetition; _ }; _ } = repetition < 0
