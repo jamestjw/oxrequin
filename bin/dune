@@ -10,3 +10,7 @@
 (executable
  (name perft)
  (libraries requin))
+
+(executable
+ (name eval_positions)
+ (libraries requin))
