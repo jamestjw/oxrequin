@@ -1,6 +1,25 @@
 # How OxRequin evaluates a position with NNUE
 
-This is the `OXNNUE03` network that [passed the 5+0.05 match](file-reflection.md#short-time-control-match). It learned from 1,271,265 positions with random file reflection during training. In search it scores the actual board once, using two perspectives and one of eight outputs. Classical evaluation remains the default when [EvalFile](../UCI.md) is empty.
+The September model (`OXNNUE03`) [beat classical at 5+0.05](file-reflection.md#short-time-control-match). The October model (`OXNNUE04`) [beat September at the same time control](interpolation.md#head-to-head-match). Both use the same network shape during training. The October converter precomputes an output for each piece count. Classical evaluation remains the default when [EvalFile](../UCI.md) is empty.
+
+| Model | Training positions | Stored outputs | Maximum accumulator bound |
+| --- | ---: | ---: | ---: |
+| September | 1,271,265 | 8 | 24,983 |
+| October | 1,695,298 | 27 | 29,497 |
+
+## From training to search
+
+```mermaid
+flowchart TB
+    rows["Quiet positions with Stockfish scores"] --> aug["Random file reflection during training<br/>Only without castling rights"]
+    aug --> fit["Train shared features and eight phase outputs"]
+    fit --> quant["Quantize weights and biases"]
+    quant --> step["September export<br/>8 piece-count ranges"]
+    quant --> convert["October export<br/>Interpolate between range centers"]
+    convert --> table["27 precomputed outputs<br/>6 through 32 pieces"]
+```
+
+Both models evaluate the actual board once per uncached score. Only the selected output pair participates in the dot products.
 
 ```mermaid
 flowchart TB
@@ -15,7 +34,7 @@ flowchart TB
     ba --> act
     act --> order["256 activations<br/>Side to move first, opponent second"]
     order --> dot["One linear output<br/>Two 128-term dot products + bias"]
-    count["Piece count including kings<br/>Select 1 of 8 weight pairs"] --> dot
+    count["Piece count including kings<br/>Select 1 of 8 or 27 weight pairs"] --> dot
     dot --> cp["Rescale and round<br/>Centipawns for the side to move"]
     cp --> search["Static evaluation<br/>Alpha-beta and quiescence search"]
 ```
@@ -34,11 +53,11 @@ flowchart LR
     add --> child["Child sums<br/>Black moves next"]
 ```
 
-The example shows `e2e4`. The pair in each box gives the White and Black views of the same pawn. Both accumulators retain their **unclipped** values so later moves can undo earlier contributions. The exporter bounds every sum by the absolute bias plus the 32 largest absolute row weights for that unit. This network's maximum bound is 24,983.
+The example shows `e2e4`. The pair in each box gives the White and Black views of the same pawn. Both accumulators retain their **unclipped** values so later moves can undo earlier contributions. The exporter bounds every sum by the absolute bias plus the 32 largest absolute row weights for that unit.
 
 ## How the score reaches search
 
-The eight piece-count ranges are **2–9, 10–12, 13–16, 17–19, 20–22, 23–26, 27–29 and 30–32**. Positions below six pieces share the first output; training began at six. A capture from ten to nine pieces switches the output weights without rebuilding the hidden sums. The matched network uses a single range at a time.
+September's eight piece-count ranges are **2–9, 10–12, 13–16, 17–19, 20–22, 23–26, 27–29 and 30–32**. October indexes its [precomputed table](interpolation.md) with `max(0, pieces - 6)`. For example, a capture from eleven to ten pieces leaves September in the same range and changes October's output. Neither model needs to rebuild its hidden sums. Positions below six pieces share the first output; training began at six.
 
 For hidden scale `F = 1024`, let `a(x) = clamp(x, 0, F)²`. The engine computes the following with wide integer arithmetic:
 

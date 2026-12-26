@@ -1,6 +1,6 @@
 # Interpolating the eight phase outputs
 
-The [network tested in search](architecture.md) switches between eight outputs at fixed piece counts. With ten pieces it uses the second output; after a capture down to nine it uses the first. We tested whether gradually changing the output weights reduces prediction error. On 38,025 new October positions this reduced loss by **0.64%** for the same network. Training on more data and applying interpolation reduced loss by **5.18%** against the same baseline. The matched network is unchanged.
+The [September network](architecture.md) switches between eight outputs at fixed piece counts. With ten pieces it uses the second output; after a capture down to nine it uses the first. We tested whether gradually changing the output weights reduces prediction error. On 38,025 new October positions this reduced loss by **0.64%** for the same network. Training on more data and applying interpolation reduced loss by **5.18%** against the same baseline. The larger interpolated model also [won a direct match](#head-to-head-match).
 
 ## Convert an existing network
 
@@ -56,3 +56,20 @@ For all three conversions, engine and Python scores matched exactly on every Oct
 | Previous network after interpolation | `e189d047c7732ad403c8596ba2bebe6740170e33ed0b8ab24d333f99ac40d065` |
 | Larger network before interpolation | `607f375255c33e0058dea5f83d0c48baa99cab7c45eb9eb8612b2ba42b0dccff` |
 | Larger network after interpolation | `94f515a5f3afe8667322838e525b76772c8e170208a62e853db90a3a1036a8ac` |
+
+## Head-to-head match
+
+The October model scored **57.70%** against September at 5+0.05. Both sides used identical copies of the release binary built at `260de38` with Fathom and the 145 verified Syzygy files. Each started with `--eval-file` pointing to its frozen weights. The September control was the original eight-output model from the [classical comparison](file-reflection.md#short-time-control-match).
+
+Fastchess alpha 1.8.3 ran three games concurrently, one thread per engine, 16 MB hash, with seed 126 and reversed colors on the development openings. The SPRT tested 0 against +5 normalized Elo at 5% error rates. It accepted the gain after 588 complete pairs, before the 1,500-pair cap.
+
+| Measure | October vs September |
+| --- | --- |
+| Wins / losses / draws | 487 / 306 / 383 |
+| Score | 678.5 / 1,176 |
+| Pair counts at 0 / ½ / 1 / 1½ / 2 points | 41 / 102 / 192 / 141 / 112 |
+| Fastchess Elo estimate | +53.90 ± 16.78 |
+| Normalized Elo estimate | +64.86 ± 19.86 |
+| Final log likelihood ratio | +2.95, boundaries ±2.94 |
+
+The audit verified the binary hashes, both network identities in each PGN, move legality, normal game completions and reversed colors. The match measures the combined change in training and output selection. It cannot attribute the gain to interpolation alone, and the Elo estimate applies to this opponent and time control.
