@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from label import digest
+from label import digest, exclusions
 from network import (
     BUCKETS,
     INPUTS,
@@ -31,6 +31,28 @@ def encode(rows):
         active[i, 1, reverse(us)] = 1
     target = torch.tensor([row["cp"] for row in rows], dtype=torch.float32)
     return torch.from_numpy(active), torch.sigmoid(target / SCALE)
+
+
+def placement(fen):
+    board, turn, *_ = fen.split()
+    if turn == "b":
+        return "/".join(reversed(board.swapcase().split("/")))
+    return board
+
+
+def mirror_mask(rows, protected):
+    def eligible(fen):
+        if fen.split()[2] != "-":
+            return False
+        reflected = "/".join(rank[::-1] for rank in placement(fen).split("/"))
+        return reflected not in protected
+
+    return torch.tensor([eligible(row["fen"]) for row in rows], dtype=torch.bool)
+
+
+def reflect_files(x, mask):
+    flipped = x.reshape(len(x), 2, -1, 8).flip(-1).reshape_as(x)
+    return torch.where(mask[:, None, None], flipped, x)
 
 
 class Model(nn.Module):
@@ -85,14 +107,20 @@ def loss(model, x, target):
     return (model(x).sigmoid() - target).square().mean()
 
 
-def train(rows, directory, epochs, *, width, squared, device, phased=False):
-    x, y = encode([row for row in rows if row["split"] == "train"])
+def train(
+    rows, directory, epochs, *, width, squared, device, phased=False, protected=None
+):
+    training = [row for row in rows if row["split"] == "train"]
+    x, y = encode(training)
     validation = [row for row in rows if row["split"] == "validation"]
     vx, vy = encode(validation)
     if not len(x) or not len(vx):
         raise ValueError("need training and validation games")
     model = Model(width, squared=squared, phased=phased).to(device)
     x, y, vx, vy = (tensor.to(device) for tensor in (x, y, vx, vy))
+    if protected is not None:
+        eligible = mirror_mask(training, protected).to(device)
+        generator = torch.Generator(device=device).manual_seed(torch.initial_seed() ^ 1)
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs)
     path = directory / "model.nnue"
@@ -100,9 +128,16 @@ def train(rows, directory, epochs, *, width, squared, device, phased=False):
     history = []
     for epoch in range(1, epochs + 1):
         total = torch.zeros((), device=device, dtype=torch.float64)
+        if protected is not None:
+            mask = eligible & (
+                torch.rand(len(x), device=device, generator=generator) < 0.5
+            )
         for batch in torch.randperm(len(x), device=device).split(1024):
             optimizer.zero_grad()
-            error = loss(model, x[batch], y[batch])
+            inputs = x[batch]
+            if protected is not None:
+                inputs = reflect_files(inputs, mask[batch])
+            error = loss(model, inputs, y[batch])
             error.backward()
             optimizer.step()
             total += error.detach().double() * len(batch)
@@ -128,6 +163,7 @@ def train(rows, directory, epochs, *, width, squared, device, phased=False):
         "history": history,
         "best_validation": best,
         "integer_validation": integer_loss,
+        "mirror_eligible": int(eligible.sum()) if protected is not None else 0,
         "accumulator_scale": network.scale,
         "accumulator_bound": accumulator_bound(network.weights, network.bias),
     }
@@ -142,16 +178,43 @@ def main():
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--screlu", action="store_true")
     parser.add_argument("--phase-buckets", action="store_true")
+    parser.add_argument(
+        "--mirror-files",
+        action="store_true",
+        help="randomly reflect training positions without castling rights",
+    )
+    parser.add_argument(
+        "--protect",
+        action="append",
+        type=Path,
+        default=[],
+        help="additional JSONL inputs to exclude from reflection",
+    )
     parser.add_argument("--width", type=int, choices=WIDTHS, default=WIDTH)
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("epochs must be positive")
     if args.phase_buckets and not args.screlu:
         parser.error("--phase-buckets requires --screlu")
+    if args.protect and not args.mirror_files:
+        parser.error("--protect requires --mirror-files")
     torch.set_num_threads(4)
     torch.manual_seed(args.seed)
+    protected = None
+    if args.mirror_files:
+        protected, _ = exclusions(None)
+        for path in args.protect:
+            with path.open() as stream:
+                protected.update(
+                    placement(row["fen"]) for row in map(json.loads, stream)
+                )
+    rows = []
     with args.data.open() as stream:
-        rows = [row for row in map(json.loads, stream) if row["split"] != "test"]
+        for row in map(json.loads, stream):
+            if protected is not None and row["split"] != "train":
+                protected.add(placement(row["fen"]))
+            if row["split"] != "test":
+                rows.append(row)
     args.directory.mkdir(parents=True)
     result = train(
         rows,
@@ -161,6 +224,7 @@ def main():
         squared=args.screlu,
         device=args.device,
         phased=args.phase_buckets,
+        protected=protected,
     )
     result.update(
         seed=args.seed,
@@ -174,6 +238,7 @@ def main():
         torch=torch.__version__,
         numpy=np.__version__,
         data_sha256=digest(args.data),
+        protected_sha256={str(path): digest(path) for path in args.protect},
         network_sha256=digest(args.directory / "model.nnue"),
         sources={p.name: digest(p) for p in sorted(Path(__file__).parent.glob("*.py"))},
     )

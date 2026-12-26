@@ -18,7 +18,7 @@ from network import (
     load,
     reverse,
 )
-from train import Model, encode, loss
+from train import Model, encode, loss, mirror_mask, placement, reflect_files
 
 
 class NetworkTest(unittest.TestCase):
@@ -35,6 +35,38 @@ class NetworkTest(unittest.TestCase):
         board.turn = chess.BLACK
         self.assertEqual(sorted(reverse(np.array(ids))), sorted(features(board.fen())))
         self.assertIn(9 * 64 + 56, features(board.fen()))
+
+    def test_file_reflection_preserves_both_perspectives_and_targets(self):
+        board = chess.Board("4k3/8/8/8/3pP3/8/8/R3K3 b - e3 0 1")
+        boards = [board, board.mirror(), chess.Board()]
+        rows = [{"fen": b.fen(), "cp": 42} for b in boards]
+        mask = mirror_mask(rows, set())
+        self.assertEqual(mask.tolist(), [True, True, False])
+        x, y = encode(rows)
+        reflected, targets = encode(
+            [
+                {
+                    "fen": b.transform(chess.flip_horizontal).fen()
+                    if i < 2
+                    else b.fen(),
+                    "cp": 42,
+                }
+                for i, b in enumerate(boards)
+            ]
+        )
+        self.assertTrue(torch.equal(reflect_files(x, mask), reflected))
+        self.assertTrue(torch.equal(y, targets))
+        self.assertTrue(torch.equal(reflect_files(reflected, mask), x))
+
+    def test_mirror_excludes_castling_and_normalized_held_out_inputs(self):
+        board = chess.Board("4k3/8/2p5/8/8/8/8/R3K3 w Q - 0 1")
+        rows = [{"fen": board.fen()}, {"fen": board.mirror().fen()}]
+        board.castling_rights = 0
+        rows.extend([{"fen": board.fen()}, {"fen": board.mirror().fen()}])
+        self.assertEqual(mirror_mask(rows, set()).tolist(), [False, False, True, True])
+        other = board.mirror().transform(chess.flip_horizontal)
+        other.halfmove_clock = 17
+        self.assertFalse(mirror_mask(rows, {placement(other.fen())}).any())
 
     def test_export_clips_after_summing_and_uses_both_perspectives(self):
         weights = np.zeros((INPUTS, WIDTH))
