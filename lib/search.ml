@@ -41,6 +41,23 @@ let lmr_reduction remaining_depth move_index =
 
 let history_lmr_bonus history_score = if history_score >= 2000 then 1 else 0
 
+let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
+  let is_late_quiet =
+    remaining_depth >= lmr_depth_threshold
+    && idx >= lmr_move_threshold
+    && (not (P.is_in_check pos))
+    && not (P.is_capture pos move || T.is_promotion move)
+  in
+  if not is_late_quiet
+  then 0
+  else (
+    let history_score = History.get history_tbl move (P.moved_piece_exn pos move) in
+    lmr_reduction remaining_depth idx
+    - history_lmr_bonus history_score
+    - Bool.to_int is_pv
+    |> Int.max 0)
+;;
+
 let lmp_move_threshold = function
   | 2 -> 4
   | _ -> Int.max_value
@@ -464,25 +481,13 @@ let rec pv_search
           else (
             (* Search with null window, i.e. with [alpha , alpha + 1] *)
             (* Since this isn't the first move, by definition it isn't in the PV *)
-            let can_lmr =
-              (not is_pv)
-              && (not is_in_check)
-              && remaining_depth >= lmr_depth_threshold
-              && idx >= lmr_move_threshold
-              && is_quiet
+            let reduction =
+              late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx
             in
             let score =
-              if can_lmr
+              if reduction > 0
               then (
                 stats.lmr_attempts <- stats.lmr_attempts + 1;
-                let history_score =
-                  History.get history_tbl move (P.moved_piece_exn pos move)
-                in
-                let reduction =
-                  Int.max
-                    0
-                    (lmr_reduction remaining_depth idx - history_lmr_bonus history_score)
-                in
                 let reduced_score =
                   search_with_ply
                     move
@@ -692,10 +697,10 @@ type root_result =
 
 let search_root worker ~depth ~alpha ~beta moves =
   let { search; stats; killers; history_tbl; _ } = worker in
-  let search_move move ~alpha ~beta ~is_pv =
+  let search_move ?(reduction = 0) move ~alpha ~beta ~is_pv =
     -pv_search
        (P.do_move' search.root move)
-       0
+       reduction
        (depth - 1)
        (-beta)
        (-alpha)
@@ -713,7 +718,7 @@ let search_root worker ~depth ~alpha ~beta moves =
   let first_move = List.hd_exn moves in
   let first_score = search_move first_move ~alpha ~beta ~is_pv:true in
   let first_nodes = nodes () - start_nodes in
-  let rec search_remaining best_move best_score best_nodes scored = function
+  let rec search_remaining idx best_move best_score best_nodes scored = function
     | [] ->
       let total_nodes = Int.max 1 (nodes () - start_nodes) in
       { best_move
@@ -724,7 +729,24 @@ let search_root worker ~depth ~alpha ~beta moves =
     | move :: rest ->
       let alpha = best_score in
       let move_start = nodes () in
-      let probe = search_move move ~alpha ~beta:(alpha + 1) ~is_pv:false in
+      let reduction =
+        if alpha > T.value_mate_in_max_ply
+        then 0
+        else
+          late_move_reduction
+            ~history_tbl
+            ~is_pv:true
+            search.root
+            move
+            ~remaining_depth:depth
+            ~idx
+      in
+      let probe = search_move ~reduction move ~alpha ~beta:(alpha + 1) ~is_pv:false in
+      let probe =
+        if reduction > 0 && probe > alpha
+        then search_move move ~alpha ~beta:(alpha + 1) ~is_pv:false
+        else probe
+      in
       let score =
         (* Fail-hard probes can return alpha for a worse move. Only a strict
            improvement warrants a wider search. *)
@@ -734,10 +756,11 @@ let search_root worker ~depth ~alpha ~beta moves =
       in
       let scored = (move, score) :: scored in
       if score > best_score
-      then search_remaining move score (nodes () - move_start) scored rest
-      else search_remaining best_move best_score best_nodes scored rest
+      then search_remaining (idx + 1) move score (nodes () - move_start) scored rest
+      else search_remaining (idx + 1) best_move best_score best_nodes scored rest
   in
   search_remaining
+    1
     first_move
     first_score
     first_nodes

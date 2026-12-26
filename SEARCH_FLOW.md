@@ -98,6 +98,9 @@ printf 'position startpos\ngo depth 3\nquit\n' | _build/default/bin/main.exe
    `[best_score, best_score + 1]`. This asks whether the move can beat the
    leader. A strictly better probe earns a wider search if
    `beta - best_score > 1`. Ties keep the earlier move.
+   From depth 3, late quiet moves get a shallower probe first, set by
+   `late_move_reduction`. If that probe beats the leader, the move is probed
+   again at full depth.
 4. **Accept or retry.** The best score, +42, lies strictly inside `[-89, 111]`.
    A score at or beyond either bound would repeat **all root moves** at
    depth 3 in the original order with the full window. Both attempts count
