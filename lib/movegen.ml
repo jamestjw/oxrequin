@@ -261,12 +261,13 @@ module MoveGen = struct
   let has_legal_non_check_move pos =
     assert (not (P.is_in_check pos));
     let us = P.side_to_move pos in
-    (* Most non-check nodes have a legal pawn push. Proving that cheaply avoids
-     allocating a full move list merely to rule out stalemate. *)
+    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
+    (* Most non-check nodes have a legal pawn push. A pawn that shares no line
+       with its king cannot be pinned, so this needs no search for pins. *)
     let unpinned_pawns =
       BB.bb_and
         (P.pieces_of_colour_and_pt pos us Types.PAWN)
-        (BB.bb_not (P.blockers_for_king pos us))
+        (BB.bb_not (BB.attacks_bb Types.QUEEN king_sq))
     in
     let pawn_pushes =
       BB.bb_and
@@ -276,7 +277,6 @@ module MoveGen = struct
     BB.bb_not_zero pawn_pushes
     ||
     (* King mobility is a useful fast path in pawnless endgames. *)
-    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
     let king_targets =
       BB.bb_and (BB.attacks_bb Types.KING king_sq) (BB.bb_not (P.pieces_of_colour pos us))
     in
