@@ -15,7 +15,7 @@ module MoveGen = struct
     | NON_EVASIONS (* Generates all pseudo-legal captures and non-captures *)
   [@@deriving eq]
 
-  let step_back dir sq = Types.sq_sub_dir sq dir |> Stdlib.Option.get
+  let step_back dir sq = Types.sq_sub_dir_exn sq dir
 
   let add_moves targets ~src_of moves =
     BB.fold_sq targets ~init:moves ~f:(fun moves dst ->

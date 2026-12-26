@@ -265,7 +265,7 @@ end = struct
 
   let bb_to_square bb =
     assert (bb_not_zero bb && not (more_than_one bb));
-    Types.square_of_enum (UInt64.to_int (Int64.ctz bb)) |> Stdlib.Option.get
+    Types.square_of_enum_exn (UInt64.to_int (Int64.ctz bb))
   ;;
 
   let show bb =
