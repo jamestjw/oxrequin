@@ -6,8 +6,8 @@ module Atomic = Stdlib.Atomic
 (* Inspired by https://github.com/kobolabs/stockfish/blob/master/tt.h *)
 
 let cluster_size = 4
-let num_entries = 1572864
-let num_clusters = num_entries / cluster_size
+let default_megabytes = 24
+let max_megabytes = 32768
 
 type bound =
   | BOUND_NONE
@@ -40,11 +40,16 @@ let generation_mask = 31
 
 type t =
   { data : Bytes.t
+  ; clusters : int
   ; generation : int Atomic.t
   }
 
-let mk () =
-  { data = Bytes.make (num_clusters * cluster_bytes) '\000'; generation = Atomic.make 0 }
+let mk ?(megabytes = default_megabytes) () =
+  let clusters = megabytes * 1024 * 1024 / cluster_bytes in
+  { data = Bytes.make (clusters * cluster_bytes) '\000'
+  ; clusters
+  ; generation = Atomic.make 0
+  }
 ;;
 
 external load64 : Bytes.t -> int -> (int64[@unboxed]) = "ox_tt_load_bc" "ox_tt_load"
@@ -60,11 +65,9 @@ external store64
 
 let clear { data; _ } = Bytes.fill data ~pos:0 ~len:(Bytes.length data) '\000'
 
-let cluster_pos key =
-  (* Only take the lower 32 bits. We must use modulo here because the cluster
-     count is not a power of two. *)
+let cluster_pos clusters key =
   let key32 = UInt64.logand key (UInt64.of_int 0xFFFFFFFF) |> UInt64.to_int in
-  Int.rem key32 num_clusters * cluster_bytes
+  ((key32 * clusters) lsr 32) * cluster_bytes
 ;;
 
 let word_at data pos = Int64.to_int_trunc (load64 data (pos + 8))
@@ -98,8 +101,8 @@ let entry_of_word word =
   }
 ;;
 
-let probe { data; _ } key =
-  let cluster = cluster_pos key in
+let probe { data; clusters; _ } key =
+  let cluster = cluster_pos clusters key in
   let rec find i =
     if i = cluster_size
     then None
@@ -115,9 +118,9 @@ let probe { data; _ } key =
   find 0
 ;;
 
-let store { data; generation } ~key ~m ~depth ~bound ~value ~eval_value =
+let store { data; clusters; generation } ~key ~m ~depth ~bound ~value ~eval_value =
   assert (depth >= 0 && depth <= 0xFF && not (equal_bound bound BOUND_NONE));
-  let cluster = cluster_pos key in
+  let cluster = cluster_pos clusters key in
   let generation = Atomic.get generation land generation_mask in
   let rec find_set_pos i best =
     if i = cluster_size

@@ -61,8 +61,10 @@ stops the current search and returns the best move from the last completed depth
 
 ## Hash table
 
-All workers share one hash table. It keeps its entries between `go` commands
-and when `Threads` changes. `ucinewgame` clears it.
+`setoption name Hash value 256` allocates a 256 MB table. The default is 24 MB
+and the maximum is 32768 MB. All workers share one table. It keeps its entries
+between `go` commands and when `Threads` changes. `ucinewgame` and a new `Hash`
+size clear it.
 
 ## SyzygyPath
 
