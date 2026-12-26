@@ -1,5 +1,27 @@
 # OxRequin UCI reference
 
+## Evaluation
+
+OxRequin starts with classical evaluation. To load a trained
+[SCReLU network](training/generation-two.md), send:
+
+```text
+setoption name EvalFile value /path/to/model.nnue
+isready
+```
+
+The engine reports `info string EvalFile` followed by the BLAKE2b-256
+fingerprint of the loaded file. Use `setoption name EvalFile value <empty>`
+to return to classical evaluation. A failed load reports `EvalFile error`
+and keeps the current evaluator. The engine waits for any active search
+before switching. A successful switch clears cached evaluations and the
+transposition table. The selection persists across `ucinewgame`.
+
+For matches, start the engine with `--eval-file FILE` to require a network
+at startup. An invalid file stops the process. The UCI engine name includes
+the fingerprint when a network is active. Only `OXNNUE02` files with safe
+signed 16-bit accumulators are supported. Weights are supplied separately.
+
 ## Parallel search
 
 `setoption name Threads value 4` selects four search workers, including
