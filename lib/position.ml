@@ -920,9 +920,8 @@ module Position = struct
           else (
             let is_kingside = Types.compare_square dst src > 0 in
             let cr = Types.mk_castling_right ~color:us ~is_kingside in
-            Option.value_map (piece_on pos dst) ~default:false ~f:(fun p ->
-              Types.equal_piece p (Types.mk_piece us Types.ROOK))
-            && can_castle pos cr
+            can_castle pos cr
+            && Option.exists (castling_rook_square pos cr) ~f:(Types.equal_square dst)
             && (not (castling_impeded pos cr))
             && not in_check))
   ;;
