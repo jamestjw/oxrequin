@@ -1,86 +1,43 @@
 # OxRequin search performance
 
-Start with the move picker. It sorts moves that a cutoff can prevent the
-engine from ever searching. Try one change at a time and keep the position
-API functional. Use the [benchmark instructions](README.md#compare-search-performance)
-to compare against the current OxRequin build.
+Try one change at a time and keep the position API functional. Use the
+[benchmark instructions](README.md#compare-search-performance) to compare
+against the current OxRequin build.
 
-The port's Linux x86-64 CPU profile identified piece evaluation, transposition
-table probes, garbage collection, move execution, and attack generation as
-expensive paths. The order below favors small experiments that are
-straightforward to verify. It does not predict speedups.
+A CPU profile of the original port on Linux x86-64 listed five expensive paths:
+piece evaluation, transposition table probes, garbage collection, move
+execution, and attack generation. The engine has changed since that profile:
 
-## Experiments in priority order
+- The move picker generates only quiet moves in the quiet stage. It sorts bad
+  captures only when it reaches them.
+- `do_move` copies the board once per move.
+- The transposition table is one flat block of memory.
 
-### 1. Defer sorting bad captures
+Take a new profile before you start on either experiment below.
 
-[`Move_picker.fold_until`](lib/move_picker.ml) sorts both capture lists before
-searching any good capture. Keep the bad captures in their original bucket
-order until `Bad_captures`. Sort them only if the picker reaches that
-stage. Preserve the current order for equal scores.
+## Experiments to try next
 
-Count how many nonempty bad-capture buckets the search builds and how many it
-consumes. If most go unused, check whether deferring the sort reduces CPU time
-and allocation across the suite.
+### 1. Reduce temporary allocations in evaluation
 
-### 2. Generate quiet moves directly
+[`attack_score`](lib/evaluation.ml) adds mobility bonuses, attack bonuses, and
+pawn threats to a midgame and endgame score. Profile its allocations first. If
+intermediate scores reach the heap, try an OxCaml unboxed accumulator or a local
+allocation that cannot escape the call. Keep the existing score type in the
+interface of the evaluation module.
 
-The [quiet stage](lib/move_picker.ml) generates all legal moves and filters
-out captures. Try [`MoveGen.QUIETS`](lib/movegen.ml) with the same legality
-checks used for generated captures. Keep the separate evasion path.
+Compare evaluations on the same positions before you run a search. Measure heap
+bytes per node and CPU time. Fewer allocations alone do not justify the change.
 
-First test that draining the picker returns every legal move exactly once.
-Include castling, pinned pieces, en passant, and all four promotion choices
-with and without a capture. `CAPTURES` includes noncapturing queen promotions,
-while `P.is_capture` does not. Check for duplicates before optimizing. If a
-bug fix changes node counts, verify it separately and establish a new baseline.
-Perft alone does not exercise the search picker.
-
-### 3. Reduce temporary allocations in evaluation
-
-[`evaluate_pieces`](lib/evaluation.ml) folds mobility bonuses and pawn threats
-into a midgame and endgame score. Profile allocations in that fold first.
-If intermediate scores escape to the heap, try an OxCaml unboxed accumulator
-or a local allocation that cannot escape the call. Keep the existing score
-type at the evaluation boundary.
-
-Compare evaluations on the same positions before running search. Measure heap
-bytes per node and CPU time. A smaller allocation count alone is not a win.
-
-### 4. Copy the board once per move
-
-[`remove_piece`, `move_piece`, and `put_piece`](lib/position.ml) each copy the
-board. Captures, promotions, and castling can therefore copy it several times.
-Try applying all square changes to one private buffer and publishing a single
-immutable snapshot. Keep intermediate occupancy correct for check detection.
-
-Test sibling positions created from the same parent. Compare each child's
-board, legal moves, evaluation, and position, pawn, and material keys against
-a freshly loaded FEN. Include promotion captures and en passant. Run depth-five
-perft before keeping this change.
-
-### 5. Improve transposition table locality
-
-[`probe`](lib/transposition_table.ml) follows references from the cluster
-array to a bucket and then to entries. Try storing keys contiguously so a
-miss can skip loading the rest of each entry. Preserve full keys, explicit
-occupancy for key zero, replacement order, and generation handling.
-
-Compare cold searches and deeper searches separately. Record initialization
-time, memory use, probe hits, and CPU time. A dense table can make long searches
-faster while making short ones slower. Test colliding keys, clearing the table,
-and replacing an entry without losing its saved move.
-
-### 6. Reuse move-ordering storage per ply
+### 2. Reuse move-ordering storage per ply
 
 [`ordered_moves_by_score`](lib/move_picker.ml) allocates scored pairs and lists.
-If profiling still points here after the first two experiments, try a scratch
-buffer per active ply. Score each move once and select the next move on demand.
-Keep parent buffers intact during recursion, including quiescence search.
+If the new profile shows that cost, try a scratch buffer per active ply. Score
+each move once and select the next move on demand. Keep parent buffers intact
+during recursion, including quiescence search.
 
 Compare the full move sequence against the list implementation, including ties.
-Measure the number of moves scored versus searched and the cost of searching
-every move in positions with few cutoffs.
+Measure how many moves the picker scores and how many the search visits. Also
+measure the cost of searching every move in positions with few cutoffs.
 
 ## How to decide whether to keep a change
 
@@ -115,9 +72,10 @@ count changes. Use it when a change should preserve the search tree.
 - For hash or draw changes, also run both benchmark binaries with `rule50`.
   For setup-sensitive changes, add a deeper fixed-depth UCI search. The suite
   includes setup in every search, so short searches can overstate setup gains.
-- For pruning or move-order changes, node counts can legitimately differ.
+- For pruning or move-order changes, node counts can differ.
   Compare time to the same depth and check tactical results. Use controlled
-  games to assess playing strength. NPS alone cannot establish an Elo gain.
+  games to assess playing strength. Nodes per second (NPS) alone cannot
+  establish an Elo gain.
 
 ## Benchmark output and port results
 
@@ -217,14 +175,14 @@ python3 bin/experiment.py history analysis/experiments
 It runs candidate Dune tests and depth-4 perft, alternates release benchmarks
 (three samples per revision by default), then compares tactics and starts the
 match with the same release engines. Failed checks and inconsistent benchmark
-results within a revision stop the run. Differences between revisions and
-tactical regressions are reported and allow the match to proceed.
+results within a revision stop the run. The launcher reports differences
+between revisions and tactical regressions, then continues with the match.
 
 `report.json` combines the checks, benchmark samples, tactical summary and
 candidate match statistics. `history` reads these reports in creation order.
 Use `resume` below for an interrupted match. The earlier stages are preserved.
-Inspect the session log for the SPRT decision. Compare runs with the same
-suite, limits and machine.
+Inspect the session log for the decision of the sequential probability ratio
+test (SPRT). Compare runs with the same suite, limits, and machine.
 
 ## Fastchess matches
 
@@ -268,7 +226,7 @@ opening history matters for repetition. The launcher checks the entry
 count, so check custom books for duplicate positions before running.
 
 The [balanced book](bin/balanced-2000.epd) contains 400 positions from
-each ECO group A–E, taken after eight moves from Stockfish's
+each ECO group from A to E, taken after eight moves from Stockfish's
 [8moves_v3.pgn](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/8moves_v3.pgn.zip)
 ([CC0](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/LICENSE)).
 Each consecutive block of five contains one opening from each group before
@@ -398,16 +356,18 @@ clear timing win. [`Attack_table.get`](lib/attack_table.ml) boxes the loaded
 value. Check generated code and allocation counts before extending that design
 to other tables.
 
-On 2026-12-26, these search changes showed no gain. Each was played at
-3+0.03 with one thread against a build that already reduced late quiet moves
-at the root and at PV nodes. The matches were stopped by hand, before the
-SPRT reached a decision, so they do not prove a loss. Retry them once the
+### Search changes that showed no gain
+
+Each change below played the build that already reduces late quiet moves at the
+root and at PV nodes. The matches ran on 2026-12-26 with one thread, at
+3 seconds plus 30 ms per move. We stopped them by hand before the SPRT reached
+a decision, so the results do not prove a loss. Retry these changes once the
 NNUE network is final, because their margins depend on the evaluation.
 
 | Change | Games | Elo (95%) | Ptnml(0-2) |
 | --- | ---: | ---: | --- |
 | Quiescence probes and stores the transposition table | 922 | +7 [-8, +23] | [29, 100, 189, 108, 35] |
-| The same, with an interim NNUE network | 1196 | +1 [-13, +15] | [38, 151, 207, 173, 29] |
+| The same, with an interim NNUE network in both engines | 1196 | +1 [-13, +15] | [38, 151, 207, 173, 29] |
 | Razoring to depth 3, margin 500 + 300 × depth² | 304 | +2 [-28, +33] | [12, 40, 48, 38, 14] |
 | ProbCut from depth 5, margin 230 | 1282 | -1 [-15, +14] | [55, 146, 230, 166, 44] |
 | Two more plies of reduction at expected cut nodes | 1138 | -2 [-17, +13] | [45, 145, 201, 128, 50] |
@@ -416,5 +376,5 @@ NNUE network is final, because their margins depend on the evaluation.
 | Reduce captures that lose material | 1034 | -13 [-29, +3] | [42, 140, 186, 113, 36] |
 | Prune earlier when the evaluation is improving, reduce more when it is not | 152 | -25 [-68, +17] | [10, 16, 30, 15, 5] |
 
-Fourteen games of the cut-node match were lost on time when the machine ran
-out of memory.
+In the cut-node match, 14 games ended in a loss on time when the machine ran out
+of memory.
