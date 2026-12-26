@@ -32,5 +32,12 @@ class ReportTest(unittest.TestCase):
         result = evaluate(rows, model, 1)
         self.assertTrue(result["passed"])
         self.assertEqual(result["groups"]["black"]["integer"], 0)
+        self.assertFalse(evaluate(rows, model, 1, reference=model)["passed"])
+        reference = Mock()
+        reference.predict.return_value = np.zeros(2)
+        self.assertTrue(evaluate(rows, model, 1, reference=reference)["passed"])
+        for row in rows:
+            row["classical_cp"] = row["cp"] / 2
+        self.assertFalse(evaluate(rows, model, 2, reference=reference)["passed"])
         model.predict.return_value = np.zeros(2)
         self.assertFalse(evaluate(rows, model, 1)["passed"])

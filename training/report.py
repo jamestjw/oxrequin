@@ -36,7 +36,7 @@ def interval(games, differences):
     return np.quantile(samples, [0.025, 0.975]).tolist()
 
 
-def evaluate(rows, model, scale):
+def evaluate(rows, model, scale, reference=None):
     if not rows:
         raise ValueError("empty evaluation split")
     fens = [row["fen"] for row in rows]
@@ -50,6 +50,8 @@ def evaluate(rows, model, scale):
     baseline = (probability(classical) - target) ** 2
     calibrated = (probability(scale * classical) - target) ** 2
     integer = (prediction - target) ** 2
+    if reference is not None:
+        previous = (probability(reference.predict(fens)) - target) ** 2
     delta = integer - baseline
     games = np.asarray(games)
     white = np.array([fen.split()[1] == "w" for fen in fens])
@@ -74,23 +76,45 @@ def evaluate(rows, model, scale):
         for name, mask in groups.items()
         if mask.any()
     }
-    return {
+    report = {
         "games": len(set(games)),
         "groups": results,
         "difference": float(delta.mean()),
         "difference_vs_calibrated_95": interval(games, integer - calibrated),
         "passed": results["all"]["difference_95"][1] < 0,
     }
+    if reference is not None:
+        for name, group in results.items():
+            group["reference"] = float(previous[groups[name]].mean())
+        against_reference = interval(games, integer - previous)
+        report["difference_vs_reference_95"] = against_reference
+        report["passed"] = (
+            report["passed"]
+            and report["difference_vs_calibrated_95"][1] < 0
+            and against_reference[1] < 0
+        )
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("data", type=Path)
     parser.add_argument("network", type=Path)
+    parser.add_argument(
+        "--reference",
+        type=Path,
+        help="require gains over this network and calibrated classical too",
+    )
+    parser.add_argument("--validation-only", action="store_true")
     args = parser.parse_args()
     model = load(args.network)
+    reference = load(args.reference) if args.reference else None
     with args.data.open() as stream:
-        rows = list(map(json.loads, stream))
+        rows = [
+            row
+            for row in map(json.loads, stream)
+            if not args.validation_only or row["split"] != "test"
+        ]
     scale = fit_scale(rows)
     report = {
         "report_script_sha256": digest(Path(__file__)),
@@ -98,11 +122,13 @@ def main():
         "data_sha256": digest(args.data),
         "scale_cp": SCALE,
         "classical_multiplier": scale,
-        "validation": evaluate(
-            [r for r in rows if r["split"] == "validation"], model, scale
-        ),
-        "test": evaluate([r for r in rows if r["split"] == "test"], model, scale),
     }
+    if args.reference:
+        report["reference_sha256"] = digest(args.reference)
+    for split in ["validation"] if args.validation_only else ["validation", "test"]:
+        report[split] = evaluate(
+            [r for r in rows if r["split"] == split], model, scale, reference
+        )
     print(json.dumps(report, indent=2, allow_nan=False))
 
 
