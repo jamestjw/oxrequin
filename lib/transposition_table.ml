@@ -24,9 +24,9 @@ type entry =
   ; eval_value : Types.value
   }
 
-(* Hyatt's XOR verification: store (key XOR word, word) as two atomic words.
-   A reader mixing two writes will normally reconstruct a different key and
-   miss. Zero marks an empty payload because a stored entry always has a bound.
+(* Hyatt's XOR verification: store (key XOR word, word) without locking.
+   A reader that sees parts of two writes, even within one word, will normally
+   reconstruct a different key and miss. Zero marks an empty payload because a stored entry always has a bound.
      bits  0-15: move
      bits 16-31: value + 32768
      bits 32-47: static eval + 32768
@@ -52,16 +52,8 @@ let mk ?(megabytes = default_megabytes) () =
   }
 ;;
 
-external load64 : Bytes.t -> int -> (int64[@unboxed]) = "ox_tt_load_bc" "ox_tt_load"
-[@@noalloc]
-
-external store64
-  :  Bytes.t
-  -> int
-  -> (int64[@unboxed])
-  -> unit
-  = "ox_tt_store_bc" "ox_tt_store"
-[@@noalloc]
+let load64 data pos = Bytes.unsafe_get_int64 data pos
+let store64 data pos word = Bytes.unsafe_set_int64 data pos word
 
 let clear { data; _ } = Bytes.fill data ~pos:0 ~len:(Bytes.length data) '\000'
 
