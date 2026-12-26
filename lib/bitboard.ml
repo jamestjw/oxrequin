@@ -62,6 +62,8 @@ module Bitboard : sig
   val more_than_one : t -> bool
   val bb_not_zero : t -> bool
   val bb_is_empty : t -> bool
+  val contains : t -> Types.square -> bool
+  val overlaps : t -> t -> bool
   val rank_bb : Types.rank -> t
   val rank_bb_of_sq : Types.square -> t
   val file_bb : Types.file -> t
@@ -167,6 +169,8 @@ end = struct
   let sq_xor_bb = Fn.flip bb_xor_sq
   let bb_not_zero bb = not @@ UInt64.equal bb UInt64.zero
   let bb_is_empty bb = UInt64.equal bb UInt64.zero
+  let contains bb sq = bb_not_zero (bb_and_sq bb sq)
+  let overlaps bb1 bb2 = bb_not_zero (bb_and bb1 bb2)
 
   (* b & (b - 1) pops the least significant bit, so if the result is not zero
      then there was more than 1 bit in the original bb *)
