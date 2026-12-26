@@ -17,7 +17,9 @@ type entry =
   ; eval_value : Types.value
   }
 
-val mk : unit -> t
+val default_megabytes : int
+val max_megabytes : int
+val mk : ?megabytes:int -> unit -> t
 val clear : t -> unit
 val new_search : t -> unit
 val probe : t -> U64.UInt64.t -> entry option

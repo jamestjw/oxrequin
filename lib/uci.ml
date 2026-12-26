@@ -18,6 +18,7 @@ type t =
   { pos : P.t
   ; max_depth : int
   ; move_overhead : int
+  ; hash_megabytes : int
   ; tt : TT.t
   ; pool : Search_pool.t
   ; running : running option
@@ -27,6 +28,7 @@ let initial_state =
   { pos = P.from_start_pos
   ; max_depth = 5
   ; move_overhead = 30
+  ; hash_megabytes = TT.default_megabytes
   ; tt = TT.mk ()
   ; pool = Search_pool.single
   ; running = None
@@ -181,6 +183,19 @@ let handle_setoption ~send ~line state args =
     (match Int.of_string_opt n with
      | Some n -> { state with move_overhead = Int.clamp_exn n ~min:0 ~max:5000 }
      | None -> state)
+  | [ "name"; name ], [ "value"; n ] when String.Caseless.equal name "Hash" ->
+    (match Int.of_string_opt n with
+     | None -> state
+     | Some n ->
+       let hash_megabytes = Int.clamp_exn n ~min:1 ~max:TT.max_megabytes in
+       if hash_megabytes = state.hash_megabytes
+       then state
+       else (
+         match TT.mk ~megabytes:hash_megabytes () with
+         | tt -> { state with hash_megabytes; tt }
+         | exception Out_of_memory ->
+           send "info string Cannot allocate the hash table, keeping the current one";
+           state))
   | [ "name"; "SyzygyPath" ], _ ->
     let path =
       match value with
@@ -224,14 +239,19 @@ let dispatch ~send state line =
     send "option name Move Overhead type spin default 30 min 0 max 5000";
     send
       (Printf.sprintf "option name Threads type spin default 1 min 1 max %d" max_threads);
-    send "option name Hash type spin default 16 min 1 max 33554432";
+    send
+      (Printf.sprintf
+         "option name Hash type spin default %d min 1 max %d"
+         TT.default_megabytes
+         TT.max_megabytes);
     send ("option name SyzygyPath type string default " ^ syzygy_path);
     send "option name UCI_ShowWDL type check default false";
     send "uciok";
     Some state
   | "ucinewgame" :: _ ->
     let state = finish state in
-    Some { state with pos = P.from_start_pos; tt = TT.mk () }
+    TT.clear state.tt;
+    Some { state with pos = P.from_start_pos }
   | "position" :: args ->
     let state = finish state in
     (match parse_position args with

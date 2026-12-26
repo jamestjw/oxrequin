@@ -38,8 +38,8 @@ step-by-step example of iterative deepening.
 | `wtime`, `btime` | Time left for White and Black. |
 | `winc`, `binc` | Increment per move for White and Black. Each defaults to zero. |
 | `movestogo` | Moves until the next time control. The default is 20. The engine limits the value to 1 through 50. |
-| `movetime` | Time for this move. Takes precedence over the clocks. |
-| `depth` | Optional depth limit in plies. With a clock the engine searches up to its internal limit of 128 plies. Without a time or depth limit it searches 5 plies. |
+| `movetime` | Time for this move. It takes precedence over the clocks. |
+| `depth` | Optional depth limit in plies. With a clock, the engine searches up to its internal limit of 128 plies. Without a time or depth limit, it searches 5 plies. |
 
 `setoption name Move Overhead value N` reserves time for network and GUI
 delays. The default is 30 ms. The engine limits `N` to 0 through 5000 ms.
@@ -59,10 +59,24 @@ The engine always finishes depth 1. After each depth, the engine stops if
 twice the elapsed time reaches the soft limit. At the hard limit, the engine
 stops the current search and returns the best move from the last completed depth.
 
+If the soft limit is below the hard limit, the engine adjusts the soft limit
+after each depth from depth 5:
+
+- It stops sooner when the best move stays the same from depth to depth, or
+  when that move took most of the search effort.
+- It searches longer when the score falls.
+
 ## Hash table
 
-All workers share one hash table. It keeps its entries between `go` commands
-and when `Threads` changes. `ucinewgame` clears it.
+`setoption name Hash value 256` allocates a 256 MB transposition table. The
+default is 24 MB. OxRequin limits the size to 1 through 32768 MB.
+
+The engine allocates the new table before it releases the old one, so leave
+enough free memory for both. If the allocation fails, the engine sends an
+`info string` message and keeps the current table.
+
+All workers share one table. The table keeps its entries between `go` commands
+and when `Threads` changes. `ucinewgame` and a new `Hash` size clear it.
 
 ## SyzygyPath
 

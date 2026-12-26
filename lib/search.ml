@@ -41,6 +41,23 @@ let lmr_reduction remaining_depth move_index =
 
 let history_lmr_bonus history_score = if history_score >= 2000 then 1 else 0
 
+let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
+  let is_late_quiet =
+    remaining_depth >= lmr_depth_threshold
+    && idx >= lmr_move_threshold
+    && (not (P.is_in_check pos))
+    && not (P.is_capture pos move || T.is_promotion move)
+  in
+  if not is_late_quiet
+  then 0
+  else (
+    let history_score = History.get history_tbl move (P.moved_piece_exn pos move) in
+    lmr_reduction remaining_depth idx
+    - history_lmr_bonus history_score
+    - Bool.to_int is_pv
+    |> Int.max 0)
+;;
+
 let lmp_move_threshold = function
   | 2 -> 4
   | _ -> Int.max_value
@@ -272,6 +289,74 @@ let rec qsearch
             (Move_picker.qsearch_checks pos))))
 ;;
 
+(* Mate scores are ply-relative (distance to mate). We normalize when storing
+   so TT entries remain comparable across different search plies, and restore
+   when reading. Distances must use [ply] (real distance from the root, +1
+   per move) and never [curr_ply], which jumps by more than one under
+   NMP/LMR reductions. *)
+let value_to_tt value ply =
+  if value > T.value_mate_in_max_ply
+  then value + ply
+  else if value < T.value_mated_in_max_ply
+  then value - ply
+  else value
+;;
+
+let value_from_tt value ply =
+  if value > T.value_mate_in_max_ply
+  then value - ply
+  else if value < T.value_mated_in_max_ply
+  then value + ply
+  else value
+;;
+
+let tt_cutoff (entry : TT.entry) ~alpha ~beta ~ply =
+  let value = value_from_tt entry.value ply in
+  match entry.bound with
+  | TT.BOUND_EXACT -> Some value
+  | TT.BOUND_LOWER when value >= beta -> Some value
+  | TT.BOUND_UPPER when value <= alpha -> Some value
+  | _ -> None
+;;
+
+(* The search result is more reliable than the eval in tactical positions
+   (e.g. a side that is only material down but getting mated). *)
+let refine_eval eval_value (entry : TT.entry) ~ply =
+  let value = value_from_tt entry.value ply in
+  match entry.bound with
+  | _ when entry.value = T.value_none -> eval_value
+  | TT.BOUND_NONE -> eval_value
+  | TT.BOUND_EXACT -> value
+  | TT.BOUND_LOWER -> Int.max value eval_value
+  | TT.BOUND_UPPER -> Int.min value eval_value
+;;
+
+let score_without_moves pos ply =
+  if P.is_in_check pos then T.mated_in ply else T.value_draw
+;;
+
+let tablebase_score pos ply (wdl : Syzygy.wdl) =
+  let has_move =
+    if P.is_in_check pos
+    then not (List.is_empty (Move_picker.qsearch_evasions pos))
+    else M.has_legal_non_check_move pos
+  in
+  if not has_move
+  then score_without_moves pos ply
+  else (
+    match wdl with
+    | Loss -> -T.value_tb
+    | Draw -> T.value_draw
+    | Win -> T.value_tb)
+;;
+
+type node_progress =
+  { alpha : int
+  ; best_move : T.move option
+  ; idx : int
+  ; quiet_moves : T.move list
+  }
+
 let rec pv_search
           pos
           curr_ply
@@ -290,44 +375,13 @@ let rec pv_search
   stats.nodes <- stats.nodes + 1;
   if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
-  (* Mate scores are ply-relative (distance to mate). We normalize when storing
-     so TT entries remain comparable across different search plies, and restore
-     when reading. Distances must use [ply] (real distance from the root, +1
-     per move) and never [curr_ply], which jumps by more than one under
-     NMP/LMR reductions. *)
-  let value_to_tt value ply =
-    if value > T.value_mate_in_max_ply
-    then value + ply
-    else if value < T.value_mated_in_max_ply
-    then value - ply
-    else value
-  in
-  let value_from_tt value ply =
-    if value > T.value_mate_in_max_ply
-    then value - ply
-    else if value < T.value_mated_in_max_ply
-    then value + ply
-    else value
-  in
   let is_draw = P.is_draw pos ply in
   let at_ply_limit = ply >= T.max_ply || curr_ply >= T.max_ply in
   let wdl = if is_draw || at_ply_limit then None else Syzygy.probe pos in
   match wdl with
   | Some wdl ->
     stats.tbhits <- stats.tbhits + 1;
-    let in_check = P.is_in_check pos in
-    let has_move =
-      if in_check
-      then not (List.is_empty (Move_picker.qsearch_evasions pos))
-      else M.has_legal_non_check_move pos
-    in
-    if not has_move
-    then if in_check then T.mated_in ply else T.value_draw
-    else (
-      match wdl with
-      | Loss -> -T.value_tb
-      | Draw -> T.value_draw
-      | Win -> T.value_tb)
+    tablebase_score pos ply wdl
   | None when is_draw -> T.value_draw
   | None when at_ply_limit -> static_eval stats pos is_white
   | None ->
@@ -352,23 +406,11 @@ let rec pv_search
     (* All consumers of the static eval (NMP, RFP, TT eval slot) are gated on
        not being in check, so don't pay for an eval here when in check. *)
     let eval_value = if is_in_check then T.value_none else get_eval_value tt_entry in
-    (* For the pruning gates (RFP, NMP), refine the static eval with the TT
-       value when its bound supports the direction: the search result is more
-       reliable than the eval in tactical positions (e.g. a side that is only
-       material down but getting mated). The raw [eval_value] is what gets
-       stored in the TT eval slot, never this corrected value. *)
+    (* Only the pruning gates (RFP, NMP) use the refined value. The raw
+       [eval_value] is what gets stored in the TT eval slot. *)
     let pruning_eval =
       match tt_entry with
-      | Some entry
-        when (not is_in_check)
-             && entry.value <> T.value_none
-             && not (TT.equal_bound entry.bound TT.BOUND_NONE) ->
-        let tt_value = value_from_tt entry.value ply in
-        (match entry.bound with
-         | TT.BOUND_EXACT -> tt_value
-         | TT.BOUND_LOWER when tt_value > eval_value -> tt_value
-         | TT.BOUND_UPPER when tt_value < eval_value -> tt_value
-         | _ -> eval_value)
+      | Some entry when not is_in_check -> refine_eval eval_value entry ~ply
       | _ -> eval_value
     in
     let has_non_pawn_material =
@@ -426,84 +468,74 @@ let rec pv_search
           ~is_pv
           ~history_tbl
     in
-    let search move alpha beta ~is_null_window ~is_pv =
-      search_with_ply move alpha beta 0 ~is_null_window ~is_pv
+    let[@inline] search_late_move move ~idx ~alpha ~beta =
+      let search_null_window extra_ply =
+        search_with_ply move alpha (alpha + 1) extra_ply ~is_null_window:true ~is_pv:false
+      in
+      let reduction =
+        late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx
+      in
+      let score =
+        if reduction = 0
+        then search_null_window 0
+        else (
+          stats.lmr_attempts <- stats.lmr_attempts + 1;
+          let reduced_score = search_null_window reduction in
+          if reduced_score > alpha
+          then (
+            stats.lmr_reruns <- stats.lmr_reruns + 1;
+            search_null_window 0)
+          else reduced_score)
+      in
+      if score > alpha && beta - alpha > 1
+      then search_with_ply move alpha beta 0 ~is_null_window:false ~is_pv:false
+      else score
     in
-    let do_move (alpha, best_move, idx, quiet_moves) stage move =
+    (* Skip very late quiet moves in shallow non-PV null-window nodes
+       because they are unlikely to raise alpha. *)
+    let may_skip_late_quiets =
+      is_null_window && (not is_pv) && (not is_in_check) && remaining_depth = 2
+    in
+    let may_skip_losing_moves =
+      (not is_in_check)
+      && remaining_depth <= see_pruning_max_depth
+      && has_non_pawn_material
+    in
+    let loses_material stage move ~is_quiet =
+      (match stage with
+       | Move_picker.Killers | Quiets | Bad_captures -> true
+       | Hash | Evasions | Good_captures -> false)
+      && (not (P.see_ge pos move (see_threshold ~is_quiet remaining_depth)))
+      && not
+           (P.gives_check pos move
+            && P.see_ge pos move (see_check_threshold remaining_depth))
+    in
+    let store_in_tt move value bound =
+      TT.store
+        tt
+        ~key:(P.key pos)
+        ~m:move
+        ~depth:remaining_depth
+        ~eval_value
+        ~value:(value_to_tt value ply)
+        ~bound
+    in
+    let do_move ({ alpha; best_move; idx; quiet_moves } as progress) stage move =
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
-      let can_lmp =
-        (* Skip very late quiet moves in shallow non-PV null-window nodes
-         because they are unlikely to raise alpha. *)
-        is_null_window
-        && (not is_pv)
-        && (not is_in_check)
-        && is_quiet
-        && remaining_depth = 2
-        && idx >= lmp_move_threshold remaining_depth
+      let can_skip =
+        (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
+        || (may_skip_losing_moves
+            && idx > 0
+            && alpha > T.value_tb_loss_in_max_ply
+            && loses_material stage move ~is_quiet)
       in
-      let loses_material () =
-        idx > 0
-        && (not is_in_check)
-        && remaining_depth <= see_pruning_max_depth
-        && alpha > T.value_tb_loss_in_max_ply
-        && has_non_pawn_material
-        && (match stage with
-            | Move_picker.Killers | Quiets | Bad_captures -> true
-            | Hash | Evasions | Good_captures -> false)
-        && not (P.see_ge pos move (see_threshold ~is_quiet remaining_depth))
-        && not
-             (P.gives_check pos move
-              && P.see_ge pos move (see_check_threshold remaining_depth))
-      in
-      if can_lmp || loses_material ()
-      then Continue_or_stop.Continue (alpha, best_move, idx + 1, quiet_moves)
+      if can_skip
+      then Continue_or_stop.Continue { progress with idx = idx + 1 }
       else (
         let score =
           if idx = 0
-          then search move alpha beta ~is_null_window:false ~is_pv
-          else (
-            (* Search with null window, i.e. with [alpha , alpha + 1] *)
-            (* Since this isn't the first move, by definition it isn't in the PV *)
-            let can_lmr =
-              (not is_pv)
-              && (not is_in_check)
-              && remaining_depth >= lmr_depth_threshold
-              && idx >= lmr_move_threshold
-              && is_quiet
-            in
-            let score =
-              if can_lmr
-              then (
-                stats.lmr_attempts <- stats.lmr_attempts + 1;
-                let history_score =
-                  History.get history_tbl move (P.moved_piece_exn pos move)
-                in
-                let reduction =
-                  Int.max
-                    0
-                    (lmr_reduction remaining_depth idx - history_lmr_bonus history_score)
-                in
-                let reduced_score =
-                  search_with_ply
-                    move
-                    alpha
-                    (alpha + 1)
-                    reduction
-                    ~is_null_window:true
-                    ~is_pv:false
-                in
-                if reduced_score > alpha
-                then (
-                  stats.lmr_reruns <- stats.lmr_reruns + 1;
-                  search move alpha (alpha + 1) ~is_null_window:true ~is_pv:false)
-                else reduced_score)
-              else search move alpha (alpha + 1) ~is_null_window:true ~is_pv:false
-            in
-            if score > alpha && beta - alpha > 1
-            then
-              (* re-search with full window *)
-              search move alpha beta ~is_null_window:false ~is_pv:false
-            else score)
+          then search_with_ply move alpha beta 0 ~is_null_window:false ~is_pv
+          else search_late_move move ~idx ~alpha ~beta
         in
         if score >= beta
         then (
@@ -522,43 +554,28 @@ let rec pv_search
                 quiet_move
                 remaining_depth
                 (P.moved_piece_exn pos quiet_move)));
-          TT.store
-            tt
-            ~key:(P.key pos)
-            ~m:move
-            ~depth:remaining_depth
-            ~eval_value
-            ~value:(value_to_tt score ply)
-            ~bound:TT.BOUND_LOWER;
+          store_in_tt move score TT.BOUND_LOWER;
           Continue_or_stop.Stop beta)
-        else if score > alpha
-        then
+        else
           Continue_or_stop.Continue
-            ( score
-            , Some move
-            , idx + 1
-            , if is_quiet then move :: quiet_moves else quiet_moves )
-        else if not is_quiet
-        then Continue_or_stop.Continue (alpha, best_move, idx + 1, quiet_moves)
-        else Continue_or_stop.Continue (alpha, best_move, idx + 1, move :: quiet_moves))
+            { alpha = Int.max alpha score
+            ; best_move = (if score > alpha then Some move else best_move)
+            ; idx = idx + 1
+            ; quiet_moves = (if is_quiet then move :: quiet_moves else quiet_moves)
+            })
     in
-    let process_tt_entry depth (tt_entry : TT.entry option) =
-      match tt_entry with
-      | Some tt_entry ->
-        stats.tt_hits <- stats.tt_hits + 1;
-        let tt_value = value_from_tt tt_entry.value ply in
-        (* No TT cutoffs at PV nodes: a truncated PV node returns a score the
-           parent treats as exact while the line below it is lost. *)
-        (match (not is_pv) && tt_entry.depth >= depth, tt_entry.bound with
-         | true, TT.BOUND_EXACT -> Some tt_value
-         | true, TT.BOUND_LOWER when tt_value >= beta -> Some tt_value
-         | true, TT.BOUND_UPPER when tt_value <= alpha -> Some tt_value
-         | _ -> None)
-      | None -> None
-    in
-    (* The TT cutoff applies at every depth: entries are stored with depth >= 1,
+    if Option.is_some tt_entry then stats.tt_hits <- stats.tt_hits + 1;
+    (* No TT cutoffs at PV nodes: a truncated PV node returns a score the
+       parent treats as exact while the line below it is lost.
+       The TT cutoff applies at every depth: entries are stored with depth >= 1,
        so a hit always satisfies the depth condition of a qsearch-bound node. *)
-    match process_tt_entry remaining_depth tt_entry with
+    let cutoff =
+      match tt_entry with
+      | Some entry when (not is_pv) && entry.depth >= remaining_depth ->
+        tt_cutoff entry ~alpha ~beta ~ply
+      | _ -> None
+    in
+    match cutoff with
     | Some score -> score
     | None ->
       if remaining_depth <= 0
@@ -588,31 +605,15 @@ let rec pv_search
             Option.bind tt_entry ~f:(fun entry ->
               if valid_tt_move pos entry.move then Some entry.move else None)
           in
-          let finish (score, best_move, count, _) =
+          let finish { alpha = score; best_move; idx = count; _ } =
             if count = 0
-            then if is_in_check then -(T.value_mate - ply) else T.value_draw
+            then score_without_moves pos ply
             else (
-              (match best_move, is_null_window with
-               | Some m, false ->
-                 TT.store
-                   tt
-                   ~key:(P.key pos)
-                   ~m
-                   ~depth:remaining_depth
-                   ~eval_value
-                   ~value:(value_to_tt score ply)
-                   ~bound:TT.BOUND_EXACT
-               | None, _ ->
-                 (* It's fine to set an upper bound even if we are doing a null move search *)
-                 TT.store
-                   tt
-                   ~key:(P.key pos)
-                   ~m:T.none_move
-                   ~depth:remaining_depth
-                   ~eval_value
-                   ~value:(value_to_tt score ply)
-                   ~bound:TT.BOUND_UPPER
-               | _ -> ());
+              (match best_move with
+               | Some move when not is_null_window ->
+                 store_in_tt move score TT.BOUND_EXACT
+               | Some _ -> ()
+               | None -> store_in_tt T.none_move score TT.BOUND_UPPER);
               score)
           in
           Move_picker.fold_until
@@ -620,7 +621,7 @@ let rec pv_search
             ~history_tbl
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
-            ~init:(alpha, None, 0, [])
+            ~init:{ alpha; best_move = None; idx = 0; quiet_moves = [] }
             ~f:do_move
             ~finish)
 ;;
@@ -692,10 +693,10 @@ type root_result =
 
 let search_root worker ~depth ~alpha ~beta moves =
   let { search; stats; killers; history_tbl; _ } = worker in
-  let search_move move ~alpha ~beta ~is_pv =
+  let search_move ?(reduction = 0) move ~alpha ~beta ~is_pv =
     -pv_search
        (P.do_move' search.root move)
-       0
+       reduction
        (depth - 1)
        (-beta)
        (-alpha)
@@ -713,7 +714,7 @@ let search_root worker ~depth ~alpha ~beta moves =
   let first_move = List.hd_exn moves in
   let first_score = search_move first_move ~alpha ~beta ~is_pv:true in
   let first_nodes = nodes () - start_nodes in
-  let rec search_remaining best_move best_score best_nodes scored = function
+  let rec search_remaining idx best_move best_score best_nodes scored = function
     | [] ->
       let total_nodes = Int.max 1 (nodes () - start_nodes) in
       { best_move
@@ -724,7 +725,24 @@ let search_root worker ~depth ~alpha ~beta moves =
     | move :: rest ->
       let alpha = best_score in
       let move_start = nodes () in
-      let probe = search_move move ~alpha ~beta:(alpha + 1) ~is_pv:false in
+      let reduction =
+        if alpha > T.value_mate_in_max_ply
+        then 0
+        else
+          late_move_reduction
+            ~history_tbl
+            ~is_pv:true
+            search.root
+            move
+            ~remaining_depth:depth
+            ~idx
+      in
+      let probe = search_move ~reduction move ~alpha ~beta:(alpha + 1) ~is_pv:false in
+      let probe =
+        if reduction > 0 && probe > alpha
+        then search_move move ~alpha ~beta:(alpha + 1) ~is_pv:false
+        else probe
+      in
       let score =
         (* Fail-hard probes can return alpha for a worse move. Only a strict
            improvement warrants a wider search. *)
@@ -734,10 +752,11 @@ let search_root worker ~depth ~alpha ~beta moves =
       in
       let scored = (move, score) :: scored in
       if score > best_score
-      then search_remaining move score (nodes () - move_start) scored rest
-      else search_remaining best_move best_score best_nodes scored rest
+      then search_remaining (idx + 1) move score (nodes () - move_start) scored rest
+      else search_remaining (idx + 1) best_move best_score best_nodes scored rest
   in
   search_remaining
+    1
     first_move
     first_score
     first_nodes

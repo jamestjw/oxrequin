@@ -85,6 +85,35 @@ let%test_unit "UCI changes the pool size between searches and keeps it across ga
     [ "bestmove h1g2"; "bestmove 0000" ]
 ;;
 
+let%test_unit "Hash sets the table size and keeps it across games" =
+  let module TT = Transposition_table in
+  let command state line = Uci.handle_line ~send:ignore state line |> Option.value_exn in
+  let keys =
+    List.init 200_000 ~f:(fun i -> Int64.of_int (i * 0x9E3779B1 land 0xFFFFFFFF))
+  in
+  let survivors (state : Uci.t) =
+    List.iter keys ~f:(fun key ->
+      TT.store
+        state.tt
+        ~key
+        ~m:Types.Types.none_move
+        ~depth:1
+        ~bound:TT.BOUND_EXACT
+        ~value:0
+        ~eval_value:0);
+    List.count keys ~f:(fun key -> Option.is_some (TT.probe state.tt key))
+  in
+  let small = command Uci.initial_state "setoption name Hash value 1" in
+  assert (survivors small <= 1024 * 1024 / 16);
+  let cleared = command small "ucinewgame" in
+  assert (Option.is_none (TT.probe cleared.tt (List.last_exn keys)));
+  assert (survivors cleared <= 1024 * 1024 / 16);
+  let large = command small "setoption name hash value 64" in
+  assert (survivors large > 190_000);
+  assert (phys_equal (command large "setoption name Hash value bad").tt large.tt);
+  assert (phys_equal (command large "setoption name Hash value 64").tt large.tt)
+;;
+
 let%test_unit "stop drains the active search before accepting the next position" =
   let moves = ref [] in
   let ready = ref false in
