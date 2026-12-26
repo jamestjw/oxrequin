@@ -47,6 +47,22 @@ class LabelTest(unittest.TestCase):
         self.assertEqual(material_gap(board), 2)
         self.assertEqual(material_gap(board.mirror()), 2)
 
+    def test_extra_end_plies_only_in_training_games(self):
+        moves = (
+            "1. a3 a6 2. b3 b6 3. c3 c6 4. d3 d6 5. e3 e6 6. f3 f6 7. g3 g6 8. h3 h6 "
+            "9. a4 a5 10. b4 b5 11. c4 c5 12. d4 d5 13. e4 e5 14. f4 f5 15. g4 g5 16. h4 h5 *"
+        )
+        for game_id, subset in [("0", "train"), ("18", "validation"), ("20", "test")]:
+            game = f'[Site "https://lichess.org/{game_id}"]\n\n{moves}\n\n'
+            rows = list(candidates(io.StringIO(game), 126, balanced=True))
+            self.assertEqual({r["split"] for r in rows}, {subset})
+            plies = {chess.Board(r["fen"]).ply() for r in rows}
+            if subset == "train":
+                self.assertTrue(set(range(24, 32)) <= plies)
+                self.assertGreaterEqual(len(plies), 12)
+            else:
+                self.assertEqual(len(plies), 8)
+
     def test_keep_side_to_move_cp_and_reject_bounds_mates_and_tactics(self):
         board = chess.Board("4k3/8/8/8/4p3/3P4/8/4K3 b - - 0 1")
         engine = Mock()

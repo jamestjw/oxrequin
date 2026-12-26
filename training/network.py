@@ -47,18 +47,27 @@ def export(path, weights, bias, output, offset, *, squared=False):
     width = len(bias)
     if (
         width not in WIDTHS
+        or np.shape(bias) != (width,)
         or np.shape(weights) != (INPUTS, width)
         or np.size(output) != 2 * width
         or np.size(offset) != 1
     ):
         raise ValueError("wrong NNUE dimensions")
     scale = FT
-    while True:
-        rows = quantize(weights, scale, "<i2")
-        hidden = quantize(bias, scale, "<i2")
+    while scale:
+        try:
+            rows = quantize(weights, scale, "<i2")
+            hidden = quantize(bias, scale, "<i2")
+        except ValueError:
+            if not squared:
+                raise
+            scale //= 2
+            continue
         if not squared or accumulator_bound(rows, hidden) <= 32767:
             break
         scale //= 2
+    else:
+        raise ValueError("no safe accumulator scale")
     data = (
         HEADER.pack(SCRELU if squared else CRELU, INPUTS, width, scale, OUT, SCALE)
         + rows.tobytes()
@@ -111,6 +120,8 @@ def load(path):
         raise ValueError("wrong NNUE format or size")
     values = np.frombuffer(data, "<i2", offset=HEADER.size, count=(INPUTS + 3) * width)
     rows = values.reshape(INPUTS + 3, width)
+    if magic == SCRELU and accumulator_bound(rows[:INPUTS], rows[INPUTS]) > 32767:
+        raise ValueError("unsafe SCReLU accumulator range")
     return Network(
         weights=rows[:INPUTS],
         bias=rows[INPUTS],

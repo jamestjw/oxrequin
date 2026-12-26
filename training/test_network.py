@@ -94,6 +94,23 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(accumulator_bound(net.weights, net.bias), 9 * 2048)
         self.assertEqual(net.predict([chess.STARTING_FEN])[0], 100)
 
+    def test_large_screlu_weight_reduces_scale_or_fails(self):
+        weights = np.zeros((INPUTS, WIDTH))
+        weights[0, 0] = 4
+        args = weights, np.zeros(WIDTH), np.zeros(2 * WIDTH), [0]
+        export(self.path, *args, squared=True)
+        self.assertEqual(load(self.path).scale, 4096)
+        weights[0, 0] = 32768
+        with self.assertRaisesRegex(ValueError, "no safe accumulator scale"):
+            export(self.path, *args, squared=True)
+
+    def test_reject_unsafe_screlu_file(self):
+        weights = np.full((INPUTS, WIDTH), 0.25)
+        export(self.path, weights, np.zeros(WIDTH), np.zeros(2 * WIDTH), [0])
+        self.path.write_bytes(b"OXNNUE02" + self.path.read_bytes()[8:])
+        with self.assertRaisesRegex(ValueError, "unsafe SCReLU"):
+            load(self.path)
+
     def test_invalid_files_and_unrepresentable_weights_fail(self):
         for value in [4.0, np.nan]:
             with self.assertRaises(ValueError):
