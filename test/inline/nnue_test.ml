@@ -38,7 +38,7 @@ let%test_unit "SCReLU matches Python integer predictions for both turns" =
             let fen = "4k3/8/8/8/8/8/8/R3K3 " ^ turn ^ " - - 0 1" in
             let s = Nnue.create net (Result.get_ok (P.from_fen fen)) in
             Nnue.For_testing.verify s 0;
-            assert (Nnue.For_testing.centipawns s 0 = expected);
+            assert (Nnue.centipawns s 0 = expected);
             let value = ((expected * T.pawn_value) - 50) / 100 in
             assert (Nnue.evaluate s 0 = if turn = "w" then value else -value))
          [ "w", white; "b", black ])
@@ -58,6 +58,35 @@ let%test_unit "reject malformed or unsafe networks" =
     [ 0, 0l; 8, 767l; 12, 0l; 16, 0l; 16, 1023l; 20, 4095l; 24, 0l ];
   Bytes.set_int16_le data 28 (-32768);
   bad data
+;;
+
+let%test_unit "a capture switches output buckets without refreshing the hidden layer" =
+  let width = 128 in
+  let data = Bytes.make (28 + (2 * 785 * width) + 32) '\000' in
+  Bytes.blit (fixture width) 0 data 0 28;
+  Bytes.set data 7 '3';
+  Bytes.set_int16_le data (28 + (2 * 768 * width)) 512;
+  for bucket = 0 to 7 do
+    let row = 769 + (2 * bucket) in
+    Bytes.set_int16_le data (28 + (2 * row * width)) (bucket * 1024);
+    Bytes.set_int32_le
+      data
+      (28 + (2 * 785 * width) + (4 * bucket))
+      (Int32.of_int ((bucket - 4) * 262144))
+  done;
+  let net = with_file data (fun path -> Result.get_ok (Nnue.load path)) in
+  let pos = P.from_fen "r3k3/5ppp/8/8/8/8/5PPP/R3K3 w - - 0 1" |> Result.get_ok in
+  let stack = Nnue.create net pos in
+  let check ply expected =
+    Nnue.For_testing.verify stack ply;
+    assert (Nnue.centipawns stack ply = expected)
+  in
+  check 0 (-25);
+  Nnue.enter stack 1 (Uci.play_moves pos [ "a1a8" ] |> Result.get_ok);
+  check 1 (-50);
+  Nnue.enter stack 1 (Uci.play_moves pos [ "a1a2" ] |> Result.get_ok);
+  check 1 (-25);
+  assert (Nnue.centipawns (Nnue.create net P.from_start_pos) 0 = 125)
 ;;
 
 let%test_unit "lazy sums match full refresh across skipped plies and siblings" =

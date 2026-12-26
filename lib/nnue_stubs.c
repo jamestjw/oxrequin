@@ -29,10 +29,10 @@ CAMLprim NNUE_KERNEL value ox_nnue_edit(value stack, value start, value weights,
 }
 
 CAMLprim NNUE_KERNEL value ox_nnue_dot(value stack, value start, value weights,
-                                      value row, value limit) {
+                                      value limit) {
     const int16_t *x = (const int16_t *)Caml_ba_data_val(stack) + Long_val(start);
-    const int16_t *w = (const int16_t *)Caml_ba_data_val(weights) + Long_val(row);
-    int n = Caml_ba_array_val(weights)->dim[0] / 771;
+    const int16_t *w = Caml_ba_data_val(weights);
+    int n = Caml_ba_array_val(weights)->dim[0];
     int scale = Long_val(limit);
     int64_t total = 0;
     for (int i = 0; i < n; i++) {

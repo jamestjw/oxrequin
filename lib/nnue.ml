@@ -5,22 +5,34 @@ module B = Bitboard.Bitboard
 
 type buffer = (int, int16_signed_elt, c_layout) Array1.t
 
+type output =
+  { us : buffer
+  ; them : buffer
+  ; offset : int
+  }
+
 type t =
   { width : int
   ; scale : int
   ; weights : buffer
-  ; offset : int
+  ; outputs : output array
   ; fingerprint : string
   }
 
 let fingerprint net = net.fingerprint
 let allocate n = Array1.create int16_signed c_layout n
-let size width = 32 + (2 * 771 * width)
+let rows buckets = 769 + (2 * buckets)
+let size width buckets = 28 + (2 * rows buckets * width) + (4 * buckets)
 
 let decode bytes =
   let int32 i = Int32.to_int (String.get_int32_le bytes i) in
-  if String.length bytes < 32 || String.sub bytes 0 8 <> "OXNNUE02"
-  then invalid_arg "expected an OXNNUE02 network";
+  if String.length bytes < 32 then invalid_arg "truncated NNUE header";
+  let buckets =
+    match String.sub bytes 0 8 with
+    | "OXNNUE02" -> 1
+    | "OXNNUE03" -> 8
+    | _ -> invalid_arg "unsupported NNUE version"
+  in
   let width = int32 12
   and scale = int32 16 in
   if
@@ -31,9 +43,9 @@ let decode bytes =
     || scale land (scale - 1) <> 0
     || int32 20 <> 4096
     || int32 24 <> 200
-    || String.length bytes <> size width
+    || String.length bytes <> size width buckets
   then invalid_arg "unsupported NNUE dimensions, scales or file size";
-  let weights = allocate (771 * width) in
+  let weights = allocate (rows buckets * width) in
   for i = 0 to Array1.dim weights - 1 do
     weights.{i} <- String.get_int16_le bytes (28 + (2 * i))
   done;
@@ -46,10 +58,18 @@ let decode bytes =
     done;
     if !bound > 32767 then invalid_arg "unsafe NNUE accumulator range"
   done;
+  let outputs =
+    Array.init buckets (fun i ->
+      let start = (769 + (2 * i)) * width in
+      { us = Array1.sub weights start width
+      ; them = Array1.sub weights (start + width) width
+      ; offset = int32 (28 + (2 * Array1.dim weights) + (4 * i))
+      })
+  in
   { width
   ; scale
   ; weights
-  ; offset = int32 (size width - 4)
+  ; outputs
   ; fingerprint = Digest.BLAKE256.to_hex (Digest.BLAKE256.string bytes)
   }
 ;;
@@ -58,7 +78,7 @@ let load path =
   try
     In_channel.with_open_bin path (fun file ->
       let length = In_channel.length file in
-      if length > Int64.of_int (size 512) then invalid_arg "oversized network";
+      if length > Int64.of_int (size 512 8) then invalid_arg "oversized network";
       match In_channel.really_input_string file (Int64.to_int length) with
       | None -> Error "truncated network"
       | Some bytes -> Ok (decode bytes))
@@ -71,7 +91,7 @@ external copy : buffer -> int -> int -> unit = "ox_nnue_copy" [@@noalloc]
 external edit_row : buffer -> int -> buffer -> int -> int -> unit = "ox_nnue_edit"
 [@@noalloc]
 
-external dot : buffer -> int -> buffer -> int -> int -> int = "ox_nnue_dot" [@@noalloc]
+external dot : buffer -> int -> buffer -> int -> int = "ox_nnue_dot" [@@noalloc]
 
 type stack =
   { net : t
@@ -142,9 +162,19 @@ let to_cp scale total =
   if total < 0 then -cp else cp
 ;;
 
+let output net pos =
+  if Array.length net.outputs = 1
+  then net.outputs.(0)
+  else (
+    let pieces = B.popcount (P.pieces pos) in
+    net.outputs.(max 0 ((pieces - 6) * 8 / 27)))
+;;
+
 let centipawns stack ply =
-  let { width; weights; scale; offset; _ } = stack.net in
-  let white = P.is_white_to_move stack.positions.(ply) in
+  let { width; scale; _ } = stack.net in
+  let pos = stack.positions.(ply) in
+  let white = P.is_white_to_move pos in
+  let head = output stack.net pos in
   for i = stack.ready + 1 to ply do
     update stack i
   done;
@@ -154,9 +184,9 @@ let centipawns stack ply =
   let them = if white then base + width else base in
   to_cp
     scale
-    ((offset * scale)
-     + dot stack.acc us weights (769 * width) scale
-     + dot stack.acc them weights (770 * width) scale)
+    ((head.offset * scale)
+     + dot stack.acc us head.us scale
+     + dot stack.acc them head.them scale)
 ;;
 
 let evaluate stack ply =
@@ -168,13 +198,12 @@ let evaluate stack ply =
 ;;
 
 module For_testing = struct
-  let centipawns = centipawns
-
   let verify stack ply =
     let cp = centipawns stack ply in
-    let { width; weights; scale; offset; _ } = stack.net in
+    let { width; weights; scale; _ } = stack.net in
     let pos = stack.positions.(ply) in
-    let total = ref (offset * scale) in
+    let head = output stack.net pos in
+    let total = ref (head.offset * scale) in
     for i = 0 to (2 * width) - 1 do
       let j = i mod width in
       let sum = ref weights.{(768 * width) + j} in
@@ -192,8 +221,8 @@ module For_testing = struct
         T.all_squares;
       if !sum <> stack.acc.{(ply * 2 * width) + i} then failwith "NNUE sum mismatch";
       let a = min scale (max 0 !sum) in
-      let index = if P.is_white_to_move pos then i else (i + width) mod (2 * width) in
-      total := !total + (a * a * weights.{(769 * width) + index})
+      let row = if P.is_white_to_move pos = (i < width) then head.us else head.them in
+      total := !total + (a * a * row.{j})
     done;
     if cp <> to_cp scale !total then failwith "NNUE score mismatch"
   ;;
