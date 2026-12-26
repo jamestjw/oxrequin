@@ -1,0 +1,89 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import chess
+import numpy as np
+import torch
+from network import (
+    FT,
+    INPUTS,
+    OUT,
+    SCALE,
+    WIDTH,
+    centipawns,
+    export,
+    features,
+    load,
+    reverse,
+)
+from train import Model, encode, loss
+
+
+class NetworkTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "test.nnue"
+
+    def test_a1_and_black_perspective(self):
+        board = chess.Board("4k3/8/8/8/8/8/8/R3K3 w - - 0 1")
+        ids = sorted(features(board.fen()))
+        self.assertEqual(ids, [3 * 64, 5 * 64 + 4, 11 * 64 + 60])
+        self.assertEqual(sorted(features(board.mirror().fen())), ids)
+        board.turn = chess.BLACK
+        self.assertEqual(sorted(reverse(np.array(ids))), sorted(features(board.fen())))
+        self.assertIn(9 * 64 + 56, features(board.fen()))
+
+    def test_export_clips_after_summing_and_uses_both_perspectives(self):
+        weights = np.zeros((INPUTS, WIDTH))
+        weights[3 * 64, 0] = 2
+        weights[5 * 64 + 4, 0] = -0.5
+        output = np.zeros(2 * WIDTH)
+        output[0], output[WIDTH] = 1, -1
+        export(self.path, weights, np.zeros(WIDTH), output, [0.25])
+        fens = [f"4k3/8/8/8/8/8/8/R3K3 {turn} - - 0 1" for turn in "wb"]
+        self.assertEqual(load(self.path).predict(fens).tolist(), [250, -150])
+
+    def test_symmetric_rounding_and_wide_output(self):
+        raw = np.array([-FT * OUT, -1, 0, 1, FT * OUT], dtype=np.int64)
+        self.assertEqual(centipawns(raw).tolist(), [-SCALE, 0, 0, 0, SCALE])
+        half = FT * OUT // 16
+        self.assertEqual(centipawns(np.array([-half, half])).tolist(), [-13, 13])
+        export(
+            self.path,
+            np.zeros((INPUTS, WIDTH)),
+            np.ones(WIDTH),
+            np.full(2 * WIDTH, 4),
+            [0],
+        )
+        self.assertEqual(load(self.path).predict([chess.STARTING_FEN])[0], 204800)
+
+    def test_invalid_files_and_unrepresentable_weights_fail(self):
+        for value in [4.0, np.nan]:
+            with self.assertRaises(ValueError):
+                export(self.path, [value], [0], [0], [0])
+        self.path.write_bytes(b"OXNNUE01")
+        with self.assertRaises(ValueError):
+            load(self.path)
+
+    def test_tiny_batch_overfits_and_survives_quantization(self):
+        torch.set_num_threads(1)
+        torch.manual_seed(126)
+        board = chess.Board()
+        rows = []
+        for move, cp in zip(
+            ["e2e4", "e7e5", "g1f3", "b8c6"], [100, -35, -125, 65], strict=True
+        ):
+            board.push_uci(move)
+            rows.append({"fen": board.fen(), "cp": cp})
+        x, y = encode(rows)
+        model = Model()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=0.002)
+        for _ in range(150):
+            optimizer.zero_grad()
+            loss(model, x, y).backward()
+            optimizer.step()
+        model.save(self.path)
+        cp = load(self.path).predict([row["fen"] for row in rows])
+        np.testing.assert_allclose(cp, [row["cp"] for row in rows], atol=2)
