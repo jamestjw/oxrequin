@@ -171,7 +171,7 @@ let%test_unit "qsearch mobility check agrees with legal move generation" =
       "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
     ; "7k/5Qn1/5BK1/8/8/8/8/8 b - - 0 1"
     ; (* A pinned pawn can still push along the pin line. *)
-      "7k/5Q1p/6K1/8/8/8/8/7R b - - 0 1"
+      "7k/5Q2/6Kp/8/8/8/8/7R b - - 0 1"
     ; "4k3/P7/8/8/8/8/8/4K3 w - - 0 1"
     ]
     ~f:(fun fen ->

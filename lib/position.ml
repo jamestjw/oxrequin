@@ -805,25 +805,27 @@ module Position = struct
       Types.equal_rank Types.RANK_6 (Types.relative_rank_of_sq side_to_move sq))
   ;;
 
+  (* The search relies on both rules. A king that can be captured would leave the
+     board, and a pawn on the last rank would step off it. *)
+  let is_playable ({ side_to_move; _ } as pos) =
+    let their_king_sq =
+      square_of_pt_and_colour pos Types.KING (Types.other_colour side_to_move)
+    in
+    (not (is_attacked pos their_king_sq ~occupied:(pieces pos) ~by:side_to_move))
+    && not (BB.overlaps (pieces_of_pt pos Types.PAWN) (BB.bb_or BB.rank_1 BB.rank_8))
+  ;;
+
   (* Performs some consistency checks for the position object
      and raise an assert if something wrong is detected.
      This is meant to be helpful when debugging. *)
-  let assert_consistent ({ side_to_move; board; castling_rights_mask = masks; _ } as pos) =
+  let assert_consistent ({ board; castling_rights_mask = masks; _ } as pos) =
     let white = pieces_of_colour pos Types.WHITE in
     let black = pieces_of_colour pos Types.BLACK in
-    let them = Types.other_colour side_to_move in
     assert (pos_is_ok pos);
+    assert (is_playable pos);
     assert (count_by_piece pos Types.W_KING = 1 && count_by_piece pos Types.B_KING = 1);
     assert (count_by_piece pos Types.W_PAWN <= 8 && count_by_piece pos Types.B_PAWN <= 8);
     assert (BB.popcount white <= 16 && BB.popcount black <= 16);
-    assert (
-      not
-        (is_attacked
-           pos
-           (square_of_pt_and_colour pos Types.KING them)
-           ~occupied:(pieces pos)
-           ~by:side_to_move));
-    assert (not (BB.overlaps (pieces_of_pt pos Types.PAWN) (BB.bb_or BB.rank_1 BB.rank_8)));
     assert (not (BB.overlaps white black));
     assert (BB.equal (BB.bb_or white black) (pieces pos));
     assert (
@@ -1402,10 +1404,16 @@ module Position = struct
       | 'K' -> List.find (List.rev back_rank) ~f:is_rook
       | 'Q' -> List.find back_rank ~f:is_rook
       | 'A' .. 'H' as file ->
-        Some (List.nth_exn back_rank (Char.to_int file - Char.to_int 'A'))
+        List.nth_exn back_rank (Char.to_int file - Char.to_int 'A')
+        |> Option.some
+        |> Option.filter ~f:is_rook
       | _ -> None
     in
-    Option.fold rook_sq ~init:pos ~f:(fun pos sq -> set_castling_right pos colour sq)
+    let king_sq = square_of_pt_and_colour pos Types.KING colour in
+    match rook_sq with
+    | Some rook_sq when List.mem back_rank king_sq ~equal:Types.equal_square ->
+      set_castling_right pos colour rook_sq
+    | _ -> pos
   ;;
 
   let is_ep_field s =
@@ -1481,7 +1489,7 @@ module Position = struct
       in
       let pos = set_state { pos with game_ply; st = { pos.st with rule50; ep_square } } in
       assert (pos_is_ok pos);
-      Ok pos
+      if is_playable pos then Ok pos else Error "Illegal position"
     | _ -> Error "Invalid FEN format"
   ;;
 
