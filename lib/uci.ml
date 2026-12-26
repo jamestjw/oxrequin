@@ -20,6 +20,7 @@ type t =
   ; move_overhead : int
   ; hash_megabytes : int
   ; tt : TT.t
+  ; network : Nnue.t option
   ; pool : Search_pool.t
   ; running : running option
   }
@@ -30,6 +31,7 @@ let initial_state =
   ; move_overhead = 30
   ; hash_megabytes = TT.default_megabytes
   ; tt = TT.mk ()
+  ; network = None
   ; pool = Search_pool.single
   ; running = None
   }
@@ -124,7 +126,7 @@ let format_info
     (String.concat ~sep:" " (List.map pv ~f:T.show_move))
 ;;
 
-let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; pool; _ } args =
+let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; network; pool; _ } args =
   let { clock; depth } = parse_go args in
   let budget =
     Time_control.budget
@@ -144,7 +146,7 @@ let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; pool; _ } args 
     send (format_info info)
   in
   let best_move =
-    match S.get_best_move ~tt ~pool ~cancel ~on_info ?budget pos max_depth with
+    match S.get_best_move ?network ~tt ~pool ~cancel ~on_info ?budget pos max_depth with
     | move -> move
     | exception exn ->
       send ("info string Search failed: " ^ Exn.to_string exn);
@@ -160,7 +162,29 @@ let handle_setoption ~send ~line state args =
   let name, value =
     List.split_while args ~f:(fun word -> not (String.equal word "value"))
   in
+  let path () =
+    match value with
+    | [] -> ""
+    | _ ->
+      let start = String.substr_index_exn line ~pattern:"value" + String.length "value" in
+      String.drop_prefix line start |> String.strip
+  in
   match name, value with
+  | [ "name"; name ], _ when String.Caseless.equal name "EvalFile" ->
+    let switch network description =
+      TT.clear state.tt;
+      P.set_static_eval state.pos T.value_none;
+      send ("info string EvalFile " ^ description);
+      { state with network }
+    in
+    (match path () with
+     | "" | "<empty>" -> switch None "classical"
+     | file ->
+       (match Nnue.load file with
+        | Ok net -> switch (Some net) (Nnue.fingerprint net)
+        | Error msg ->
+          send ("info string EvalFile error: " ^ msg);
+          state))
   | [ "name"; name ], [ "value"; n ] when String.Caseless.equal name "Threads" ->
     (match Int.of_string_opt n with
      | None -> state
@@ -197,17 +221,8 @@ let handle_setoption ~send ~line state args =
            send "info string Cannot allocate the hash table, keeping the current one";
            state))
   | [ "name"; "SyzygyPath" ], _ ->
-    let path =
-      match value with
-      | [] -> ""
-      | _ ->
-        let start =
-          String.substr_index_exn line ~pattern:"value" + String.length "value"
-        in
-        String.drop_prefix line start |> String.strip
-    in
     let message =
-      match Syzygy.set_path path with
+      match Syzygy.set_path (path ()) with
       | Disabled -> "Syzygy disabled"
       | Unavailable -> "Syzygy unavailable in this build"
       | No_tables -> "No Syzygy tables found"
@@ -234,7 +249,9 @@ let dispatch ~send state line =
     Some state
   | "stop" :: _ -> Some (finish ~stop:true state)
   | "uci" :: _ ->
-    send "id name requin";
+    (match state.network with
+     | None -> send "id name requin"
+     | Some net -> send ("id name requin NNUE " ^ Nnue.fingerprint net));
     send "id author James Tan";
     send "option name Move Overhead type spin default 30 min 0 max 5000";
     send
@@ -244,6 +261,7 @@ let dispatch ~send state line =
          "option name Hash type spin default %d min 1 max %d"
          TT.default_megabytes
          TT.max_megabytes);
+    send "option name EvalFile type string default <empty>";
     send ("option name SyzygyPath type string default " ^ syzygy_path);
     send "option name UCI_ShowWDL type check default false";
     send "uciok";
@@ -273,7 +291,7 @@ let dispatch ~send state line =
 
 let handle_line ~send state line = Option.map (dispatch ~send state line) ~f:finish
 
-let run () =
+let run ?network () =
   if not (String.equal syzygy_path "<empty>")
   then ignore (Syzygy.set_path syzygy_path : Syzygy.path_status);
   let output = Stdlib.Mutex.create () in
@@ -286,5 +304,5 @@ let run () =
        | None -> ())
     | exception End_of_file -> Search_pool.close (finish state).pool
   in
-  loop initial_state
+  loop { initial_state with network }
 ;;
