@@ -408,6 +408,20 @@ module Position = struct
     UInt64.logxor key (Int64_table.get zobrist_data.castling rights)
   ;;
 
+  (* The key after an ordinary move. It is wrong after castling, promotion, en
+     passant, and moves that change the castling rights or the en passant
+     square. Use it only for prefetching, where a wrong key costs little. *)
+  let key_after ({ st; _ } as pos) m =
+    let dst = Types.move_dst m in
+    let piece = moved_piece_exn pos m in
+    let key = UInt64.logxor st.key zobrist_data.side in
+    let key = toggle_piece_key key piece (Types.move_src m) in
+    let key = toggle_piece_key key piece dst in
+    match piece_on pos dst with
+    | Some captured -> toggle_piece_key key captured dst
+    | None -> adjust_key50 pos true key
+  ;;
+
   let signed_psq_value piece sq =
     let colour = Types.color_of_piece piece in
     let colour_idx = Types.colour_to_enum colour in
