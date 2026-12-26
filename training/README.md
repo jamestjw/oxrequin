@@ -1,12 +1,14 @@
-# Train the OxRequin NNUE pilot
+# OxRequin NNUE training and strength tests
+
+The September network passed the [short match](file-reflection.md#short-time-control-match) and [longer confirmation](file-reflection.md#long-time-control-confirmation) against classical. The [October network](interpolation.md#head-to-head-match) beat September in a separate short match. See the [architecture diagrams](architecture.md) for both inference paths.
+
+## Pilot
 
 This experiment asks whether a small integer network predicts Stockfish 19 scores more accurately than OxRequin's classical evaluator. It runs outside search. A win here qualifies the network for integration and timed matches.
 
 See the [second generation](generation-two.md) for the larger sample, CUDA training, SCReLU exports and comparisons against the longer-trained pilot.
 
 The [phase experiment](phase-experiment.md) compares one and eight outputs on two sample sizes. The [file reflection experiment](file-reflection.md) tests horizontal reflection during training, a longer schedule and a blend with classical evaluation.
-
-See the [NNUE architecture diagrams](architecture.md) for the two board perspectives, incremental updates and scoring path used in the engine.
 
 ## Prepare the inputs
 

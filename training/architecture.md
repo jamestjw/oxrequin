@@ -1,6 +1,6 @@
 # How OxRequin evaluates a position with NNUE
 
-The September model (`OXNNUE03`) [beat classical at 5+0.05](file-reflection.md#short-time-control-match). The October model (`OXNNUE04`) [beat September at the same time control](interpolation.md#head-to-head-match). Both use the same network shape during training. The October converter precomputes an output for each piece count. Classical evaluation remains the default when [EvalFile](../UCI.md) is empty.
+The September model (`OXNNUE03`) beat classical at [5+0.05](file-reflection.md#short-time-control-match) and [30+0.3](file-reflection.md#long-time-control-confirmation). The October model (`OXNNUE04`) [beat September at 5+0.05](interpolation.md#head-to-head-match). Both use the same network shape during training. The October converter precomputes an output for each piece count. Classical evaluation remains the default when [EvalFile](../UCI.md) is empty.
 
 | Model | Training positions | Stored outputs | Maximum accumulator bound |
 | --- | ---: | ---: | ---: |

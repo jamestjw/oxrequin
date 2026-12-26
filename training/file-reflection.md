@@ -107,4 +107,23 @@ The estimate comes from a sequentially stopped match on development openings. It
     --preset stc --pairs 1500 --sprt gain
 ```
 
-Use `--preset ltc --holdout --pairs 500 --sprt gain` in a separate run directory to confirm at 30+0.3 with the same frozen weights on reserved openings. Keep the default and live bot unchanged pending review.
+## Long-time-control confirmation
+
+The same frozen September network **passed the 30+0.3 confirmation** against classical on reserved openings. Fastchess accepted the gain after 246 complete pairs out of a possible 500. The log likelihood ratio and upper boundary both display as +2.94 after rounding. The tournament log explicitly accepted H1 and the runner recorded `sprt_h1`.
+
+| Measure | Result for NNUE |
+| --- | --- |
+| Wins / losses / draws | 300 / 93 / 99 |
+| Score | 349.5 / 492 (71.04%) |
+| Pair counts at 0 / ½ / 1 / 1½ / 2 points | 8 / 21 / 63 / 64 / 90 |
+| Fastchess Elo estimate | +155.85 ± 29.37 |
+| Normalized Elo estimate | +186.33 ± 30.70 |
+
+The 500 reserved openings were disjoint from all 1,500 development openings. We verified the same engine revisions, network SHA-256 and Fastchess binary as in the short match. The audit verified both colors for each completed opening, normal terminations, legal moves, engine identities and agreement between the PGN and the tournament totals. The two estimates describe separate time controls. The classical default and live bot configuration remain unchanged pending review.
+
+```sh
+"$py" bin/experiment.py run analysis/g4/ltc \
+    --base 98a3880 --candidate efc97e4 --candidate-net "$out/mirror-60-126/model.nnue" \
+    --fastchess "$fastchess" --jobs 5 --repeats 6 --seed 126 --depth 7 \
+    --preset ltc --holdout --pairs 500 --sprt gain
+```
