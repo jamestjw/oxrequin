@@ -60,6 +60,7 @@ let fen pos =
 ;;
 
 let check_against_fresh_position ~chess960 pos =
+  P.assert_consistent pos;
   let fen = fen pos in
   let fresh = P.from_fen ~chess960 fen |> Stdlib.Result.get_ok in
   let same_key name f =

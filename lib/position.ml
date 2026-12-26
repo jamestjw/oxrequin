@@ -793,94 +793,65 @@ module Position = struct
       | Types.CASTLING -> checks_from Types.ROOK (castled_rook_sq us ~king:src ~rook:dst))
   ;;
 
+  let pos_is_ok ({ side_to_move; _ } as pos) =
+    let king_stands colour =
+      Types.equal_piece
+        (Types.mk_piece colour Types.KING)
+        (piece_on_exn pos (square_of_pt_and_colour pos Types.KING colour))
+    in
+    king_stands Types.WHITE
+    && king_stands Types.BLACK
+    && Option.for_all (ep_square pos) ~f:(fun sq ->
+      Types.equal_rank Types.RANK_6 (Types.relative_rank_of_sq side_to_move sq))
+  ;;
+
   (* Performs some consistency checks for the position object
      and raise an assert if something wrong is detected.
      This is meant to be helpful when debugging. *)
-  let pos_is_ok ({ side_to_move; board; castling_rights_mask; _ } as pos) =
-    let fast = true in
+  let assert_consistent ({ side_to_move; board; castling_rights_mask = masks; _ } as pos) =
+    let white = pieces_of_colour pos Types.WHITE in
+    let black = pieces_of_colour pos Types.BLACK in
     let them = Types.other_colour side_to_move in
-    (* Check that kings are where they should be *)
+    assert (pos_is_ok pos);
+    assert (count_by_piece pos Types.W_KING = 1 && count_by_piece pos Types.B_KING = 1);
+    assert (count_by_piece pos Types.W_PAWN <= 8 && count_by_piece pos Types.B_PAWN <= 8);
+    assert (BB.popcount white <= 16 && BB.popcount black <= 16);
     assert (
-      Types.equal_piece Types.W_KING
-      @@ piece_on_exn pos (square_of_pt_and_colour pos Types.KING Types.WHITE));
+      not
+        (is_attacked
+           pos
+           (square_of_pt_and_colour pos Types.KING them)
+           ~occupied:(pieces pos)
+           ~by:side_to_move));
+    assert (not (BB.overlaps (pieces_of_pt pos Types.PAWN) (BB.bb_or BB.rank_1 BB.rank_8)));
+    assert (not (BB.overlaps white black));
+    assert (BB.equal (BB.bb_or white black) (pieces pos));
     assert (
-      Types.equal_piece Types.B_KING
-      @@ piece_on_exn pos (square_of_pt_and_colour pos Types.KING Types.BLACK));
-    (* Check that *)
-    (match ep_square pos with
-     | Some sq ->
-       assert (Types.equal_rank Types.RANK_6 @@ Types.relative_rank_of_sq side_to_move sq)
-     | None -> ());
-    if fast
-    then true
-    else (
-      (* Check king count *)
-      assert (count_by_piece pos Types.W_KING = 1);
-      assert (count_by_piece pos Types.B_KING = 1);
-      (* It musn't be the case that the king of the opposing player is under
-         attack on our turn. *)
-      assert (
-        attackers_to_sq pos (square_of_pt_and_colour pos Types.KING them)
-        |> BB.bb_and (pieces_of_colour pos side_to_move)
-        |> BB.bb_is_empty);
-      (* No pawns on the first and eight rank *)
-      assert (
-        pieces_of_pt pos Types.PAWN
-        |> BB.bb_and (BB.bb_or BB.rank_1 BB.rank_8)
-        |> BB.bb_is_empty);
-      assert (count_by_piece pos Types.W_PAWN <= 8);
-      assert (count_by_piece pos Types.B_PAWN <= 8);
-      (* Check bitboards*)
-
-      (* Pieces of both colours do not overlap *)
-      assert (
-        pieces_of_colour pos Types.WHITE
-        |> BB.bb_and (pieces_of_colour pos Types.BLACK)
-        |> BB.bb_is_empty);
-      (* white | black == all pieces *)
-      assert (
-        BB.equal
-          (pieces_of_colour pos Types.WHITE |> BB.bb_or (pieces_of_colour pos Types.BLACK))
-          (pieces pos));
-      assert (BB.popcount (pieces_of_colour pos Types.WHITE) <= 16);
-      assert (BB.popcount (pieces_of_colour pos Types.BLACK) <= 16);
-      (* Different piece types do not overlap *)
-      List.iter
-        (List.cartesian_product Types.all_piece_types Types.all_piece_types)
-        ~f:(fun (pt1, pt2) ->
-          if not @@ Types.equal_piece_type pt1 pt2
-          then
-            assert (
-              pieces_of_pt pos pt1 |> BB.bb_and (pieces_of_pt pos pt2) |> BB.bb_is_empty));
-      (* Check piece counts *)
-      List.iter Types.all_pieces ~f:(fun pc ->
-        assert (
-          String.count board ~f:(fun ch -> Char.to_int ch = Types.piece_to_enum pc)
-          = count_by_piece pos pc));
-      (* Check castling rights *)
-      List.iter
-        [ Types.WHITE, Types.WHITE_OO
-        ; Types.WHITE, Types.WHITE_OOO
-        ; Types.BLACK, Types.BLACK_OO
-        ; Types.BLACK, Types.BLACK_OOO
-        ]
-        ~f:(fun (colour, cr) ->
-          if can_castle pos cr
-          then (
-            let cr_enum = Types.castling_right_to_enum cr in
-            let crsq = castling_rook_square pos cr |> Stdlib.Option.get in
-            (* Check that castling rook square is right *)
-            assert (
-              Types.equal_piece (Types.mk_piece colour Types.ROOK) (piece_on_exn pos crsq));
-            (* Check that the rook has the right castling rights mask *)
-            assert (castling_rights_mask.(Types.square_to_enum crsq) = cr_enum);
-            (* Check that the king also has the right mask *)
-            assert (
-              castling_rights_mask.(Types.square_to_enum
-                                      (square_of_pt_and_colour pos Types.KING colour))
-              land cr_enum
-              = cr_enum)));
-      true)
+      List.sum
+        (module Int)
+        Types.all_piece_types
+        ~f:(fun pt -> BB.popcount (pieces_of_pt pos pt))
+      = BB.popcount (pieces pos));
+    List.iter Types.all_pieces ~f:(fun piece ->
+      let on_board =
+        String.count board ~f:(fun ch -> Char.to_int ch = Types.piece_to_enum piece)
+      in
+      assert (on_board = count_by_piece pos piece));
+    List.iter
+      Types.[ WHITE; BLACK ]
+      ~f:(fun colour ->
+        let king_sq = square_of_pt_and_colour pos Types.KING colour in
+        Types.castling_rights_for_colour colour
+        |> List.filter ~f:(can_castle pos)
+        |> List.iter ~f:(fun right ->
+          let right_bit = Types.castling_right_to_enum right in
+          let rook_sq = castling_rook_square pos right |> Stdlib.Option.get in
+          assert (
+            Types.equal_piece
+              (Types.mk_piece colour Types.ROOK)
+              (piece_on_exn pos rook_sq));
+          assert (masks.(Types.square_to_enum rook_sq) = right_bit);
+          assert (masks.(Types.square_to_enum king_sq) land right_bit <> 0)))
   ;;
 
   let new_st () =
