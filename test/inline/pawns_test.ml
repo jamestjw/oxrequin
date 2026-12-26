@@ -82,7 +82,7 @@ let%test_unit "advancing a passer from sixth to seventh improves its combined sc
   List.iter [ T.WHITE; T.BLACK ] ~f:(fun us ->
     let score sq =
       let sq = T.relative_sq us sq in
-      let psq = P.signed_psq_value (T.mk_piece us T.PAWN) sq in
+      let psq = Psqt.signed_value (T.mk_piece us T.PAWN) sq in
       let psq = if T.equal_colour us T.WHITE then psq else Score.neg psq in
       Score.add psq (Pawns.passed_score us (BB.square_bb sq))
     in

@@ -15,7 +15,7 @@ module MoveGen = struct
     | NON_EVASIONS (* Generates all pseudo-legal captures and non-captures *)
   [@@deriving eq]
 
-  let step_back dir sq = Types.sq_sub_dir sq dir |> Stdlib.Option.get
+  let step_back dir sq = Types.sq_sub_dir_exn sq dir
 
   let add_moves targets ~src_of moves =
     BB.fold_sq targets ~init:moves ~f:(fun moves dst ->
@@ -155,12 +155,9 @@ module MoveGen = struct
   ;;
 
   (* Generate non-king and non-pawn moves *)
-  let generate_moves us pt checks pos target =
+  let add_piece_moves us pt checks pos ~target moves =
     let occupancy = P.pieces pos in
-    let their_king_blockers = P.blockers_for_king pos @@ Types.other_colour us in
-    let pt_check_squares = P.check_squares pos pt in
-    let do_bb acc bb =
-      let src_sq = BB.bb_to_square bb in
+    let add_moves_from moves src_sq =
       let moves_bb = BB.attacks_bb_occupied pt src_sq occupancy |> BB.bb_and target in
       (* To check, you either move freely a blocker or make a direct check. *)
       let moves_bb =
@@ -172,19 +169,16 @@ module MoveGen = struct
              that any random move would give check, hence we filter out the
              moves.*)
           && (Types.equal_piece_type pt Types.QUEEN
-              || BB.bb_is_empty (BB.bb_and_sq their_king_blockers src_sq))
-        then BB.bb_and moves_bb pt_check_squares
+              || not (BB.contains (P.blockers_for_king pos (Types.other_colour us)) src_sq))
+        then BB.bb_and moves_bb (P.check_squares pos pt)
         else moves_bb
       in
-      BB.fold_sq
-        ~init:acc
-        ~f:(fun acc dst_sq -> Types.mk_move dst_sq src_sq :: acc)
-        moves_bb
+      add_moves moves_bb ~src_of:(Fn.const src_sq) moves
     in
     (match pt with
      | Types.KING | Types.PAWN -> failwith "Unsupported piece type"
      | _ -> ());
-    BB.fold ~init:[] ~f:do_bb (P.pieces_of_colour_and_pt pos us pt)
+    BB.fold_sq (P.pieces_of_colour_and_pt pos us pt) ~init:moves ~f:add_moves_from
   ;;
 
   let add_castling us pos ~king_sq moves =
@@ -197,7 +191,7 @@ module MoveGen = struct
   ;;
 
   (* The destination may still be attacked. [P.legal] rejects those moves. *)
-  let add_king_moves us gt pos ~king_sq ~target moves =
+  let king_moves us gt pos ~king_sq ~target =
     let targets =
       match gt with
       | EVASIONS -> BB.bb_not (P.pieces_of_colour pos us)
@@ -212,13 +206,23 @@ module MoveGen = struct
         else BB.empty
     in
     let attacks = BB.attacks_bb Types.KING king_sq in
-    let moves = add_moves (BB.bb_and attacks targets) ~src_of:(Fn.const king_sq) moves in
+    let moves = add_moves (BB.bb_and attacks targets) ~src_of:(Fn.const king_sq) [] in
     match gt with
     | QUIETS | NON_EVASIONS -> add_castling us pos ~king_sq moves
     | CAPTURES | EVASIONS | QUIET_CHECKS -> moves
   ;;
 
-  let generate_all us gt pos =
+  (* Moves of any other piece are legal unless the piece is pinned. *)
+  let remove_illegal us pos moves =
+    let pinned = BB.bb_and (P.blockers_for_king pos us) (P.pieces_of_colour pos us) in
+    if BB.bb_is_empty pinned && Option.is_none (P.ep_square pos)
+    then moves
+    else List.filter moves ~f:(P.legal pos)
+  ;;
+
+  let generate_legal_for gt pos =
+    assert (Bool.equal (equal_gen_type gt EVASIONS) (P.is_in_check pos));
+    let us = P.side_to_move pos in
     let them = Types.other_colour us in
     let checks = equal_gen_type gt QUIET_CHECKS in
     let king_sq = P.square_of_pt_and_colour pos Types.KING us in
@@ -237,29 +241,15 @@ module MoveGen = struct
       if BB.more_than_one checkers
       then []
       else (
-        let moves = generate_pawn_moves us gt pos target in
-        let moves = generate_moves us Types.KNIGHT checks pos target @ moves in
-        let moves = generate_moves us Types.BISHOP checks pos target @ moves in
-        let moves = generate_moves us Types.ROOK checks pos target @ moves in
-        generate_moves us Types.QUEEN checks pos target @ moves)
+        let add_pieces pt = add_piece_moves us pt checks pos ~target in
+        generate_pawn_moves us gt pos target
+        |> add_pieces Types.KNIGHT
+        |> add_pieces Types.BISHOP
+        |> add_pieces Types.ROOK
+        |> add_pieces Types.QUEEN
+        |> remove_illegal us pos)
     in
-    add_king_moves us gt pos ~king_sq ~target moves
-  ;;
-
-  let generate_legal_for gt pos =
-    assert (Bool.equal (equal_gen_type gt EVASIONS) (P.is_in_check pos));
-    let us = P.side_to_move pos in
-    let pinned = BB.bb_and (P.blockers_for_king pos us) (P.pieces_of_colour pos us) in
-    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
-    generate_all us gt pos
-    |> List.filter ~f:(fun move ->
-      let src = Types.move_src move in
-      let needs_check =
-        BB.bb_not_zero (BB.sq_and_bb src pinned)
-        || Types.equal_square src king_sq
-        || Types.equal_move_type (Types.get_move_type move) Types.EN_PASSANT
-      in
-      (not needs_check) || P.legal pos move)
+    List.filter (king_moves us gt pos ~king_sq ~target) ~f:(P.legal pos) @ moves
   ;;
 
   let generate_legal pos =
@@ -269,12 +259,13 @@ module MoveGen = struct
   let has_legal_non_check_move pos =
     assert (not (P.is_in_check pos));
     let us = P.side_to_move pos in
-    (* Most non-check nodes have a legal pawn push. Proving that cheaply avoids
-     allocating a full move list merely to rule out stalemate. *)
+    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
+    (* Most non-check nodes have a legal pawn push. A pawn that shares no line
+       with its king cannot be pinned, so this needs no search for pins. *)
     let unpinned_pawns =
       BB.bb_and
         (P.pieces_of_colour_and_pt pos us Types.PAWN)
-        (BB.bb_not (P.blockers_for_king pos us))
+        (BB.bb_not (BB.attacks_bb Types.QUEEN king_sq))
     in
     let pawn_pushes =
       BB.bb_and
@@ -284,7 +275,6 @@ module MoveGen = struct
     BB.bb_not_zero pawn_pushes
     ||
     (* King mobility is a useful fast path in pawnless endgames. *)
-    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
     let king_targets =
       BB.bb_and (BB.attacks_bb Types.KING king_sq) (BB.bb_not (P.pieces_of_colour pos us))
     in

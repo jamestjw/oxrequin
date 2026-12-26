@@ -8,59 +8,55 @@ module Position = struct
   type key = UInt64.t
 
   type by_colour =
-    { white : BB.t
-    ; black : BB.t
+    { white : int64_u
+    ; black : int64_u
     }
 
-  let no_colours = { white = BB.empty; black = BB.empty }
+  let no_colours = { white = #0L; black = #0L }
 
   let by_colour b = function
-    | Types.WHITE -> b.white
-    | Types.BLACK -> b.black
+    | Types.WHITE -> BB.box b.white
+    | Types.BLACK -> BB.box b.black
   ;;
+
+  let[@inline] toggle bb sq = BB.unbox (BB.bb_xor_sq (BB.box bb) sq)
 
   let toggle_piece_colour b piece sq =
     match Types.color_of_piece piece with
-    | Types.WHITE -> { b with white = BB.bb_xor_sq b.white sq }
-    | Types.BLACK -> { b with black = BB.bb_xor_sq b.black sq }
+    | Types.WHITE -> { b with white = toggle b.white sq }
+    | Types.BLACK -> { b with black = toggle b.black sq }
   ;;
 
   type by_type =
-    { pawns : BB.t
-    ; knights : BB.t
-    ; bishops : BB.t
-    ; rooks : BB.t
-    ; queens : BB.t
-    ; kings : BB.t
+    { pawns : int64_u
+    ; knights : int64_u
+    ; bishops : int64_u
+    ; rooks : int64_u
+    ; queens : int64_u
+    ; kings : int64_u
     }
 
   let no_pieces =
-    { pawns = BB.empty
-    ; knights = BB.empty
-    ; bishops = BB.empty
-    ; rooks = BB.empty
-    ; queens = BB.empty
-    ; kings = BB.empty
-    }
+    { pawns = #0L; knights = #0L; bishops = #0L; rooks = #0L; queens = #0L; kings = #0L }
   ;;
 
   let by_type b = function
-    | Types.PAWN -> b.pawns
-    | Types.KNIGHT -> b.knights
-    | Types.BISHOP -> b.bishops
-    | Types.ROOK -> b.rooks
-    | Types.QUEEN -> b.queens
-    | Types.KING -> b.kings
+    | Types.PAWN -> BB.box b.pawns
+    | Types.KNIGHT -> BB.box b.knights
+    | Types.BISHOP -> BB.box b.bishops
+    | Types.ROOK -> BB.box b.rooks
+    | Types.QUEEN -> BB.box b.queens
+    | Types.KING -> BB.box b.kings
   ;;
 
   let toggle_piece_type b piece sq =
     match Types.type_of_piece piece with
-    | Types.PAWN -> { b with pawns = BB.bb_xor_sq b.pawns sq }
-    | Types.KNIGHT -> { b with knights = BB.bb_xor_sq b.knights sq }
-    | Types.BISHOP -> { b with bishops = BB.bb_xor_sq b.bishops sq }
-    | Types.ROOK -> { b with rooks = BB.bb_xor_sq b.rooks sq }
-    | Types.QUEEN -> { b with queens = BB.bb_xor_sq b.queens sq }
-    | Types.KING -> { b with kings = BB.bb_xor_sq b.kings sq }
+    | Types.PAWN -> { b with pawns = toggle b.pawns sq }
+    | Types.KNIGHT -> { b with knights = toggle b.knights sq }
+    | Types.BISHOP -> { b with bishops = toggle b.bishops sq }
+    | Types.ROOK -> { b with rooks = toggle b.rooks sq }
+    | Types.QUEEN -> { b with queens = toggle b.queens sq }
+    | Types.KING -> { b with kings = toggle b.kings sq }
   ;;
 
   type pins =
@@ -115,9 +111,11 @@ module Position = struct
     ; st : state_info
     }
 
-  let piece_at board sq =
-    Types.piece_of_enum (Char.to_int board.[Types.square_to_enum sq])
-  ;;
+  let no_piece = '\255'
+
+  (* A board always has 64 bytes, so no square is out of range. *)
+  let piece_code board sq = String.unsafe_get board (Types.square_to_enum sq)
+  let piece_at board sq = Types.piece_of_enum (Char.to_int (piece_code board sq))
 
   let show { board; _ } =
     let res =
@@ -148,13 +146,17 @@ module Position = struct
   let side_to_move { side_to_move; _ } = side_to_move
   let is_white_to_move pos = Types.equal_colour (side_to_move pos) Types.WHITE
   let piece_on { board; _ } sq = piece_at board sq
-  let piece_on_exn pos sq = piece_on pos sq |> Stdlib.Option.get
-  let is_empty pos sq = piece_on pos sq |> Option.is_none
+
+  let piece_on_exn { board; _ } sq =
+    Types.piece_of_enum_exn (Char.to_int (piece_code board sq))
+  ;;
+
+  let is_empty { board; _ } sq = Char.equal (piece_code board sq) no_piece
   let moved_piece pos m = piece_on pos @@ Types.move_src m
-  let moved_piece_exn pos m = moved_piece pos m |> Stdlib.Option.get
+  let moved_piece_exn pos m = piece_on_exn pos @@ Types.move_src m
   let pieces_of_pt { by_type_bb; _ } pt = by_type by_type_bb pt
-  let rook_sliders pos = BB.bb_or pos.by_type_bb.rooks pos.by_type_bb.queens
-  let bishop_sliders pos = BB.bb_or pos.by_type_bb.bishops pos.by_type_bb.queens
+  let rook_sliders pos = BB.bb_or (pieces_of_pt pos Types.ROOK) (pieces_of_pt pos Types.QUEEN)
+  let bishop_sliders pos = BB.bb_or (pieces_of_pt pos Types.BISHOP) (pieces_of_pt pos Types.QUEEN)
   let pieces_of_colour { by_colour_bb; _ } colour = by_colour by_colour_bb colour
 
   (* Get all pieces *)
@@ -289,9 +291,9 @@ module Position = struct
   *)
 
   type zobrist =
-    { psq : key array array
-    ; en_passant : key array
-    ; castling : key array
+    { psq : Int64_table.t
+    ; en_passant : Int64_table.t
+    ; castling : Int64_table.t
     ; side : key
     ; no_pawns : key
     }
@@ -329,29 +331,24 @@ module Position = struct
     Random.init 42;
     (* TODO: Find a better seed? *)
     let gen_uint64 () = Random.bits64 () |> UInt64.of_int64 in
-    let psq =
-      Array.make_matrix
-        ~dimx:(List.length Types.all_pieces)
-        ~dimy:(List.length Types.all_squares)
-        UInt64.zero
-    in
-    let en_passant = Array.create ~len:(List.length Types.all_files) UInt64.zero in
-    let castling = Array.create ~len:Types.castling_right_num_combinations UInt64.zero in
+    let psq = Int64_table.create_matrix ~rows:(List.length Types.all_pieces) in
+    let en_passant = Int64_table.create (List.length Types.all_files) in
+    let castling = Int64_table.create Types.castling_right_num_combinations in
     let side = gen_uint64 () in
     let no_pawns = gen_uint64 () in
     List.iter
       (List.cartesian_product Types.all_pieces Types.all_squares)
       ~f:(fun (piece, sq) ->
-        Utils.matrix_set
+        Int64_table.matrix_set
           psq
           (Types.piece_to_enum piece)
           (Types.square_to_enum sq)
           (gen_uint64 ()));
     List.iter Types.all_files ~f:(fun file ->
-      Array.set en_passant (Types.file_to_enum file) (gen_uint64 ()));
+      Int64_table.set en_passant (Types.file_to_enum file) (gen_uint64 ()));
     List.iter
       Utils.(0 -- (Types.castling_right_num_combinations - 1))
-      ~f:(fun i -> Array.set castling i (gen_uint64 ()));
+      ~f:(fun i -> Int64_table.set castling i (gen_uint64 ()));
     (* Setup tables with all possible piece movements, we ignore pawn moves as they
        reset the repetition count *)
     let count = ref 0 in
@@ -374,8 +371,8 @@ module Position = struct
                  let m = Types.mk_move s2 s1 in
                  let key =
                    UInt64.Infix.(
-                     Utils.matrix_get psq piece_enum s1_enum
-                     lxor Utils.matrix_get psq piece_enum s2_enum
+                     Int64_table.matrix_get psq piece_enum s1_enum
+                     lxor Int64_table.matrix_get psq piece_enum s2_enum
                      lxor side)
                  in
                  let i = h1 key in
@@ -388,18 +385,18 @@ module Position = struct
   ;;
 
   let get_zobrist_psq piece sq =
-    Utils.matrix_get
+    Int64_table.matrix_get
       zobrist_data.psq
       (Types.piece_to_enum piece)
       (Types.square_to_enum sq)
   ;;
 
   let get_zobrist_psq_with_count piece count =
-    Utils.matrix_get zobrist_data.psq (Types.piece_to_enum piece) count
+    Int64_table.matrix_get zobrist_data.psq (Types.piece_to_enum piece) count
   ;;
 
   let get_zobrist_ep sq =
-    Array.get zobrist_data.en_passant (Types.file_of_sq sq |> Types.file_to_enum)
+    Int64_table.get zobrist_data.en_passant (Types.file_of_sq sq |> Types.file_to_enum)
   ;;
 
   let toggle_piece_key key piece sq = UInt64.logxor key (get_zobrist_psq piece sq)
@@ -409,22 +406,22 @@ module Position = struct
       UInt64.logxor key (get_zobrist_ep sq))
   ;;
 
-  let toggle_castling_key key rights = UInt64.logxor key zobrist_data.castling.(rights)
+  let toggle_castling_key key rights = 
+    UInt64.logxor key (Int64_table.get zobrist_data.castling rights)
+  ;;
 
-  let signed_psq_value piece sq =
-    let colour = Types.color_of_piece piece in
-    let colour_idx = Types.colour_to_enum colour in
-    let pt_idx = Types.type_of_piece piece |> Types.piece_type_to_enum in
-    let sq_idx = Types.square_to_enum sq in
-    let s =
-      Utils.matrix_get
-        (Array.get Psqt.piece_square_table_for_colour colour_idx)
-        pt_idx
-        sq_idx
-    in
-    match colour with
-    | Types.WHITE -> s
-    | Types.BLACK -> Score.neg s
+  (* The key after an ordinary move. It is wrong after castling, promotion, en
+     passant, and moves that change the castling rights or the en passant
+     square. Use it only for prefetching, where a wrong key costs little. *)
+  let key_after ({ st; _ } as pos) m =
+    let dst = Types.move_dst m in
+    let piece = moved_piece_exn pos m in
+    let key = UInt64.logxor st.key zobrist_data.side in
+    let key = toggle_piece_key key piece (Types.move_src m) in
+    let key = toggle_piece_key key piece dst in
+    match piece_on pos dst with
+    | Some captured -> toggle_piece_key key captured dst
+    | None -> adjust_key50 pos true key
   ;;
 
   (* TODO: Test this function *)
@@ -532,23 +529,26 @@ module Position = struct
     let all_pieces = pieces pos in
     let bishop_attacks = BB.attacks_bb_occupied Types.BISHOP king_sq all_pieces in
     let rook_attacks = BB.attacks_bb_occupied Types.ROOK king_sq all_pieces in
-    { pawns = BB.pawn_attacks_bb_from_sq enemy_colour king_sq
-    ; knights = BB.attacks_bb Types.KNIGHT king_sq
-    ; bishops = bishop_attacks
-    ; rooks = rook_attacks
-    ; queens = BB.bb_or bishop_attacks rook_attacks
-    ; kings = BB.empty
+    { pawns = BB.unbox (BB.pawn_attacks_bb_from_sq enemy_colour king_sq)
+    ; knights = BB.unbox (BB.attacks_bb Types.KNIGHT king_sq)
+    ; bishops = BB.unbox bishop_attacks
+    ; rooks = BB.unbox rook_attacks
+    ; queens = BB.unbox (BB.bb_or bishop_attacks rook_attacks)
+    ; kings = BB.unbox BB.empty
     }
   ;;
 
   (* Get squares from which we would check the enemy king *)
-  let check_squares ({ st; _ } as pos) pt =
-    match st.check_squares with
-    | This squares -> by_type squares pt
-    | Null ->
-      let squares = find_check_squares pos in
-      st.check_squares <- This squares;
-      by_type squares pt
+  let[@inline] check_squares ({ st; _ } as pos) pt =
+    let squares =
+      match st.check_squares with
+      | This squares -> squares
+      | Null ->
+        let squares = find_check_squares pos in
+        st.check_squares <- This squares;
+        squares
+    in
+    by_type squares pt
   ;;
 
   (* The inline hints in this file avoid boxing 64-bit results. Without them,
@@ -577,7 +577,7 @@ module Position = struct
   ;;
 
   let square_behind colour sq =
-    Types.sq_sub_dir sq (Types.pawn_push_direction colour) |> Stdlib.Option.get
+    Types.sq_sub_dir_exn sq (Types.pawn_push_direction colour)
   ;;
 
   (* Castling is encoded as the king capturing its own rook. Both end on the
@@ -633,7 +633,7 @@ module Position = struct
         ; material_key
         ; psq_score =
             fold_pieces ~init:Score.zero ~f:(fun score piece sq ->
-              Score.add score (signed_psq_value piece sq))
+              Score.add score (Psqt.signed_value piece sq))
         ; checkers_bb =
             BB.bb_and
               (attackers_to_sq pos (square_of_pt_and_colour pos Types.KING us))
@@ -805,25 +805,27 @@ module Position = struct
       Types.equal_rank Types.RANK_6 (Types.relative_rank_of_sq side_to_move sq))
   ;;
 
+  (* The search relies on both rules. A king that can be captured would leave the
+     board, and a pawn on the last rank would step off it. *)
+  let is_playable ({ side_to_move; _ } as pos) =
+    let their_king_sq =
+      square_of_pt_and_colour pos Types.KING (Types.other_colour side_to_move)
+    in
+    (not (is_attacked pos their_king_sq ~occupied:(pieces pos) ~by:side_to_move))
+    && not (BB.overlaps (pieces_of_pt pos Types.PAWN) (BB.bb_or BB.rank_1 BB.rank_8))
+  ;;
+
   (* Performs some consistency checks for the position object
      and raise an assert if something wrong is detected.
      This is meant to be helpful when debugging. *)
-  let assert_consistent ({ side_to_move; board; castling_rights_mask = masks; _ } as pos) =
+  let assert_consistent ({ board; castling_rights_mask = masks; _ } as pos) =
     let white = pieces_of_colour pos Types.WHITE in
     let black = pieces_of_colour pos Types.BLACK in
-    let them = Types.other_colour side_to_move in
     assert (pos_is_ok pos);
+    assert (is_playable pos);
     assert (count_by_piece pos Types.W_KING = 1 && count_by_piece pos Types.B_KING = 1);
     assert (count_by_piece pos Types.W_PAWN <= 8 && count_by_piece pos Types.B_PAWN <= 8);
     assert (BB.popcount white <= 16 && BB.popcount black <= 16);
-    assert (
-      not
-        (is_attacked
-           pos
-           (square_of_pt_and_colour pos Types.KING them)
-           ~occupied:(pieces pos)
-           ~by:side_to_move));
-    assert (not (BB.overlaps (pieces_of_pt pos Types.PAWN) (BB.bb_or BB.rank_1 BB.rank_8)));
     assert (not (BB.overlaps white black));
     assert (BB.equal (BB.bb_or white black) (pieces pos));
     assert (
@@ -960,7 +962,7 @@ module Position = struct
     fold_change
       change
       ~init:()
-      ~remove:(fun () _ sq -> Bytes.set board (Types.square_to_enum sq) '\255')
+      ~remove:(fun () _ sq -> Bytes.set board (Types.square_to_enum sq) no_piece)
       ~add:(fun () piece sq ->
         Bytes.set
           board
@@ -973,8 +975,8 @@ module Position = struct
     fold_change
       change
       ~init:score
-      ~remove:(fun score piece sq -> Score.Infix.(score - signed_psq_value piece sq))
-      ~add:(fun score piece sq -> Score.Infix.(score + signed_psq_value piece sq))
+      ~remove:(fun score piece sq -> Score.Infix.(score - Psqt.signed_value piece sq))
+      ~add:(fun score piece sq -> Score.Infix.(score + Psqt.signed_value piece sq))
   ;;
 
   let[@inline] non_pawn_material_after material change colour =
@@ -1144,20 +1146,21 @@ module Position = struct
   let rec wins_exchange pos sq stm attackers occupied swap wins =
     let attackers = BB.bb_and attackers occupied in
     let ours = free_attackers pos stm attackers occupied in
-    let { pawns; knights; bishops; rooks; queens; _ } = pos.by_type_bb in
+    let ours_of pt = BB.bb_and ours (pieces_of_pt pos pt) in
     let them = Types.other_colour stm in
     (* Moving a piece away can reveal a slider behind it. *)
-    let[@inline] capture_with pieces value ~reveals =
+    let[@inline] capture_with pt value ~reveals =
       let swap = value - swap in
       let is_decided = if wins then swap < 0 else swap <= 0 in
       if is_decided
       then not wins
       else (
-        let occupied = BB.bb_xor occupied (BB.lsb (BB.bb_and ours pieces)) in
+        let occupied = BB.bb_xor occupied (BB.lsb (ours_of pt)) in
         let attackers = BB.bb_or attackers (reveals occupied) in
         wins_exchange pos sq them attackers occupied swap (not wins))
     in
     let nothing _ = BB.empty in
+    let has pt = BB.bb_not_zero (ours_of pt) in
     let diagonals occupied =
       BB.bb_and (BB.attacks_bb_occupied Types.BISHOP sq occupied) (bishop_sliders pos)
     in
@@ -1166,16 +1169,16 @@ module Position = struct
     in
     if BB.bb_is_empty ours
     then wins
-    else if BB.overlaps ours pawns
-    then capture_with pawns Types.pawn_value ~reveals:diagonals
-    else if BB.overlaps ours knights
-    then capture_with knights Types.knight_value ~reveals:nothing
-    else if BB.overlaps ours bishops
-    then capture_with bishops Types.bishop_value ~reveals:diagonals
-    else if BB.overlaps ours rooks
-    then capture_with rooks Types.rook_value ~reveals:lines
-    else if BB.overlaps ours queens
-    then capture_with queens Types.queen_value ~reveals:(slider_attackers pos sq)
+    else if has Types.PAWN
+    then capture_with Types.PAWN Types.pawn_value ~reveals:diagonals
+    else if has Types.KNIGHT
+    then capture_with Types.KNIGHT Types.knight_value ~reveals:nothing
+    else if has Types.BISHOP
+    then capture_with Types.BISHOP Types.bishop_value ~reveals:diagonals
+    else if has Types.ROOK
+    then capture_with Types.ROOK Types.rook_value ~reveals:lines
+    else if has Types.QUEEN
+    then capture_with Types.QUEEN Types.queen_value ~reveals:(slider_attackers pos sq)
     else (
       let king_would_be_taken = BB.overlaps attackers (pieces_of_colour pos them) in
       if king_would_be_taken then wins else not wins)
@@ -1214,9 +1217,10 @@ module Position = struct
   let dark_squares = BB.box (UInt64.unbox (UInt64.of_int64 0xaa55aa55aa55aa55L))
   let light_squares = BB.bb_not dark_squares
 
-  let has_dead_material { by_type_bb = { pawns; knights; bishops; rooks; queens; _ }; _ } =
-    BB.bb_is_empty pawns
-    && BB.bb_is_empty (BB.bb_or rooks queens)
+  let has_dead_material pos =
+    let knights = pieces_of_pt pos Types.KNIGHT in
+    let bishops = pieces_of_pt pos Types.BISHOP in
+    BB.bb_is_empty (BB.bb_or (pieces_of_pt pos Types.PAWN) (rook_sliders pos))
     && ((not (BB.more_than_one (BB.bb_or knights bishops)))
         || (BB.bb_is_empty knights
             && (BB.bb_is_empty (BB.bb_and bishops dark_squares)
@@ -1312,7 +1316,7 @@ module Position = struct
 
   (* Make empty position *)
   let mk () =
-    { board = String.make 64 '\255'
+    { board = String.make 64 no_piece
     ; by_type_bb = no_pieces
     ; by_colour_bb = no_colours
     ; castling_rights_mask = Array.create ~len:64 0
@@ -1402,10 +1406,16 @@ module Position = struct
       | 'K' -> List.find (List.rev back_rank) ~f:is_rook
       | 'Q' -> List.find back_rank ~f:is_rook
       | 'A' .. 'H' as file ->
-        Some (List.nth_exn back_rank (Char.to_int file - Char.to_int 'A'))
+        List.nth_exn back_rank (Char.to_int file - Char.to_int 'A')
+        |> Option.some
+        |> Option.filter ~f:is_rook
       | _ -> None
     in
-    Option.fold rook_sq ~init:pos ~f:(fun pos sq -> set_castling_right pos colour sq)
+    let king_sq = square_of_pt_and_colour pos Types.KING colour in
+    match rook_sq with
+    | Some rook_sq when List.mem back_rank king_sq ~equal:Types.equal_square ->
+      set_castling_right pos colour rook_sq
+    | _ -> pos
   ;;
 
   let is_ep_field s =
@@ -1481,7 +1491,7 @@ module Position = struct
       in
       let pos = set_state { pos with game_ply; st = { pos.st with rule50; ep_square } } in
       assert (pos_is_ok pos);
-      Ok pos
+      if is_playable pos then Ok pos else Error "Illegal position"
     | _ -> Error "Invalid FEN format"
   ;;
 

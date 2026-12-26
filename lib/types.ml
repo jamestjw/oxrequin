@@ -20,10 +20,17 @@ open Base
 
 (* TODO: Make a module out of this to prevent exposing unnecessary details *)
 module Types = struct
+  (* The derived [equal] and [of_enum] functions go through a jump table and a
+     table of options. OCaml already stores the constructors of an enum as the
+     integers from zero, so the hot paths compare and convert those instead. *)
+  external unsafe_of_enum : int -> 'a = "%identity"
+
   type colour =
     | WHITE
     | BLACK
-  [@@deriving enum, eq, ord, sexp]
+  [@@deriving enum, ord, sexp]
+
+  let equal_colour a b = Int.equal (colour_to_enum a) (colour_to_enum b)
 
   let other_colour = function
     | WHITE -> BLACK
@@ -109,7 +116,9 @@ module Types = struct
     | ROOK
     | QUEEN
     | KING
-  [@@deriving enum, sexp, ord, eq, show]
+  [@@deriving enum, sexp, ord, show]
+
+  let equal_piece_type a b = Int.equal (piece_type_to_enum a) (piece_type_to_enum b)
 
   let all_piece_types = [ PAWN; KNIGHT; BISHOP; ROOK; QUEEN; KING ]
 
@@ -128,7 +137,14 @@ module Types = struct
     | B_ROOK
     | B_QUEEN
     | B_KING
-  [@@deriving enum, eq, show, ord, sexp]
+  [@@deriving enum, show, ord, sexp]
+
+  let equal_piece a b = Int.equal (piece_to_enum a) (piece_to_enum b)
+
+  let piece_of_enum_exn n : piece =
+    assert (Option.is_some (piece_of_enum n));
+    unsafe_of_enum n
+  ;;
 
   let all_pieces =
     [ W_PAWN
@@ -229,7 +245,14 @@ module Types = struct
     | F8
     | G8
     | H8
-  [@@deriving enum, sexp, ord, eq, show { with_path = false }]
+  [@@deriving enum, sexp, ord, show { with_path = false }]
+
+  let equal_square a b = Int.equal (square_to_enum a) (square_to_enum b)
+
+  let square_of_enum_exn n : square =
+    assert (Option.is_some (square_of_enum n));
+    unsafe_of_enum n
+  ;;
 
   let all_squares =
     [ A1
@@ -389,7 +412,14 @@ module Types = struct
     | FILE_F
     | FILE_G
     | FILE_H
-  [@@deriving enum, sexp, ord, eq]
+  [@@deriving enum, sexp, ord]
+
+  let equal_file a b = Int.equal (file_to_enum a) (file_to_enum b)
+
+  let file_of_enum_exn n : file =
+    assert (Option.is_some (file_of_enum n));
+    unsafe_of_enum n
+  ;;
 
   let all_files = [ FILE_A; FILE_B; FILE_C; FILE_D; FILE_E; FILE_F; FILE_G; FILE_H ]
 
@@ -402,7 +432,14 @@ module Types = struct
     | RANK_6
     | RANK_7
     | RANK_8
-  [@@deriving enum, sexp, ord, eq]
+  [@@deriving enum, sexp, ord]
+
+  let equal_rank a b = Int.equal (rank_to_enum a) (rank_to_enum b)
+
+  let rank_of_enum_exn n : rank =
+    assert (Option.is_some (rank_of_enum n));
+    unsafe_of_enum n
+  ;;
 
   let all_ranks = [ RANK_1; RANK_2; RANK_3; RANK_4; RANK_5; RANK_6; RANK_7; RANK_8 ]
 
@@ -423,7 +460,7 @@ module Types = struct
     List.rev
     @@ List.fold
          ~init:[]
-         ~f:(fun acc i -> (Stdlib.Option.get @@ square_of_enum @@ (base + i)) :: acc)
+         ~f:(fun acc i -> square_of_enum_exn (base + i) :: acc)
          Utils.(0 -- 7)
   ;;
 
@@ -439,6 +476,10 @@ module Types = struct
   ;;
 
   let sq_sub_dir sq dir = square_to_enum sq - direction_to_enum dir |> square_of_enum
+
+  let sq_sub_dir_exn sq dir =
+    square_to_enum sq - direction_to_enum dir |> square_of_enum_exn
+  ;;
 
   let sq_sub_dir_twice sq dir =
     match sq_sub_dir sq dir with
@@ -458,15 +499,13 @@ module Types = struct
   (* Swap A1 <-> A8 *)
   let flip_sq_rank sq =
     Int.bit_xor (square_to_enum sq) (square_to_enum A8)
-    |> square_of_enum
-    |> Stdlib.Option.get
+    |> square_of_enum_exn
   ;;
 
   (* Swap A1 <-> H1 *)
   let flip_sq_file sq =
     Int.bit_xor (square_to_enum sq) (square_to_enum H1)
-    |> square_of_enum
-    |> Stdlib.Option.get
+    |> square_of_enum_exn
   ;;
 
   let flip_piece_colour = function
@@ -556,18 +595,17 @@ module Types = struct
 
   let mk_square ~file ~rank =
     Int.shift_left (rank_to_enum rank) 3 + file_to_enum file
-    |> square_of_enum
-    |> Stdlib.Option.get
+    |> square_of_enum_exn
   ;;
 
   let file_of_sq sq =
     (* The 3 lower bits completely determine the rank of the square *)
-    Int.bit_and (square_to_enum sq) 0b111 |> file_of_enum |> Stdlib.Option.get
+    Int.bit_and (square_to_enum sq) 0b111 |> file_of_enum_exn
   ;;
 
   let rank_of_sq sq =
     (* Everything after the 3 lower bits determine the rank *)
-    Int.shift_right_logical (square_to_enum sq) 3 |> rank_of_enum |> Stdlib.Option.get
+    Int.shift_right_logical (square_to_enum sq) 3 |> rank_of_enum_exn
   ;;
 
   (* Find the 'equivalent' square from the perspective of the other colour, e.g.
@@ -578,7 +616,7 @@ module Types = struct
       | WHITE -> 0
       | BLACK -> 0b111000
     in
-    Int.bit_xor (square_to_enum sq) colour_mask |> square_of_enum |> Stdlib.Option.get
+    Int.bit_xor (square_to_enum sq) colour_mask |> square_of_enum_exn
   ;;
 
   let relative_rank colour rank =
@@ -587,7 +625,7 @@ module Types = struct
       | WHITE -> 0
       | BLACK -> 0b111
     in
-    Int.bit_xor (rank_to_enum rank) colour_mask |> rank_of_enum |> Stdlib.Option.get
+    Int.bit_xor (rank_to_enum rank) colour_mask |> rank_of_enum_exn
   ;;
 
   (* Given a square, give us the relative rank of it, e.g. the F7 square
@@ -607,7 +645,14 @@ module Types = struct
     | PROMOTION
     | EN_PASSANT
     | CASTLING
-  [@@deriving enum, ord, eq, sexp, show]
+  [@@deriving enum, ord, sexp, show]
+
+  let equal_move_type a b = Int.equal (move_type_to_enum a) (move_type_to_enum b)
+
+  let move_type_of_enum_exn n : move_type =
+    assert (Option.is_some (move_type_of_enum n));
+    unsafe_of_enum n
+  ;;
 
   type move = Move of int [@@unboxed] [@@deriving sexp]
 
@@ -653,16 +698,15 @@ module Types = struct
   let move_src (Move data) =
     Int.shift_right_logical data 6
     |> Int.bit_and 0b111111
-    |> square_of_enum
-    |> Stdlib.Option.get
+    |> square_of_enum_exn
   ;;
 
   let move_dst (Move data) =
-    Int.bit_and data 0b111111 |> square_of_enum |> Stdlib.Option.get
+    Int.bit_and data 0b111111 |> square_of_enum_exn
   ;;
 
   let get_move_type (Move data) =
-    Int.shift_right data 14 |> move_type_of_enum |> Stdlib.Option.get
+    Int.shift_right data 14 |> move_type_of_enum_exn
   ;;
 
   let get_ppt (Move data as m) =

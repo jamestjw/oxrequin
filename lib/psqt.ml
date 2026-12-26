@@ -178,14 +178,21 @@ let piece_square_table =
 ;;
 [@@@ocamlformat "enable"]
 
-let piece_square_table_for_colour =
-  let build_for_colour colour =
-    Array.init (Array.length piece_square_table) ~f:(fun pt_idx ->
-      let table = Array.get piece_square_table pt_idx in
-      Array.init 64 ~f:(fun sq_idx ->
-        let sq = Types.square_of_enum sq_idx |> Stdlib.Option.get in
-        let rel_sq_idx = Types.square_to_enum (Types.relative_sq colour sq) in
-        Array.get table rel_sq_idx))
+(* The value of each piece on each square, positive for White. *)
+let signed_values =
+  let value piece sq =
+    let colour = Types.color_of_piece piece in
+    let table = piece_square_table.(Types.piece_type_to_enum (Types.type_of_piece piece)) in
+    let value = table.(Types.square_to_enum (Types.relative_sq colour sq)) in
+    match colour with
+    | Types.WHITE -> value
+    | Types.BLACK -> Score.neg value
   in
-  [| build_for_colour Types.WHITE; build_for_colour Types.BLACK |]
+  List.cartesian_product Types.all_pieces Types.all_squares
+  |> List.map ~f:(fun (piece, sq) -> value piece sq)
+  |> Array.of_list
+;;
+
+let signed_value piece sq : Score.t =
+  signed_values.((Types.piece_to_enum piece * 64) + Types.square_to_enum sq)
 ;;

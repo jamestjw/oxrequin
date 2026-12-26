@@ -34,8 +34,18 @@ let%test_unit "UCI accepts legal castling and rejects illegal moves and malforme
     ; "startpos moves e1g1"
     ; "fen 8/8/8/8/8/8/8/8 w - - 0 1"
     ; "fen 7k/8/8/8/8/8/8/8K w - - 0 1"
+    ; "fen 4k3/8/8/8/8/8/8/4R1K1 w - - 0 1"
+    ; "fen P3k3/8/8/8/8/8/8/4K3 w - - 0 1"
+    ; "fen 4k3/8/8/8/8/8/8/p3K3 w - - 0 1"
     ]
     ~f:(fun command -> assert (Result.is_error (parse command)))
+;;
+
+let%test_unit "castling rights need a rook and a king on the back rank" =
+  let has_rights fen = P.has_castling_rights (position fen) in
+  assert (has_rights "4k3/8/8/8/8/8/8/R3K3 w A - 0 1");
+  assert (not (has_rights "4k3/8/8/8/8/8/8/R3K3 w B - 0 1"));
+  assert (not (has_rights "4k3/8/8/8/8/8/4K3/R7 w Q - 0 1"))
 ;;
 
 let%test_unit "UCI searches normally with an unusable SyzygyPath" =
