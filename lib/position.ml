@@ -8,59 +8,55 @@ module Position = struct
   type key = UInt64.t
 
   type by_colour =
-    { white : BB.t
-    ; black : BB.t
+    { white : int64_u
+    ; black : int64_u
     }
 
-  let no_colours = { white = BB.empty; black = BB.empty }
+  let no_colours = { white = #0L; black = #0L }
 
   let by_colour b = function
-    | Types.WHITE -> b.white
-    | Types.BLACK -> b.black
+    | Types.WHITE -> BB.box b.white
+    | Types.BLACK -> BB.box b.black
   ;;
+
+  let[@inline] toggle bb sq = BB.unbox (BB.bb_xor_sq (BB.box bb) sq)
 
   let toggle_piece_colour b piece sq =
     match Types.color_of_piece piece with
-    | Types.WHITE -> { b with white = BB.bb_xor_sq b.white sq }
-    | Types.BLACK -> { b with black = BB.bb_xor_sq b.black sq }
+    | Types.WHITE -> { b with white = toggle b.white sq }
+    | Types.BLACK -> { b with black = toggle b.black sq }
   ;;
 
   type by_type =
-    { pawns : BB.t
-    ; knights : BB.t
-    ; bishops : BB.t
-    ; rooks : BB.t
-    ; queens : BB.t
-    ; kings : BB.t
+    { pawns : int64_u
+    ; knights : int64_u
+    ; bishops : int64_u
+    ; rooks : int64_u
+    ; queens : int64_u
+    ; kings : int64_u
     }
 
   let no_pieces =
-    { pawns = BB.empty
-    ; knights = BB.empty
-    ; bishops = BB.empty
-    ; rooks = BB.empty
-    ; queens = BB.empty
-    ; kings = BB.empty
-    }
+    { pawns = #0L; knights = #0L; bishops = #0L; rooks = #0L; queens = #0L; kings = #0L }
   ;;
 
   let by_type b = function
-    | Types.PAWN -> b.pawns
-    | Types.KNIGHT -> b.knights
-    | Types.BISHOP -> b.bishops
-    | Types.ROOK -> b.rooks
-    | Types.QUEEN -> b.queens
-    | Types.KING -> b.kings
+    | Types.PAWN -> BB.box b.pawns
+    | Types.KNIGHT -> BB.box b.knights
+    | Types.BISHOP -> BB.box b.bishops
+    | Types.ROOK -> BB.box b.rooks
+    | Types.QUEEN -> BB.box b.queens
+    | Types.KING -> BB.box b.kings
   ;;
 
   let toggle_piece_type b piece sq =
     match Types.type_of_piece piece with
-    | Types.PAWN -> { b with pawns = BB.bb_xor_sq b.pawns sq }
-    | Types.KNIGHT -> { b with knights = BB.bb_xor_sq b.knights sq }
-    | Types.BISHOP -> { b with bishops = BB.bb_xor_sq b.bishops sq }
-    | Types.ROOK -> { b with rooks = BB.bb_xor_sq b.rooks sq }
-    | Types.QUEEN -> { b with queens = BB.bb_xor_sq b.queens sq }
-    | Types.KING -> { b with kings = BB.bb_xor_sq b.kings sq }
+    | Types.PAWN -> { b with pawns = toggle b.pawns sq }
+    | Types.KNIGHT -> { b with knights = toggle b.knights sq }
+    | Types.BISHOP -> { b with bishops = toggle b.bishops sq }
+    | Types.ROOK -> { b with rooks = toggle b.rooks sq }
+    | Types.QUEEN -> { b with queens = toggle b.queens sq }
+    | Types.KING -> { b with kings = toggle b.kings sq }
   ;;
 
   type pins =
@@ -157,8 +153,8 @@ module Position = struct
   let moved_piece pos m = piece_on pos @@ Types.move_src m
   let moved_piece_exn pos m = piece_on_exn pos @@ Types.move_src m
   let pieces_of_pt { by_type_bb; _ } pt = by_type by_type_bb pt
-  let rook_sliders pos = BB.bb_or pos.by_type_bb.rooks pos.by_type_bb.queens
-  let bishop_sliders pos = BB.bb_or pos.by_type_bb.bishops pos.by_type_bb.queens
+  let rook_sliders pos = BB.bb_or (pieces_of_pt pos Types.ROOK) (pieces_of_pt pos Types.QUEEN)
+  let bishop_sliders pos = BB.bb_or (pieces_of_pt pos Types.BISHOP) (pieces_of_pt pos Types.QUEEN)
   let pieces_of_colour { by_colour_bb; _ } colour = by_colour by_colour_bb colour
 
   (* Get all pieces *)
@@ -533,12 +529,12 @@ module Position = struct
     let all_pieces = pieces pos in
     let bishop_attacks = BB.attacks_bb_occupied Types.BISHOP king_sq all_pieces in
     let rook_attacks = BB.attacks_bb_occupied Types.ROOK king_sq all_pieces in
-    { pawns = BB.pawn_attacks_bb_from_sq enemy_colour king_sq
-    ; knights = BB.attacks_bb Types.KNIGHT king_sq
-    ; bishops = bishop_attacks
-    ; rooks = rook_attacks
-    ; queens = BB.bb_or bishop_attacks rook_attacks
-    ; kings = BB.empty
+    { pawns = BB.unbox (BB.pawn_attacks_bb_from_sq enemy_colour king_sq)
+    ; knights = BB.unbox (BB.attacks_bb Types.KNIGHT king_sq)
+    ; bishops = BB.unbox bishop_attacks
+    ; rooks = BB.unbox rook_attacks
+    ; queens = BB.unbox (BB.bb_or bishop_attacks rook_attacks)
+    ; kings = BB.unbox BB.empty
     }
   ;;
 
@@ -1147,20 +1143,21 @@ module Position = struct
   let rec wins_exchange pos sq stm attackers occupied swap wins =
     let attackers = BB.bb_and attackers occupied in
     let ours = free_attackers pos stm attackers occupied in
-    let { pawns; knights; bishops; rooks; queens; _ } = pos.by_type_bb in
+    let ours_of pt = BB.bb_and ours (pieces_of_pt pos pt) in
     let them = Types.other_colour stm in
     (* Moving a piece away can reveal a slider behind it. *)
-    let[@inline] capture_with pieces value ~reveals =
+    let[@inline] capture_with pt value ~reveals =
       let swap = value - swap in
       let is_decided = if wins then swap < 0 else swap <= 0 in
       if is_decided
       then not wins
       else (
-        let occupied = BB.bb_xor occupied (BB.lsb (BB.bb_and ours pieces)) in
+        let occupied = BB.bb_xor occupied (BB.lsb (ours_of pt)) in
         let attackers = BB.bb_or attackers (reveals occupied) in
         wins_exchange pos sq them attackers occupied swap (not wins))
     in
     let nothing _ = BB.empty in
+    let has pt = BB.bb_not_zero (ours_of pt) in
     let diagonals occupied =
       BB.bb_and (BB.attacks_bb_occupied Types.BISHOP sq occupied) (bishop_sliders pos)
     in
@@ -1169,16 +1166,16 @@ module Position = struct
     in
     if BB.bb_is_empty ours
     then wins
-    else if BB.overlaps ours pawns
-    then capture_with pawns Types.pawn_value ~reveals:diagonals
-    else if BB.overlaps ours knights
-    then capture_with knights Types.knight_value ~reveals:nothing
-    else if BB.overlaps ours bishops
-    then capture_with bishops Types.bishop_value ~reveals:diagonals
-    else if BB.overlaps ours rooks
-    then capture_with rooks Types.rook_value ~reveals:lines
-    else if BB.overlaps ours queens
-    then capture_with queens Types.queen_value ~reveals:(slider_attackers pos sq)
+    else if has Types.PAWN
+    then capture_with Types.PAWN Types.pawn_value ~reveals:diagonals
+    else if has Types.KNIGHT
+    then capture_with Types.KNIGHT Types.knight_value ~reveals:nothing
+    else if has Types.BISHOP
+    then capture_with Types.BISHOP Types.bishop_value ~reveals:diagonals
+    else if has Types.ROOK
+    then capture_with Types.ROOK Types.rook_value ~reveals:lines
+    else if has Types.QUEEN
+    then capture_with Types.QUEEN Types.queen_value ~reveals:(slider_attackers pos sq)
     else (
       let king_would_be_taken = BB.overlaps attackers (pieces_of_colour pos them) in
       if king_would_be_taken then wins else not wins)
@@ -1217,9 +1214,10 @@ module Position = struct
   let dark_squares = BB.box (UInt64.unbox (UInt64.of_int64 0xaa55aa55aa55aa55L))
   let light_squares = BB.bb_not dark_squares
 
-  let has_dead_material { by_type_bb = { pawns; knights; bishops; rooks; queens; _ }; _ } =
-    BB.bb_is_empty pawns
-    && BB.bb_is_empty (BB.bb_or rooks queens)
+  let has_dead_material pos =
+    let knights = pieces_of_pt pos Types.KNIGHT in
+    let bishops = pieces_of_pt pos Types.BISHOP in
+    BB.bb_is_empty (BB.bb_or (pieces_of_pt pos Types.PAWN) (rook_sliders pos))
     && ((not (BB.more_than_one (BB.bb_or knights bishops)))
         || (BB.bb_is_empty knights
             && (BB.bb_is_empty (BB.bb_and bishops dark_squares)
