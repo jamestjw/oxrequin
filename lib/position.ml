@@ -19,10 +19,10 @@ module Position = struct
     | Types.BLACK -> b.black
   ;;
 
-  let set_colour b colour mask =
-    match colour with
-    | Types.WHITE -> { b with white = mask }
-    | Types.BLACK -> { b with black = mask }
+  let toggle_piece_colour b piece sq =
+    match Types.color_of_piece piece with
+    | Types.WHITE -> { b with white = BB.bb_xor_sq b.white sq }
+    | Types.BLACK -> { b with black = BB.bb_xor_sq b.black sq }
   ;;
 
   type by_type =
@@ -53,14 +53,14 @@ module Position = struct
     | Types.KING -> b.kings
   ;;
 
-  let set_type b pt mask =
-    match pt with
-    | Types.PAWN -> { b with pawns = mask }
-    | Types.KNIGHT -> { b with knights = mask }
-    | Types.BISHOP -> { b with bishops = mask }
-    | Types.ROOK -> { b with rooks = mask }
-    | Types.QUEEN -> { b with queens = mask }
-    | Types.KING -> { b with kings = mask }
+  let toggle_piece_type b piece sq =
+    match Types.type_of_piece piece with
+    | Types.PAWN -> { b with pawns = BB.bb_xor_sq b.pawns sq }
+    | Types.KNIGHT -> { b with knights = BB.bb_xor_sq b.knights sq }
+    | Types.BISHOP -> { b with bishops = BB.bb_xor_sq b.bishops sq }
+    | Types.ROOK -> { b with rooks = BB.bb_xor_sq b.rooks sq }
+    | Types.QUEEN -> { b with queens = BB.bb_xor_sq b.queens sq }
+    | Types.KING -> { b with kings = BB.bb_xor_sq b.kings sq }
   ;;
 
   type pins =
@@ -266,7 +266,6 @@ module Position = struct
   ;;
 
   let captured_piece { st = { captured_piece; _ }; _ } = captured_piece
-  let toggle_type types pt mask = set_type types pt (BB.bb_xor (by_type types pt) mask)
 
   let put_piece pos piece sq =
     assert (is_empty pos sq);
@@ -275,12 +274,9 @@ module Position = struct
       board
       (Types.square_to_enum sq)
       (Char.of_int_exn (Types.piece_to_enum piece));
-    let mask = BB.square_bb sq in
-    let colour = Types.color_of_piece piece in
     { pos with
-      by_type_bb = toggle_type pos.by_type_bb (Types.type_of_piece piece) mask
-    ; by_colour_bb =
-        set_colour pos.by_colour_bb colour (BB.bb_xor (pieces_of_colour pos colour) mask)
+      by_type_bb = toggle_piece_type pos.by_type_bb piece sq
+    ; by_colour_bb = toggle_piece_colour pos.by_colour_bb piece sq
     ; board = Bytes.unsafe_to_string ~no_mutation_while_string_reachable:board
     }
   ;;
@@ -405,6 +401,15 @@ module Position = struct
   let get_zobrist_ep sq =
     Array.get zobrist_data.en_passant (Types.file_of_sq sq |> Types.file_to_enum)
   ;;
+
+  let toggle_piece_key key piece sq = UInt64.logxor key (get_zobrist_psq piece sq)
+
+  let toggle_ep_key key ep_square =
+    Option.fold ep_square ~init:key ~f:(fun key sq ->
+      UInt64.logxor key (get_zobrist_ep sq))
+  ;;
+
+  let toggle_castling_key key rights = UInt64.logxor key zobrist_data.castling.(rights)
 
   let signed_psq_value piece sq =
     let colour = Types.color_of_piece piece in
@@ -565,94 +570,70 @@ module Position = struct
 
   let attackers_to_sq pos sq = attackers_to_occupied pos sq (pieces pos)
 
-  (* TODO: Unit test this *)
-  let set_state ({ side_to_move; _ } as pos) =
-    let rec do_pieces pieces_bb (key, pawn_key, white_npm, black_npm, psq_score) =
-      if BB.bb_not_zero pieces_bb
-      then (
-        let sq_bb, rest = BB.pop_lsb pieces_bb in
-        let sq = BB.bb_to_square sq_bb in
-        let sq_enum = Types.square_to_enum sq in
-        let piece = piece_on_exn pos sq in
-        let piece_enum = Types.piece_to_enum piece in
-        let key =
-          UInt64.logxor key @@ Utils.matrix_get zobrist_data.psq piece_enum sq_enum
-        in
-        let psq_score = Score.add psq_score (signed_psq_value piece sq) in
-        let pawn_key, white_npm, black_npm =
-          match Types.type_of_piece piece with
-          | Types.PAWN ->
-            ( UInt64.logxor pawn_key
-              @@ Utils.matrix_get zobrist_data.psq piece_enum sq_enum
-            , white_npm
-            , black_npm )
-          (* King doesn't affect pawn key or npm *)
-          | Types.KING -> pawn_key, white_npm, black_npm
-          (* Increment npm *)
-          | _ ->
-            (match Types.color_of_piece piece with
-             | Types.WHITE -> pawn_key, white_npm + Types.piece_value piece, black_npm
-             | Types.BLACK -> pawn_key, white_npm, black_npm + Types.piece_value piece)
-        in
-        do_pieces rest (key, pawn_key, white_npm, black_npm, psq_score))
-      else key, pawn_key, white_npm, black_npm, psq_score
+  let square_behind colour sq =
+    Types.sq_sub_dir sq (Types.pawn_push_direction colour) |> Stdlib.Option.get
+  ;;
+
+  (* Castling is encoded as the king capturing its own rook. Both end on the
+     same squares in Chess960 as in standard chess. *)
+  let castled_king_sq us ~king ~rook =
+    Types.relative_sq
+      us
+      (if Types.compare_square rook king > 0 then Types.G1 else Types.C1)
+  ;;
+
+  let castled_rook_sq us ~king ~rook =
+    Types.relative_sq
+      us
+      (if Types.compare_square rook king > 0 then Types.F1 else Types.D1)
+  ;;
+
+  let is_pawn piece = Types.equal_piece_type Types.PAWN (Types.type_of_piece piece)
+
+  let toggle_pawn_key key piece sq =
+    if is_pawn piece then toggle_piece_key key piece sq else key
+  ;;
+
+  let non_pawn_value colour piece =
+    if Types.equal_colour colour (Types.color_of_piece piece) && not (is_pawn piece)
+    then Types.piece_value piece
+    else 0
+  ;;
+
+  let set_state ({ side_to_move = us; st; _ } as pos) =
+    let fold_pieces ~init ~f =
+      BB.fold_sq (pieces pos) ~init ~f:(fun acc sq -> f acc (piece_on_exn pos sq) sq)
     in
-    let checkers_bb =
-      attackers_to_sq pos (square_of_pt_and_colour pos Types.KING side_to_move)
-      |> BB.bb_and (pieces_of_colour pos (Types.other_colour side_to_move))
+    let non_pawn_material colour =
+      fold_pieces ~init:0 ~f:(fun sum piece _ -> sum + non_pawn_value colour piece)
     in
-    let all_pieces = pieces pos in
-    let key, pawn_key, white_npm, black_npm, psq_score =
-      do_pieces
-        all_pieces
-        ( UInt64.zero
-        , zobrist_data.no_pawns
-        , Types.value_zero
-        , Types.value_zero
-        , Score.zero )
+    let side_key =
+      match us with
+      | Types.WHITE -> UInt64.zero
+      | Types.BLACK -> zobrist_data.side
     in
-    let key =
-      match pos.st.ep_square with
-      | Some ep_square ->
-        UInt64.logxor key
-        @@ Array.get zobrist_data.en_passant
-        @@ Types.file_to_enum
-        @@ Types.file_of_sq ep_square
-      | None -> key
-    in
-    (* The default value is zobrist_data.side, we save computation by
-       toggling it when its black to move. *)
-    let key =
-      match side_to_move with
-      | Types.WHITE -> key
-      | Types.BLACK -> UInt64.logxor key zobrist_data.side
-    in
-    let key =
-      UInt64.logxor key @@ Array.get zobrist_data.castling pos.st.castling_rights
-    in
+    let key = fold_pieces ~init:side_key ~f:toggle_piece_key in
+    let key = toggle_castling_key (toggle_ep_key key st.ep_square) st.castling_rights in
     let material_key =
-      List.fold
-        ~init:UInt64.zero
-        ~f:(fun mk pc ->
-          let piece_enum = Types.piece_to_enum pc in
-          let cnt = count_by_piece pos pc in
-          List.fold
-            ~init:mk
-            ~f:(fun mk cnt ->
-              UInt64.logxor mk @@ Utils.matrix_get zobrist_data.psq piece_enum cnt)
-            Utils.(0 -- (cnt - 1)))
-        Types.all_pieces
+      List.fold Types.all_pieces ~init:UInt64.zero ~f:(fun key piece ->
+        List.init (count_by_piece pos piece) ~f:(get_zobrist_psq_with_count piece)
+        |> List.fold ~init:key ~f:UInt64.logxor)
     in
     { pos with
       st =
-        { pos.st with
+        { st with
           key
-        ; pawn_key
+        ; pawn_key = fold_pieces ~init:zobrist_data.no_pawns ~f:toggle_pawn_key
         ; material_key
-        ; psq_score
-        ; checkers_bb
-        ; white_non_pawn_material = white_npm
-        ; black_non_pawn_material = black_npm
+        ; psq_score =
+            fold_pieces ~init:Score.zero ~f:(fun score piece sq ->
+              Score.add score (signed_psq_value piece sq))
+        ; checkers_bb =
+            BB.bb_and
+              (attackers_to_sq pos (square_of_pt_and_colour pos Types.KING us))
+              (pieces_of_colour pos (Types.other_colour us))
+        ; white_non_pawn_material = non_pawn_material Types.WHITE
+        ; black_non_pawn_material = non_pawn_material Types.BLACK
         }
     }
   ;;
@@ -1101,230 +1082,186 @@ module Position = struct
     if end_idx >= 4 then helper 4 (Stdlib.Option.get previous.previous) else 0
   ;;
 
+  type change =
+    { piece : Types.piece
+    ; src : Types.square
+    ; placed : Types.piece
+    ; dst : Types.square
+    ; captured : Types.piece option
+    ; capture_sq : Types.square
+    ; castled_rook : (Types.piece * Types.square * Types.square) option
+    }
+
+  let[@inline] change_of_move ({ side_to_move = us; _ } as pos) m =
+    let src = Types.move_src m in
+    let dst = Types.move_dst m in
+    let piece = piece_on_exn pos src in
+    let captured = piece_on pos dst in
+    let change =
+      { piece; src; placed = piece; dst; captured; capture_sq = dst; castled_rook = None }
+    in
+    match Types.get_move_type m with
+    | Types.NORMAL -> change
+    | Types.PROMOTION ->
+      { change with placed = Types.mk_piece us (Types.get_ppt m |> Stdlib.Option.get) }
+    | Types.EN_PASSANT ->
+      let capture_sq = square_behind us dst in
+      { change with captured = piece_on pos capture_sq; capture_sq }
+    | Types.CASTLING ->
+      let rook_dst = castled_rook_sq us ~king:src ~rook:dst in
+      { change with
+        dst = castled_king_sq us ~king:src ~rook:dst
+      ; captured = None
+      ; castled_rook = Some (Types.mk_piece us Types.ROOK, dst, rook_dst)
+      }
+  ;;
+
+  (* Pieces leave before any arrive, because the king and the rook can swap
+     squares in Chess960. *)
+  let fold_change change ~init ~remove ~add =
+    let acc = remove init change.piece change.src in
+    let acc =
+      match change.captured with
+      | Some piece -> remove acc piece change.capture_sq
+      | None -> acc
+    in
+    match change.castled_rook with
+    | None -> add acc change.placed change.dst
+    | Some (rook, src, dst) ->
+      let acc = add (remove acc rook src) change.placed change.dst in
+      add acc rook dst
+  ;;
+
+  let toggle_change change ~init ~f = fold_change change ~init ~remove:f ~add:f
+  let is_promotion { piece; placed; _ } = not (phys_equal piece placed)
+
+  let[@inline] board_after board change =
+    let board = Bytes.of_string board in
+    fold_change
+      change
+      ~init:()
+      ~remove:(fun () _ sq -> Bytes.set board (Types.square_to_enum sq) '\255')
+      ~add:(fun () piece sq ->
+        Bytes.set
+          board
+          (Types.square_to_enum sq)
+          (Char.of_int_exn (Types.piece_to_enum piece)));
+    Bytes.unsafe_to_string ~no_mutation_while_string_reachable:board
+  ;;
+
+  let[@inline] psq_score_after score change =
+    fold_change
+      change
+      ~init:score
+      ~remove:(fun score piece sq -> Score.Infix.(score - signed_psq_value piece sq))
+      ~add:(fun score piece sq -> Score.Infix.(score + signed_psq_value piece sq))
+  ;;
+
+  let[@inline] non_pawn_material_after material change colour =
+    let lost = Option.value_map change.captured ~default:0 ~f:(non_pawn_value colour) in
+    let gained = if is_promotion change then non_pawn_value colour change.placed else 0 in
+    material - lost + gained
+  ;;
+
+  (* The material key has one entry per piece on the board, numbered from zero. *)
+  let[@inline] material_key_after key change ~count_after =
+    let key =
+      Option.fold change.captured ~init:key ~f:(fun key captured ->
+        UInt64.logxor key (get_zobrist_psq_with_count captured (count_after captured)))
+    in
+    if is_promotion change
+    then
+      UInt64.logxor
+        key
+        (get_zobrist_psq_with_count change.placed (count_after change.placed - 1))
+      |> UInt64.logxor
+           (get_zobrist_psq_with_count change.piece (count_after change.piece))
+    else key
+  ;;
+
+  let[@inline] ep_square_after us { piece; src; dst; _ } ~their_pawns =
+    let is_double_push =
+      is_pawn piece && Types.square_to_enum src lxor Types.square_to_enum dst = 16
+    in
+    if not is_double_push
+    then None
+    else (
+      let skipped = square_behind us dst in
+      Option.some_if
+        (BB.overlaps (BB.pawn_attacks_bb_from_sq us skipped) their_pawns)
+        skipped)
+  ;;
+
+  let[@inline] castling_rights_after rights masks { src; dst; _ } =
+    let lost = masks.(Types.square_to_enum src) lor masks.(Types.square_to_enum dst) in
+    rights land lnot lost
+  ;;
+
   (* Makes a move, and saves all information necessary
      to a StateInfo object. The move is assumed to be legal. Pseudo-legal
      moves should be filtered out before this function is called. *)
   let do_move ({ st; side_to_move = us; _ } as pos) m gives_check =
     assert (Types.move_is_ok m);
     let them = Types.other_colour us in
-    let move_type = Types.get_move_type m in
-    let src = Types.move_src m in
-    let dst = Types.move_dst m in
-    let piece = piece_on_exn pos src in
-    let pt = Types.type_of_piece piece in
-    let is_pawn = Types.equal_piece_type Types.PAWN pt in
-    let is_castling = Types.equal_move_type Types.CASTLING move_type in
-    (* Castling is encoded as the king capturing its own rook. *)
-    let is_kingside = Types.compare_square dst src > 0 in
-    let piece_dst =
-      if is_castling
-      then Types.relative_sq us (if is_kingside then Types.G1 else Types.C1)
-      else dst
-    in
-    let placed_piece =
-      match Types.get_ppt m with
-      | Some promoted -> Types.mk_piece us promoted
-      | None -> piece
-    in
-    let capture_sq =
-      if Types.equal_move_type Types.EN_PASSANT move_type
-      then Types.sq_sub_dir dst (Types.pawn_push_direction us) |> Stdlib.Option.get
-      else dst
-    in
-    let captured_piece = if is_castling then None else piece_on pos capture_sq in
-    assert (Types.equal_colour us (Types.color_of_piece piece));
+    let change = change_of_move pos m in
+    assert (Types.equal_colour us (Types.color_of_piece change.piece));
     assert (
-      Option.for_all captured_piece ~f:(fun captured ->
+      Option.for_all change.captured ~f:(fun captured ->
         Types.equal_colour them (Types.color_of_piece captured)
         && not (Types.equal_piece_type Types.KING (Types.type_of_piece captured))));
-    let board = Bytes.of_string pos.board in
-    let set_square sq piece =
-      Bytes.set
-        board
-        (Types.square_to_enum sq)
-        (Char.of_int_exn (Types.piece_to_enum piece))
-    in
-    let clear_square sq = Bytes.set board (Types.square_to_enum sq) '\255' in
-    clear_square src;
-    clear_square capture_sq;
-    set_square piece_dst placed_piece;
-    let moved = BB.bb_xor (BB.square_bb src) (BB.square_bb piece_dst) in
-    let types = pos.by_type_bb in
-    let types =
-      if phys_equal piece placed_piece
-      then toggle_type types pt moved
-      else
-        toggle_type
-          (toggle_type types pt (BB.square_bb src))
-          (Types.type_of_piece placed_piece)
-          (BB.square_bb dst)
-    in
-    let ours = BB.bb_xor (by_colour pos.by_colour_bb us) moved in
-    let theirs = by_colour pos.by_colour_bb them in
-    let key = UInt64.logxor st.key zobrist_data.side in
-    let key =
-      UInt64.logxor key (get_zobrist_psq piece src)
-      |> UInt64.logxor (get_zobrist_psq placed_piece piece_dst)
-    in
-    let psq_score =
-      Score.Infix.(
-        st.psq_score
-        - signed_psq_value piece src
-        + signed_psq_value placed_piece piece_dst)
-    in
-    let types, ours, key, psq_score =
-      if is_castling
-      then (
-        let rook = Types.mk_piece us Types.ROOK in
-        let rook_dst =
-          Types.relative_sq us (if is_kingside then Types.F1 else Types.D1)
-        in
-        set_square rook_dst rook;
-        let moved = BB.bb_xor (BB.square_bb dst) (BB.square_bb rook_dst) in
-        ( toggle_type types Types.ROOK moved
-        , BB.bb_xor ours moved
-        , UInt64.logxor key (get_zobrist_psq rook dst)
-          |> UInt64.logxor (get_zobrist_psq rook rook_dst)
-        , Score.Infix.(
-            psq_score - signed_psq_value rook dst + signed_psq_value rook rook_dst) ))
-      else types, ours, key, psq_score
-    in
-    let types, theirs, key, psq_score =
-      match captured_piece with
-      | Some captured ->
-        let mask = BB.square_bb capture_sq in
-        ( toggle_type types (Types.type_of_piece captured) mask
-        , BB.bb_xor theirs mask
-        , UInt64.logxor key (get_zobrist_psq captured capture_sq)
-        , Score.Infix.(psq_score - signed_psq_value captured capture_sq) )
-      | None -> types, theirs, key, psq_score
-    in
-    let pawn_key =
-      if is_pawn
-      then UInt64.logxor st.pawn_key (get_zobrist_psq piece src)
-      else st.pawn_key
-    in
-    let pawn_key =
-      if is_pawn && phys_equal piece placed_piece
-      then UInt64.logxor pawn_key (get_zobrist_psq piece dst)
-      else pawn_key
-    in
-    let material_key = st.material_key in
-    let white_non_pawn_material = st.white_non_pawn_material in
-    let black_non_pawn_material = st.black_non_pawn_material in
-    let pawn_key, material_key, white_non_pawn_material, black_non_pawn_material =
-      match captured_piece with
-      | None -> pawn_key, material_key, white_non_pawn_material, black_non_pawn_material
-      | Some captured ->
-        let pt = Types.type_of_piece captured in
-        let remaining = BB.popcount (BB.bb_and (by_type types pt) theirs) in
-        let material_key =
-          UInt64.logxor material_key (get_zobrist_psq_with_count captured remaining)
-        in
-        if Types.equal_piece_type Types.PAWN pt
-        then
-          ( UInt64.logxor pawn_key (get_zobrist_psq captured capture_sq)
-          , material_key
-          , white_non_pawn_material
-          , black_non_pawn_material )
-        else (
-          let value = Types.piece_value captured in
-          match them with
-          | Types.WHITE ->
-            ( pawn_key
-            , material_key
-            , white_non_pawn_material - value
-            , black_non_pawn_material )
-          | Types.BLACK ->
-            ( pawn_key
-            , material_key
-            , white_non_pawn_material
-            , black_non_pawn_material - value ))
-    in
-    let material_key, white_non_pawn_material, black_non_pawn_material =
-      if phys_equal piece placed_piece
-      then material_key, white_non_pawn_material, black_non_pawn_material
-      else (
-        let count pt = BB.popcount (BB.bb_and (by_type types pt) ours) in
-        let material_key =
-          UInt64.logxor
-            material_key
-            (get_zobrist_psq_with_count
-               placed_piece
-               (count (Types.type_of_piece placed_piece) - 1))
-          |> UInt64.logxor (get_zobrist_psq_with_count piece (count Types.PAWN))
-        in
-        let value = Types.piece_value placed_piece in
-        match us with
-        | Types.WHITE ->
-          material_key, white_non_pawn_material + value, black_non_pawn_material
-        | Types.BLACK ->
-          material_key, white_non_pawn_material, black_non_pawn_material + value)
-    in
-    let key =
-      match st.ep_square with
-      | Some sq -> UInt64.logxor key (get_zobrist_ep sq)
-      | None -> key
-    in
-    let ep_square =
-      if is_pawn && Types.square_to_enum src lxor Types.square_to_enum dst = 16
-      then (
-        let skipped =
-          Types.sq_sub_dir dst (Types.pawn_push_direction us) |> Stdlib.Option.get
-        in
-        let attackers =
-          BB.bb_and (BB.pawn_attacks_bb_from_sq us skipped) (BB.bb_and types.pawns theirs)
-        in
-        if BB.bb_not_zero attackers then Some skipped else None)
-      else None
-    in
-    let key =
-      match ep_square with
-      | Some sq -> UInt64.logxor key (get_zobrist_ep sq)
-      | None -> key
-    in
-    let castling_rights =
-      st.castling_rights
-      land lnot
-             (pos.castling_rights_mask.(Types.square_to_enum src)
-              lor pos.castling_rights_mask.(Types.square_to_enum dst))
-    in
-    let key =
-      if castling_rights = st.castling_rights
-      then key
-      else
-        UInt64.logxor key zobrist_data.castling.(st.castling_rights)
-        |> UInt64.logxor zobrist_data.castling.(castling_rights)
-    in
-    let rule50 = if is_pawn || Option.is_some captured_piece then 0 else st.rule50 + 1 in
-    let plies_from_null = st.plies_from_null + 1 in
     let new_pos =
       { pos with
-        board = Bytes.unsafe_to_string ~no_mutation_while_string_reachable:board
-      ; by_type_bb = types
-      ; by_colour_bb =
-          (match us with
-           | Types.WHITE -> { white = ours; black = theirs }
-           | Types.BLACK -> { white = theirs; black = ours })
+        board = board_after pos.board change
+      ; by_type_bb = toggle_change change ~init:pos.by_type_bb ~f:toggle_piece_type
+      ; by_colour_bb = toggle_change change ~init:pos.by_colour_bb ~f:toggle_piece_colour
       ; side_to_move = them
       ; game_ply = pos.game_ply + 1
       }
     in
+    let ep_square =
+      ep_square_after
+        us
+        change
+        ~their_pawns:(pieces_of_colour_and_pt new_pos them Types.PAWN)
+    in
+    let castling_rights =
+      castling_rights_after st.castling_rights pos.castling_rights_mask change
+    in
+    let key =
+      toggle_change
+        change
+        ~init:(UInt64.logxor st.key zobrist_data.side)
+        ~f:toggle_piece_key
+    in
+    let key = toggle_ep_key (toggle_ep_key key st.ep_square) ep_square in
+    let key =
+      toggle_castling_key (toggle_castling_key key st.castling_rights) castling_rights
+    in
+    let rule50 =
+      if is_pawn change.piece || Option.is_some change.captured then 0 else st.rule50 + 1
+    in
+    let plies_from_null = st.plies_from_null + 1 in
     let checkers_bb =
       if gives_check
       then
         attackers_to_sq new_pos (square_of_pt_and_colour new_pos Types.KING them)
-        |> BB.bb_and ours
+        |> BB.bb_and (pieces_of_colour new_pos us)
       else BB.empty
     in
     let new_pos =
       { new_pos with
         st =
-          { material_key
-          ; pawn_key
-          ; psq_score
-          ; white_non_pawn_material
-          ; black_non_pawn_material
+          { material_key =
+              material_key_after
+                st.material_key
+                change
+                ~count_after:(count_by_piece new_pos)
+          ; pawn_key = toggle_change change ~init:st.pawn_key ~f:toggle_pawn_key
+          ; psq_score = psq_score_after st.psq_score change
+          ; white_non_pawn_material =
+              non_pawn_material_after st.white_non_pawn_material change Types.WHITE
+          ; black_non_pawn_material =
+              non_pawn_material_after st.black_non_pawn_material change Types.BLACK
           ; castling_rights
           ; rule50
           ; plies_from_null
@@ -1332,7 +1269,7 @@ module Position = struct
           ; previous = Some st
           ; key
           ; checkers_bb
-          ; captured_piece
+          ; captured_piece = change.captured
           ; repetition = get_repetition_info st ~key ~rule50 ~plies_from_null
           ; static_eval = Types.value_none
           ; white_pins = Null
@@ -1352,15 +1289,9 @@ module Position = struct
   let do_null_move ({ st; _ } as pos) =
     (* We can't do a null move when the player is in check *)
     assert (BB.bb_is_empty @@ checkers pos);
-    let key = UInt64.logxor st.key zobrist_data.side in
-    let key =
-      match st.ep_square with
-      | Some ep_square -> UInt64.logxor key (get_zobrist_ep ep_square)
-      | None -> key
-    in
     let st =
       { st with
-        key
+        key = toggle_ep_key (UInt64.logxor st.key zobrist_data.side) st.ep_square
       ; ep_square = None
       ; rule50 = st.rule50 + 1
       ; plies_from_null = 0
