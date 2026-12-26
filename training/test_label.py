@@ -1,10 +1,13 @@
 import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 import chess
 import chess.engine
-from label import candidates, key, label
+from label import candidates, key, label, material_gap
 
 
 class LabelTest(unittest.TestCase):
@@ -27,6 +30,22 @@ class LabelTest(unittest.TestCase):
         self.assertEqual(len(rows), 4)
         self.assertEqual(len({row["split"] for row in rows}), 1)
         self.assertEqual({row["game"] for row in rows}, {"abcdefgh"})
+        with tempfile.TemporaryDirectory() as directory:
+            prior = Path(directory) / "prior.jsonl"
+            prior.write_text(json.dumps(rows[0]) + "\n")
+            self.assertFalse(list(candidates(io.StringIO(game), 126, previous=prior)))
+            other = game.replace("abcdefgh", "other")
+            fresh = list(candidates(io.StringIO(other), 126, previous=prior))
+            self.assertEqual(len(fresh), 3)
+            self.assertNotIn(rows[0]["fen"], [row["fen"] for row in fresh])
+
+    def test_material_imbalance_treats_colors_equally(self):
+        board = chess.Board()
+        self.assertEqual(material_gap(board), 0)
+        board.remove_piece_at(chess.A1)
+        board.remove_piece_at(chess.B8)
+        self.assertEqual(material_gap(board), 2)
+        self.assertEqual(material_gap(board.mirror()), 2)
 
     def test_keep_side_to_move_cp_and_reject_bounds_mates_and_tactics(self):
         board = chess.Board("4k3/8/8/8/4p3/3P4/8/4K3 b - - 0 1")

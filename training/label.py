@@ -4,7 +4,7 @@ import io
 import json
 import random
 import subprocess
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ProcessPoolExecutor
 from itertools import batched, islice
 from pathlib import Path
@@ -29,21 +29,57 @@ def key(board):
     return (board if board.turn else board.mirror()).board_fen()
 
 
-def candidates(stream, seed):
+def exclusions(previous):
     seen = set()
+    games = set()
     for path in ("bin/balanced-2000.epd", "test/fixtures/tactics.epd"):
         for line in Path(path).read_text().splitlines():
             if line.strip() and not line.startswith("#"):
                 seen.add(key(chess.Board(" ".join(line.split()[:4]))))
+    if previous:
+        with previous.open() as stream:
+            for row in map(json.loads, stream):
+                games.add(row["game"])
+                seen.add(key(chess.Board(row["fen"])))
+    return seen, games
+
+
+def material_gap(board):
+    return abs(
+        sum(
+            value
+            * (
+                chess.popcount(pieces & board.occupied_co[chess.WHITE])
+                - chess.popcount(pieces & board.occupied_co[chess.BLACK])
+            )
+            for value, pieces in (
+                (1, board.pawns),
+                (3, board.knights),
+                (3, board.bishops),
+                (5, board.rooks),
+                (9, board.queens),
+            )
+        )
+    )
+
+
+def candidates(stream, seed, *, balanced=False, previous=None):
+    seen, excluded_games = exclusions(previous)
     rng = random.Random(seed)
     while game := chess.pgn.read_game(stream):
         if game.errors or game.headers.get("Variant", "Standard") != "Standard":
             continue
         game_id = game.headers["Site"].rsplit("/", 1)[-1]
+        if game_id in excluded_games:
+            continue
         subset = split(game_id, seed)
+        rebalance = balanced and subset == "train"
+        sampler = random.Random(f"sample:{seed}:{game_id}") if balanced else rng
         moves = list(game.mainline_moves())
         plies = range(16, len(moves))
-        selected = set(rng.sample(plies, min(8, len(plies))))
+        selected = set(sampler.sample(plies, min(12 if rebalance else 8, len(plies))))
+        if rebalance:
+            selected.update(range(max(16, len(moves) - 8), len(moves)))
         board = game.board()
         for ply, move in enumerate(moves):
             if (
@@ -51,6 +87,12 @@ def candidates(stream, seed):
                 and chess.popcount(board.occupied) > 5
                 and not board.is_check()
                 and not board.is_game_over()
+                and (
+                    not rebalance
+                    or chess.popcount(board.occupied) <= 12
+                    or material_gap(board) <= 1
+                    or sampler.random() < 0.25
+                )
             ):
                 features = key(board)
                 if features not in seen:
@@ -107,25 +149,38 @@ def classical(binary, rows):
     ]
 
 
+def labeled_batches(args, positions):
+    size = min(2048, max(16, args.count // args.jobs))
+    batches = batched(positions, size)
+    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+        pending = deque(
+            pool.submit(process, batch, args) for batch in islice(batches, args.jobs)
+        )
+        while pending:
+            yield pending.popleft().result()
+            if batch := next(batches, None):
+                pending.append(pool.submit(process, batch, args))
+
+
 def generate(args, stream, output):
     counts = Counter()
-    positions = candidates(stream, args.seed)
+    positions = candidates(
+        stream, args.seed, balanced=args.balanced, previous=args.exclude
+    )
     remaining = args.count
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-        while remaining:
-            size = min(2048, max(16, 2 * remaining // args.jobs))
-            batches = list(islice(batched(positions, size), args.jobs))
-            if not batches:
-                raise ValueError("archive exhausted before reaching requested count")
-            futures = [pool.submit(process, batch, args) for batch in batches]
-            for future in futures:
-                rows = classical(args.classical, future.result()[:remaining])
-                for row in rows:
-                    output.write(json.dumps(row) + "\n")
-                    counts[row["split"]] += 1
-                remaining -= len(rows)
-            output.flush()
+    for batch in labeled_batches(args, positions):
+        rows = classical(args.classical, batch[:remaining])
+        for row in rows:
+            output.write(json.dumps(row) + "\n")
+            counts[row["split"]] += 1
+        remaining -= len(rows)
+        output.flush()
+        if not remaining or remaining // 10000 != (remaining + len(rows)) // 10000:
             print(dict(counts), flush=True)
+        if not remaining:
+            break
+    if remaining:
+        raise ValueError("archive exhausted before reaching requested count")
     return counts
 
 
@@ -142,12 +197,22 @@ def main():
     parser.add_argument("--count", type=int, default=100_000)
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=126)
+    parser.add_argument(
+        "--balanced",
+        action="store_true",
+        help="favor equal material and endgames in training",
+    )
+    parser.add_argument(
+        "--exclude", type=Path, help="exclude games and inputs from earlier JSONL data"
+    )
     args = parser.parse_args()
     if min(args.nodes, args.count, args.jobs) < 1:
         parser.error("nodes, count and jobs must be positive")
     with zstandard.open(args.archive, "rb") as source, args.output.open("x") as out:
         counts = generate(args, io.TextIOWrapper(source, encoding="utf-8"), out)
     files = (args.archive, args.teacher, args.net, args.classical, args.output)
+    if args.exclude:
+        files += (args.exclude,)
     manifest = {
         "args": vars(args),
         "splits": counts,
