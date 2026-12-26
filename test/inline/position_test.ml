@@ -60,6 +60,7 @@ let fen pos =
 ;;
 
 let check_against_fresh_position ~chess960 pos =
+  P.assert_consistent pos;
   let fen = fen pos in
   let fresh = P.from_fen ~chess960 fen |> Stdlib.Result.get_ok in
   let same_key name f =
@@ -92,6 +93,10 @@ let starts =
   ; false, "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1"
   ; true, "5rkr/8/8/8/8/8/8/5RKR w HFhf - 0 1"
   ; true, "bqnb1rkr/pp3ppp/3ppn2/2p5/5P2/P2P4/NPP1P1PP/BQ1BNRKR w HFhf - 2 9"
+  ; true, "1k6/8/8/8/8/8/8/4KR1R w F - 0 1"
+  ; true, "4k3/8/8/8/8/8/8/qR1K4 w B - 0 1"
+  ; false, "8/8/8/8/8/8/8/k3K2R w K - 0 1"
+  ; false, "2b4k/8/8/3pP3/8/7K/8/8 w - d6 0 1"
   ]
 ;;
 
@@ -124,4 +129,39 @@ let%test_unit "every move and null move leaves the same state as loading the pos
       play ~chess960 pos 30
     done);
   assert (!castles > 0 && !promotions > 0 && !en_passants > 0)
+;;
+
+let%test_unit "a move is pseudo-legal and legal exactly when it is generated" =
+  let random = Random.State.make [| 126 |] in
+  let check pos =
+    let is_canonical (T.Move bits as move) =
+      T.move_is_ok move && (T.is_promotion move || bits land 0x3000 = 0)
+    in
+    let accepted =
+      List.range 0 0x10000
+      |> List.map ~f:(fun bits -> T.Move bits)
+      |> List.filter ~f:(fun move ->
+        is_canonical move && P.pseudo_legal pos move && P.legal pos move)
+    in
+    let names moves =
+      List.map moves ~f:(fun move ->
+        T.show_move_type (T.get_move_type move) ^ " " ^ T.show_move move)
+      |> List.sort ~compare:String.compare
+    in
+    [%test_result: string list]
+      ~message:(fen pos)
+      (names accepted)
+      ~expect:(names (M.generate_legal pos))
+  in
+  let rec play pos plies =
+    check pos;
+    let moves = M.generate_legal pos in
+    if plies > 0 && not (List.is_empty moves)
+    then
+      play
+        (P.do_move' pos (List.random_element_exn ~random_state:random moves))
+        (plies - 1)
+  in
+  List.iter starts ~f:(fun (chess960, fen) ->
+    play (P.from_fen ~chess960 fen |> Stdlib.Result.get_ok) 40)
 ;;

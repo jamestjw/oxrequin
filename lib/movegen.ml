@@ -15,232 +15,143 @@ module MoveGen = struct
     | NON_EVASIONS (* Generates all pseudo-legal captures and non-captures *)
   [@@deriving eq]
 
-  (* `enemy` means that we are capturing a piece while promoting *)
-  (* gt:
-      - QUIETS -> We only generate non-queen promotions without capturing
-      enemy pieces
-      - CAPTURES -> We always generate the queen promotion, but for the
-      other promotions we only generate them when the destination square
-      is indeed a capture.
-      - EVASIONS | NON_EVASIONS -> We assume that the destination square
-      is always legit, and we generate all the promotions to that square.
-      _ _others_ -> We generate nothing. *)
-  let mk_promotions gt dir enemy moves dst =
-    let src = Types.sq_sub_dir dst dir |> Stdlib.Option.get in
-    let all =
+  let step_back dir sq = Types.sq_sub_dir sq dir |> Stdlib.Option.get
+
+  let add_moves targets ~src_of moves =
+    BB.fold_sq targets ~init:moves ~f:(fun moves dst ->
+      Types.mk_move dst (src_of dst) :: moves)
+  ;;
+
+  let add_promotions gt dir ~is_capture targets moves =
+    let to_queen, to_others =
       match gt with
-      | EVASIONS | NON_EVASIONS -> true
-      | _ -> false
+      | EVASIONS | NON_EVASIONS -> true, true
+      | CAPTURES -> true, is_capture
+      | QUIETS -> false, not is_capture
+      | QUIET_CHECKS -> false, false
     in
-    let moves =
-      if equal_gen_type gt CAPTURES || all
-      then
-        Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.QUEEN) dst src
-        :: moves
-      else moves
+    BB.fold_sq targets ~init:moves ~f:(fun moves dst ->
+      let src = step_back dir dst in
+      let promote ppt =
+        Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some ppt) dst src
+      in
+      let moves = if to_queen then promote Types.QUEEN :: moves else moves in
+      if to_others
+      then promote Types.ROOK :: promote Types.BISHOP :: promote Types.KNIGHT :: moves
+      else moves)
+  ;;
+
+  let pawn_capture_directions = function
+    | Types.WHITE -> Types.NORTH_EAST, Types.NORTH_WEST
+    | Types.BLACK -> Types.SOUTH_WEST, Types.SOUTH_EAST
+  ;;
+
+  let add_pawn_pushes us gt pos ~pawns ~target moves =
+    let up = Types.pawn_push_direction us in
+    let advance pawns = BB.bb_and (BB.shift pawns up) (BB.bb_not (P.pieces pos)) in
+    let third_rank =
+      match us with
+      | Types.WHITE -> BB.rank_3
+      | Types.BLACK -> BB.rank_6
     in
-    let moves =
-      if
-        (equal_gen_type gt CAPTURES && enemy)
-        || (equal_gen_type gt QUIETS && not enemy)
-        || all
-      then
-        Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.ROOK) dst src
-        :: Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.BISHOP) dst src
-        :: Types.mk_move ~move_type:Types.PROMOTION ~ppt:(Some Types.KNIGHT) dst src
-        :: moves
-      else moves
+    let once = advance pawns in
+    let twice = advance (BB.bb_and once third_rank) in
+    let once, twice =
+      match gt with
+      | EVASIONS -> BB.bb_and once target, BB.bb_and twice target
+      | QUIET_CHECKS ->
+        let them = Types.other_colour us in
+        let their_king_sq = P.square_of_pt_and_colour pos Types.KING them in
+        let direct = BB.pawn_attacks_bb_from_sq them their_king_sq in
+        (* A pawn on the king's file still shields the king after a push. *)
+        let shields =
+          BB.bb_and
+            (P.blockers_for_king pos them)
+            (BB.bb_not (BB.file_bb_of_sq their_king_sq))
+        in
+        let shields_once = BB.shift shields up in
+        let shields_twice = BB.shift shields_once up in
+        ( BB.bb_and once (BB.bb_or direct shields_once)
+        , BB.bb_and twice (BB.bb_or direct shields_twice) )
+      | CAPTURES | QUIETS | NON_EVASIONS -> once, twice
     in
     moves
+    |> add_moves once ~src_of:(step_back up)
+    |> add_moves twice ~src_of:(fun dst -> step_back up (step_back up dst))
+  ;;
+
+  let add_pawn_promotions us gt pos ~pawns ~enemies ~target moves =
+    if BB.bb_is_empty pawns
+    then moves
+    else (
+      let up = Types.pawn_push_direction us in
+      let right, left = pawn_capture_directions us in
+      let pushes = BB.bb_and (BB.shift pawns up) (BB.bb_not (P.pieces pos)) in
+      let pushes =
+        if equal_gen_type gt EVASIONS then BB.bb_and pushes target else pushes
+      in
+      let captures dir = BB.bb_and (BB.shift pawns dir) enemies in
+      moves
+      |> add_promotions gt right ~is_capture:true (captures right)
+      |> add_promotions gt left ~is_capture:true (captures left)
+      |> add_promotions gt up ~is_capture:false pushes)
+  ;;
+
+  let add_pawn_captures us ~pawns ~enemies moves =
+    let right, left = pawn_capture_directions us in
+    let captures dir = BB.bb_and (BB.shift pawns dir) enemies in
+    moves
+    |> add_moves (captures right) ~src_of:(step_back right)
+    |> add_moves (captures left) ~src_of:(step_back left)
+  ;;
+
+  let add_en_passant us gt pos ~pawns ~target moves =
+    (* If the pawn that advanced two squares discovered a check, capturing it
+       does not block the line. The line then crosses the square it came from. *)
+    let is_discovered_check ep_square =
+      equal_gen_type gt EVASIONS
+      && Types.sq_plus_dir ep_square (Types.pawn_push_direction us)
+         |> Stdlib.Option.get
+         |> BB.contains target
+    in
+    match P.ep_square pos with
+    | Some ep_square when not (is_discovered_check ep_square) ->
+      let captors =
+        BB.bb_and pawns (BB.pawn_attacks_bb_from_sq (Types.other_colour us) ep_square)
+      in
+      assert (BB.bb_not_zero captors);
+      BB.fold_sq captors ~init:moves ~f:(fun moves src ->
+        Types.mk_move ~move_type:Types.EN_PASSANT ep_square src :: moves)
+    | _ -> moves
   ;;
 
   let generate_pawn_moves us gt pos target =
-    let them = Types.other_colour us in
-    let rank7_bb, rank3_bb =
+    let seventh_rank =
       match us with
-      | Types.WHITE -> BB.rank_7, BB.rank_3
-      | Types.BLACK -> BB.rank_2, BB.rank_6
+      | Types.WHITE -> BB.rank_7
+      | Types.BLACK -> BB.rank_2
     in
-    let up = Types.pawn_push_direction us in
-    let up_right, up_left =
-      match us with
-      | Types.WHITE -> Types.NORTH_EAST, Types.NORTH_WEST
-      | Types.BLACK -> Types.SOUTH_WEST, Types.SOUTH_EAST
-    in
-    let empty_squares = BB.bb_not @@ P.pieces pos in
-    (* The pieces that we consider to be the enemies, if we are simply
-       evading checks, then only the checkers are the enemies. *)
+    (* When evading a check, the only useful capture is the checker. *)
     let enemies =
       match gt with
       | EVASIONS -> P.checkers pos
-      | _ -> P.pieces_of_colour pos them
+      | _ -> P.pieces_of_colour pos (Types.other_colour us)
     in
     let our_pawns = P.pieces_of_colour_and_pt pos us Types.PAWN in
-    let pawns_on_7th = BB.bb_and our_pawns rank7_bb in
-    let pawns_not_on_7th = BB.bb_and our_pawns @@ BB.bb_not rank7_bb in
-    (* Single and double pawn pushes, no promotions *)
-    let res =
-      if not @@ equal_gen_type gt CAPTURES
-      then (
-        (* Single advance *)
-        let b1 = BB.shift pawns_not_on_7th up |> BB.bb_and empty_squares in
-        (* Double advance (only include pawns that are on the 3th rank after
-           advancing once) *)
-        let b2 = BB.shift (BB.bb_and b1 rank3_bb) up |> BB.bb_and empty_squares in
-        let b1, b2 =
-          match gt with
-          (* If we are evading checks, we only consider the pawn moves that
-             defend against checks (passed in as `target`)*)
-          | EVASIONS -> BB.bb_and b1 target, BB.bb_and b2 target
-          (* To make a quiet check, you either make a direct check by pushing a pawn
-             or push a blocker pawn that is not on the same file as the enemy king. *)
-          | QUIET_CHECKS ->
-            let their_king_sq = P.square_of_pt_and_colour pos Types.KING them in
-            (* Discovered check candidates *)
-            let dc_candidates =
-              P.blockers_for_king pos them
-              |> BB.bb_and @@ BB.bb_not @@ BB.file_bb_of_sq their_king_sq
-            in
-            (* Pawns that either directly attack the king after advancing once
-                 or are part of the `dc_candidates` *)
-            let b1 =
-              BB.bb_and
-                b1
-                (BB.bb_or
-                   (BB.pawn_attacks_bb_from_sq them their_king_sq)
-                   (BB.shift dc_candidates up))
-            in
-            let b2 =
-              BB.bb_and
-                b2
-                (BB.bb_or
-                   (BB.pawn_attacks_bb_from_sq them their_king_sq)
-                   (BB.shift (BB.shift dc_candidates up) up))
-            in
-            b1, b2
-          | _ -> b1, b2
-        in
-        let res =
-          BB.fold
-            ~init:[]
-            ~f:(fun acc dst_bb ->
-              let dst_sq = BB.bb_to_square dst_bb in
-              let src_sq = Stdlib.Option.get (Types.sq_sub_dir dst_sq up) in
-              Types.mk_move dst_sq src_sq :: acc)
-            b1
-        in
-        BB.fold
-          ~init:res
-          ~f:(fun acc dst_bb ->
-            let dst_sq = BB.bb_to_square dst_bb in
-            let src_sq = Stdlib.Option.get (Types.sq_sub_dir_twice dst_sq up) in
-            Types.mk_move dst_sq src_sq :: acc)
-          b2)
-      else []
+    let promoting = BB.bb_and our_pawns seventh_rank in
+    let pawns = BB.bb_and our_pawns (BB.bb_not seventh_rank) in
+    let moves =
+      if equal_gen_type gt CAPTURES
+      then []
+      else add_pawn_pushes us gt pos ~pawns ~target []
     in
-    (* Promotions and underpromotions (only use pawns on the 7th) *)
-    let res =
-      if BB.bb_not_zero pawns_on_7th
-      then (
-        (* Three ways to promote, either we capture to the left/right, or we
-           simply advance the pawn. *)
-        let b1 = BB.shift pawns_on_7th up_right |> BB.bb_and enemies in
-        let b2 = BB.shift pawns_on_7th up_left |> BB.bb_and enemies in
-        let b3 = BB.shift pawns_on_7th up |> BB.bb_and empty_squares in
-        (* In EVASIONS mode, we are obliged to block the check. Note that
-           for `b1` and `b2`, we would already have set enemies to the checkers
-           for EVASIONS mode earlier on. *)
-        let b3 =
-          match gt with
-          | EVASIONS -> BB.bb_and b3 target
-          | _ -> b3
-        in
-        (* Generate up_right captures *)
-        let res =
-          BB.fold
-            ~init:res
-            ~f:(fun acc bb ->
-              let sq = BB.bb_to_square bb in
-              mk_promotions gt up_right true acc sq)
-            b1
-        in
-        (* Generate up_left captures *)
-        let res =
-          BB.fold
-            ~init:res
-            ~f:(fun acc bb ->
-              let sq = BB.bb_to_square bb in
-              mk_promotions gt up_left true acc sq)
-            b2
-        in
-        (* Generate advances
-           NOTE: We pass in `false` as we know this isn't a capture *)
-        BB.fold
-          ~init:res
-          ~f:(fun acc bb ->
-            let sq = BB.bb_to_square bb in
-            mk_promotions gt up false acc sq)
-          b3)
-      else res
-    in
-    (* Standard and en passant captures, only use pawns not on the 7th *)
+    let moves = add_pawn_promotions us gt pos ~pawns:promoting ~enemies ~target moves in
     match gt with
+    | QUIETS | QUIET_CHECKS -> moves
     | CAPTURES | EVASIONS | NON_EVASIONS ->
-      let b1 = BB.shift pawns_not_on_7th up_right |> BB.bb_and enemies in
-      let b2 = BB.shift pawns_not_on_7th up_left |> BB.bb_and enemies in
-      (* Generate up_right captures *)
-      let res =
-        BB.fold
-          ~init:res
-          ~f:(fun acc bb ->
-            let dst_sq = BB.bb_to_square bb in
-            let src_sq = Stdlib.Option.get (Types.sq_sub_dir dst_sq up_right) in
-            Types.mk_move dst_sq src_sq :: acc)
-          b1
-      in
-      (* Generate up_left captures *)
-      let res =
-        BB.fold
-          ~init:res
-          ~f:(fun acc bb ->
-            let dst_sq = BB.bb_to_square bb in
-            let src_sq = Stdlib.Option.get (Types.sq_sub_dir dst_sq up_left) in
-            Types.mk_move dst_sq src_sq :: acc)
-          b2
-      in
-      (* Handle en passant captures *)
-      (match P.ep_square pos with
-       | Some ep_square ->
-         assert (Types.equal_rank (Types.relative_rank_of_sq us ep_square) Types.RANK_6);
-         (* See if the en passant capture cannot defend against a check *)
-         if
-           (* If the enemy pawn that advanced two squares gave a discovered
-                 check, then the square that we need to occupy to defend
-                 against the check was the pawn's original square is
-                 ep_square + up. *)
-           equal_gen_type EVASIONS gt
-           && (BB.bb_not_zero
-               @@ BB.bb_and_sq target (Stdlib.Option.get @@ Types.sq_plus_dir ep_square up)
-              )
-         then res (* Nothing else to do *)
-         else (
-           (* Pawns that can capture en passant are precisely the ones
-                 that may 'capture' the landing square of the en passant
-                 capture. *)
-           let b1 =
-             BB.bb_and pawns_not_on_7th @@ BB.pawn_attacks_bb_from_sq them ep_square
-           in
-           assert (BB.bb_not_zero b1);
-           (* There may be multiple pawns that may capture en passant,
-                 imagine a black pawn on D5 and white pawns on C5 and E5. *)
-           BB.fold
-             ~init:res
-             ~f:(fun acc bb ->
-               let sq = BB.bb_to_square bb in
-               Types.mk_move ~move_type:Types.EN_PASSANT ep_square sq :: acc)
-             b1)
-       | None -> res)
-    | _ -> res
+      moves
+      |> add_pawn_captures us ~pawns ~enemies
+      |> add_en_passant us gt pos ~pawns ~target
   ;;
 
   (* Generate non-king and non-pawn moves *)
@@ -276,84 +187,63 @@ module MoveGen = struct
     BB.fold ~init:[] ~f:do_bb (P.pieces_of_colour_and_pt pos us pt)
   ;;
 
+  let add_castling us pos ~king_sq moves =
+    Types.castling_rights_for_colour us
+    |> List.filter ~f:(fun right ->
+      P.can_castle pos right && not (P.castling_impeded pos right))
+    |> List.fold ~init:moves ~f:(fun moves right ->
+      let rook_sq = P.castling_rook_square pos right |> Stdlib.Option.get in
+      Types.mk_move ~move_type:Types.CASTLING rook_sq king_sq :: moves)
+  ;;
+
+  (* The destination may still be attacked. [P.legal] rejects those moves. *)
+  let add_king_moves us gt pos ~king_sq ~target moves =
+    let targets =
+      match gt with
+      | EVASIONS -> BB.bb_not (P.pieces_of_colour pos us)
+      | CAPTURES | QUIETS | NON_EVASIONS -> target
+      | QUIET_CHECKS ->
+        (* A king only gives check by leaving the line on which it shields the
+           other king. *)
+        let them = Types.other_colour us in
+        let their_king_sq = P.square_of_pt_and_colour pos Types.KING them in
+        if BB.contains (P.blockers_for_king pos them) king_sq
+        then BB.bb_and target (BB.bb_not (BB.attacks_bb Types.QUEEN their_king_sq))
+        else BB.empty
+    in
+    let attacks = BB.attacks_bb Types.KING king_sq in
+    let moves = add_moves (BB.bb_and attacks targets) ~src_of:(Fn.const king_sq) moves in
+    match gt with
+    | QUIETS | NON_EVASIONS -> add_castling us pos ~king_sq moves
+    | CAPTURES | EVASIONS | QUIET_CHECKS -> moves
+  ;;
+
   let generate_all us gt pos =
     let them = Types.other_colour us in
     let checks = equal_gen_type gt QUIET_CHECKS in
     let king_sq = P.square_of_pt_and_colour pos Types.KING us in
     let their_king_sq = P.square_of_pt_and_colour pos Types.KING them in
     let checkers = P.checkers pos in
-    let res, target =
-      (* Skip generating non-king moves when in double check *)
-      if equal_gen_type gt EVASIONS && (BB.more_than_one @@ checkers)
-      then [], BB.empty
-      else (
-        let target =
-          match gt with
-          (* We know that there is one checker, just interpose or capture the
-             checker*)
-          | EVASIONS -> BB.between_bb king_sq @@ BB.bb_to_square @@ BB.lsb checkers
-          | NON_EVASIONS -> BB.bb_not @@ P.pieces_of_colour pos us
-          | CAPTURES -> P.pieces_of_colour pos them
-          | QUIETS | QUIET_CHECKS -> BB.bb_not @@ P.pieces pos
-        in
-        (* TODO: this feels a bit redundant, am I not checking this somewhere else? *)
-        let target = target |> BB.bb_and @@ BB.bb_not @@ BB.square_bb their_king_sq in
-        let res = generate_pawn_moves us gt pos target in
-        let res = generate_moves us Types.KNIGHT checks pos target @ res in
-        let res = generate_moves us Types.BISHOP checks pos target @ res in
-        let res = generate_moves us Types.ROOK checks pos target @ res in
-        let res = generate_moves us Types.QUEEN checks pos target @ res in
-        res, target)
+    let target =
+      match gt with
+      | EVASIONS -> BB.between_bb king_sq (BB.bb_to_square (BB.lsb checkers))
+      | NON_EVASIONS -> BB.bb_not (P.pieces_of_colour pos us)
+      | CAPTURES -> P.pieces_of_colour pos them
+      | QUIETS | QUIET_CHECKS -> BB.bb_not (P.pieces pos)
     in
-    (* Handle king moves. We skip move generation if we need to do a check
-       but our king is not a blocker. *)
-    (* TODO: what about castling into check? *)
-    if
-      (not checks)
-      || (BB.bb_not_zero @@ BB.sq_and_bb king_sq @@ P.blockers_for_king pos them)
-    then (
-      (* If we are evading a check, move the king to a square that we do not
-         occupy. Seems like we do not verify that the destination square is
-         safe, i.e. we expect the caller to filter out illegal king moves. *)
-      let bb =
-        BB.attacks_bb Types.KING king_sq
-        |> BB.bb_and
-             (if equal_gen_type gt EVASIONS
-              then BB.bb_not (P.pieces_of_colour pos us)
-              else target)
-      in
-      (* To do a discovery check with the king, just move the king out of an
-         alignment with the enemy king. *)
-      let bb =
-        if checks
-        then
-          BB.bb_and
-            bb
-            (BB.bb_not
-             @@ BB.attacks_bb Types.QUEEN (P.square_of_pt_and_colour pos Types.KING them)
-            )
-        else bb
-      in
-      let res =
-        BB.fold_sq ~init:res ~f:(fun acc dst -> Types.mk_move dst king_sq :: acc) bb
-      in
-      (* Handle castling *)
-      if equal_gen_type gt QUIETS || equal_gen_type gt NON_EVASIONS
-      then
-        List.fold
-          ~init:res
-          ~f:(fun acc cr ->
-            if (not (P.castling_impeded pos cr)) && P.can_castle pos cr
-            then
-              Types.mk_move
-                ~move_type:Types.CASTLING
-                (Stdlib.Option.get @@ P.castling_rook_square pos cr)
-                king_sq
-              :: acc
-            else acc)
-          (Types.castling_rights_for_colour us)
-      else res)
-    else res
+    let target = BB.bb_and target (BB.bb_not (BB.square_bb their_king_sq)) in
+    let moves =
+      (* Only the king can move out of a double check. *)
+      if BB.more_than_one checkers
+      then []
+      else (
+        let moves = generate_pawn_moves us gt pos target in
+        let moves = generate_moves us Types.KNIGHT checks pos target @ moves in
+        let moves = generate_moves us Types.BISHOP checks pos target @ moves in
+        let moves = generate_moves us Types.ROOK checks pos target @ moves in
+        generate_moves us Types.QUEEN checks pos target @ moves)
+    in
+    add_king_moves us gt pos ~king_sq ~target moves
   ;;
 
   let generate_legal_for gt pos =
