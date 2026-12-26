@@ -537,13 +537,16 @@ module Position = struct
   ;;
 
   (* Get squares from which we would check the enemy king *)
-  let check_squares ({ st; _ } as pos) pt =
-    match st.check_squares with
-    | This squares -> by_type squares pt
-    | Null ->
-      let squares = find_check_squares pos in
-      st.check_squares <- This squares;
-      by_type squares pt
+  let[@inline] check_squares ({ st; _ } as pos) pt =
+    let squares =
+      match st.check_squares with
+      | This squares -> squares
+      | Null ->
+        let squares = find_check_squares pos in
+        st.check_squares <- This squares;
+        squares
+    in
+    by_type squares pt
   ;;
 
   (* The inline hints in this file avoid boxing 64-bit results. Without them,
