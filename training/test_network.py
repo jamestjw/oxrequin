@@ -84,6 +84,33 @@ class NetworkTest(unittest.TestCase):
         actual = load(self.path).predict([row["fen"] for row in rows])
         np.testing.assert_allclose(scores, actual, atol=1)
 
+    def test_phase_output_and_bias_match_for_all_piece_counts_and_turns(self):
+        rows, expected = [], []
+        board = chess.Board()
+        for pieces in range(32, 1, -1):
+            bucket = sum(pieces >= start for start in (10, 13, 17, 20, 23, 27, 30))
+            for turn in (chess.WHITE, chess.BLACK):
+                board.turn = turn
+                rows.append({"fen": board.fen(), "cp": 0})
+                expected.append(bucket * 25 - 50)
+            if pieces > 2:
+                board.remove_piece_at(chess.lsb(board.occupied & ~board.kings))
+        x, _ = encode(rows)
+        model = Model(squared=True, phased=True)
+        with torch.no_grad():
+            model.hidden.weight.zero_()
+            model.hidden.bias.fill_(0.5)
+            model.output.weight.zero_()
+            model.output.weight[:, 0] = torch.arange(8) / 4
+            model.output.bias.copy_(torch.arange(8) / 16 - 0.25)
+        np.testing.assert_array_equal(model(x).detach().numpy() * SCALE, expected)
+        model.save(self.path)
+        net = load(self.path)
+        np.testing.assert_array_equal(net.predict([r["fen"] for r in rows]), expected)
+        self.path.write_bytes(self.path.read_bytes()[:-4])
+        with self.assertRaises(ValueError):
+            load(self.path)
+
     def test_export_leaves_room_for_all_pieces_and_bias(self):
         weights = np.full((INPUTS, WIDTH), -0.25)
         output = np.zeros(2 * WIDTH)

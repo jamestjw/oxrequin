@@ -13,6 +13,12 @@ OUT = 4096
 HEADER = struct.Struct("<8s5I")
 CRELU = b"OXNNUE01"
 SCRELU = b"OXNNUE02"
+PHASED = b"OXNNUE03"
+BUCKETS = 8
+
+
+def phase(pieces):
+    return (pieces - 6) * BUCKETS // 27
 
 
 def features(fen):
@@ -43,14 +49,17 @@ def accumulator_bound(weights, bias):
     return int((np.abs(bias.astype(np.int32)) + largest.sum(axis=0)).max())
 
 
-def export(path, weights, bias, output, offset, *, squared=False):
+def export(path, weights, bias, output, offset, *, squared=False, phased=False):
     width = len(bias)
+    count = BUCKETS if phased else 1
     if (
         width not in WIDTHS
+        or (phased and not squared)
         or np.shape(bias) != (width,)
         or np.shape(weights) != (INPUTS, width)
-        or np.size(output) != 2 * width
-        or np.size(offset) != 1
+        or np.size(output) != count * 2 * width
+        or (phased and np.shape(output) != (count, 2 * width))
+        or np.size(offset) != count
     ):
         raise ValueError("wrong NNUE dimensions")
     scale = FT
@@ -68,8 +77,9 @@ def export(path, weights, bias, output, offset, *, squared=False):
         scale //= 2
     else:
         raise ValueError("no safe accumulator scale")
+    magic = PHASED if phased else SCRELU if squared else CRELU
     data = (
-        HEADER.pack(SCRELU if squared else CRELU, INPUTS, width, scale, OUT, SCALE)
+        HEADER.pack(magic, INPUTS, width, scale, OUT, SCALE)
         + rows.tobytes()
         + hidden.tobytes()
         + quantize(output, OUT, "<i2").tobytes()
@@ -87,12 +97,13 @@ class Network:
     weights: np.ndarray
     bias: np.ndarray
     output: np.ndarray
-    offset: int
+    offset: np.ndarray
     squared: bool
     scale: int
 
     def predict(self, fens):
         scores = []
+        factor = self.scale if self.squared else 1
         for fen in fens:
             us = np.array(features(fen), dtype=np.int32)
             indices = np.stack([us, reverse(us)])
@@ -100,9 +111,9 @@ class Network:
             active = sums.clip(0, self.scale).ravel()
             if self.squared:
                 active = active**2
-            scores.append(active @ self.output)
-        factor = self.scale if self.squared else 1
-        raw = np.asarray(scores, dtype=np.int64) + self.offset * factor
+            bucket = min(len(self.offset) - 1, max(0, phase(len(us))))
+            scores.append(active @ self.output[bucket] + self.offset[bucket] * factor)
+        raw = np.asarray(scores, dtype=np.int64)
         return centipawns(raw, self.scale * OUT * factor)
 
 
@@ -111,22 +122,29 @@ def load(path):
     if len(data) < HEADER.size:
         raise ValueError("truncated NNUE header")
     magic, inputs, width, ft, out, scale = HEADER.unpack_from(data)
-    if magic not in (CRELU, SCRELU) or (inputs, out, scale) != (INPUTS, OUT, SCALE):
+    if magic not in (CRELU, SCRELU, PHASED) or (inputs, out, scale) != (
+        INPUTS,
+        OUT,
+        SCALE,
+    ):
         raise ValueError("unsupported NNUE header")
     if not 0 < ft <= FT or ft & (ft - 1) or (magic == CRELU and ft != FT):
         raise ValueError("unsupported accumulator scale")
-    length = HEADER.size + 2 * (INPUTS + 3) * width + 4
+    buckets = BUCKETS if magic == PHASED else 1
+    count = (INPUTS + 1 + 2 * buckets) * width
+    length = HEADER.size + 2 * count + 4 * buckets
     if width not in WIDTHS or len(data) != length:
         raise ValueError("wrong NNUE format or size")
-    values = np.frombuffer(data, "<i2", offset=HEADER.size, count=(INPUTS + 3) * width)
-    rows = values.reshape(INPUTS + 3, width)
-    if magic == SCRELU and accumulator_bound(rows[:INPUTS], rows[INPUTS]) > 32767:
+    rows = np.frombuffer(data, "<i2", offset=HEADER.size, count=count).reshape(
+        -1, width
+    )
+    if magic != CRELU and accumulator_bound(rows[:INPUTS], rows[INPUTS]) > 32767:
         raise ValueError("unsafe SCReLU accumulator range")
     return Network(
         weights=rows[:INPUTS],
         bias=rows[INPUTS],
-        output=rows[-2:].ravel().astype(np.int64),
-        offset=struct.unpack_from("<i", data, length - 4)[0],
-        squared=magic == SCRELU,
+        output=rows[INPUTS + 1 :].reshape(buckets, -1).astype(np.int64),
+        offset=np.frombuffer(data, "<i4", offset=length - 4 * buckets).astype(np.int64),
+        squared=magic != CRELU,
         scale=ft,
     )

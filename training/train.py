@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from label import digest
 from network import (
+    BUCKETS,
     INPUTS,
     SCALE,
     WIDTH,
@@ -16,6 +17,7 @@ from network import (
     export,
     features,
     load,
+    phase,
     reverse,
 )
 from torch import nn
@@ -32,9 +34,12 @@ def encode(rows):
 
 
 class Model(nn.Module):
-    def __init__(self, width=WIDTH, *, squared=False):
+    def __init__(self, width=WIDTH, *, squared=False, phased=False):
         super().__init__()
+        if phased and not squared:
+            raise ValueError("phase buckets require SCReLU")
         self.squared = squared
+        self.phased = phased
         self.hidden = nn.Linear(INPUTS, width)
         self.output = nn.Linear(2 * width, 1)
         material = torch.tensor([100, 320, 330, 500, 900, 0]).repeat_interleave(64)
@@ -48,12 +53,21 @@ class Model(nn.Module):
             self.output.weight[0, :units] = contribution
             self.output.weight[0, width : width + units] = -contribution
             self.output.bias.zero_()
+            if phased:
+                shared = self.output
+                self.output = nn.Linear(2 * width, BUCKETS)
+                self.output.weight.copy_(shared.weight)
+                self.output.bias.copy_(shared.bias)
 
     def forward(self, x):
         sums = self.hidden(x.float()).clamp(0, 1)
         if self.squared:
             sums = sums.square()
-        return self.output(sums.flatten(1)).squeeze(1)
+        scores = self.output(sums.flatten(1))
+        if self.phased:
+            bucket = phase(x[:, 0].sum(dim=1, dtype=torch.long)).clamp(0, BUCKETS - 1)
+            scores = scores.gather(1, bucket[:, None])
+        return scores.squeeze(1)
 
     def save(self, path):
         export(
@@ -63,6 +77,7 @@ class Model(nn.Module):
             self.output.weight.detach().cpu().numpy(),
             self.output.bias.detach().cpu().numpy(),
             squared=self.squared,
+            phased=self.phased,
         )
 
 
@@ -70,13 +85,13 @@ def loss(model, x, target):
     return (model(x).sigmoid() - target).square().mean()
 
 
-def train(rows, directory, epochs, *, width, squared, device):
+def train(rows, directory, epochs, *, width, squared, device, phased=False):
     x, y = encode([row for row in rows if row["split"] == "train"])
     validation = [row for row in rows if row["split"] == "validation"]
     vx, vy = encode(validation)
     if not len(x) or not len(vx):
         raise ValueError("need training and validation games")
-    model = Model(width, squared=squared).to(device)
+    model = Model(width, squared=squared, phased=phased).to(device)
     x, y, vx, vy = (tensor.to(device) for tensor in (x, y, vx, vy))
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs)
@@ -126,10 +141,13 @@ def main():
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--screlu", action="store_true")
+    parser.add_argument("--phase-buckets", action="store_true")
     parser.add_argument("--width", type=int, choices=WIDTHS, default=WIDTH)
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("epochs must be positive")
+    if args.phase_buckets and not args.screlu:
+        parser.error("--phase-buckets requires --screlu")
     torch.set_num_threads(4)
     torch.manual_seed(args.seed)
     with args.data.open() as stream:
@@ -142,11 +160,13 @@ def main():
         width=args.width,
         squared=args.screlu,
         device=args.device,
+        phased=args.phase_buckets,
     )
     result.update(
         seed=args.seed,
         width=args.width,
         activation="screlu" if args.screlu else "crelu",
+        buckets=BUCKETS if args.phase_buckets else 1,
         device=torch.cuda.get_device_name() if args.device == "cuda" else "cpu",
         epochs=args.epochs,
         command=sys.argv,
