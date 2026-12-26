@@ -4,6 +4,8 @@ This experiment asks whether a small integer network predicts Stockfish 19 score
 
 See the [second generation](generation-two.md) for the larger sample, CUDA training, SCReLU exports and comparisons against the longer-trained pilot.
 
+The [phase experiment](phase-experiment.md) compares one and eight outputs on two sample sizes. The [file reflection experiment](file-reflection.md) tests horizontal reflection during training, a longer schedule and a blend with classical evaluation.
+
 ## Prepare the inputs
 
 Run the commands from the repository root on Linux x86-64. Use the project's OxCaml switch and Python 3.12. The CPU build of PyTorch suffices for this network. Choose a new output directory for each run.
