@@ -157,8 +157,6 @@ module MoveGen = struct
   (* Generate non-king and non-pawn moves *)
   let add_piece_moves us pt checks pos ~target moves =
     let occupancy = P.pieces pos in
-    let their_king_blockers = P.blockers_for_king pos @@ Types.other_colour us in
-    let pt_check_squares = P.check_squares pos pt in
     let add_moves_from moves src_sq =
       let moves_bb = BB.attacks_bb_occupied pt src_sq occupancy |> BB.bb_and target in
       (* To check, you either move freely a blocker or make a direct check. *)
@@ -171,8 +169,8 @@ module MoveGen = struct
              that any random move would give check, hence we filter out the
              moves.*)
           && (Types.equal_piece_type pt Types.QUEEN
-              || BB.bb_is_empty (BB.bb_and_sq their_king_blockers src_sq))
-        then BB.bb_and moves_bb pt_check_squares
+              || not (BB.contains (P.blockers_for_king pos (Types.other_colour us)) src_sq))
+        then BB.bb_and moves_bb (P.check_squares pos pt)
         else moves_bb
       in
       add_moves moves_bb ~src_of:(Fn.const src_sq) moves
