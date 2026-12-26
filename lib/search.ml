@@ -62,7 +62,7 @@ let history_lmr_adjustment history_score =
     ~max:max_history_lmr_adjustment
 ;;
 
-let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
+let late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth ~idx =
   let is_late_quiet =
     remaining_depth >= lmr_depth_threshold
     && idx >= lmr_move_threshold
@@ -72,7 +72,9 @@ let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
   if not is_late_quiet
   then 0
   else (
-    let history_score = History.get history_tbl move (P.moved_piece_exn pos move) in
+    let history_score =
+      History.get history_tbl ~previous move (P.moved_piece_exn pos move)
+    in
     lmr_reduction remaining_depth idx
     - history_lmr_adjustment history_score
     - Bool.to_int is_pv
@@ -452,6 +454,7 @@ let rec pv_search
           ~is_null_window
           ~is_pv
           ~history_tbl
+          ~previous
   =
   Option.iter stats.nnue_stack ~f:(fun stack -> Nnue.enter stack ply pos);
   stats.nodes <- stats.nodes + 1;
@@ -529,6 +532,7 @@ let rec pv_search
               ~is_null_window:true
               ~is_pv:false
               ~history_tbl
+              ~previous:History.no_previous_move
         in
         if score >= beta then Some score else None)
       else None
@@ -550,13 +554,14 @@ let rec pv_search
           ~is_null_window
           ~is_pv
           ~history_tbl
+          ~previous:(History.previous_move move (P.moved_piece_exn pos move))
     in
     let[@inline] search_late_move move ~idx ~alpha ~beta =
       let search_null_window extra_ply =
         search_with_ply move alpha (alpha + 1) extra_ply ~is_null_window:true ~is_pv:false
       in
       let reduction =
-        late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx
+        late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth ~idx
       in
       let score =
         if reduction = 0
@@ -639,10 +644,16 @@ let rec pv_search
             && not (T.equal_move_type (T.get_move_type move) T.CASTLING)
           then (
             K.add_killer killers ply move;
-            History.update history_tbl move remaining_depth (P.moved_piece_exn pos move);
+            History.update
+              history_tbl
+              ~previous
+              move
+              remaining_depth
+              (P.moved_piece_exn pos move);
             List.iter quiet_moves ~f:(fun quiet_move ->
               History.penalize
                 history_tbl
+                ~previous
                 quiet_move
                 remaining_depth
                 (P.moved_piece_exn pos quiet_move)));
@@ -711,6 +722,7 @@ let rec pv_search
           Move_picker.fold_until
             pos
             ~history_tbl
+            ~previous
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
             ~init:{ alpha; best_move = None; idx = 0; quiet_moves = [] }
@@ -801,6 +813,7 @@ let search_root worker ~depth ~alpha ~beta moves =
        ~killers
        ~is_null_window:(not is_pv)
        ~history_tbl
+       ~previous:(History.previous_move move (P.moved_piece_exn search.root move))
        ~is_pv
   in
   let nodes () = stats.nodes + stats.qnodes in
@@ -825,6 +838,7 @@ let search_root worker ~depth ~alpha ~beta moves =
         else
           late_move_reduction
             ~history_tbl
+            ~previous:History.no_previous_move
             ~is_pv:true
             search.root
             move

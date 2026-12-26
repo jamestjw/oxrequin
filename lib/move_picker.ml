@@ -90,13 +90,15 @@ let insertion_sort_by_score moves ~score =
   sorted
 ;;
 
-let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
+let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~finish =
   let visit stage moves init ~finish =
     List.fold_until moves ~init ~f:(fun acc move -> f acc stage move) ~finish
   in
   let is_hash move = Option.exists hash_move ~f:(T.equal_move move) in
   let good_capture move = T.is_promotion move || P.see_ge pos move 0 in
-  let history move = History.get history_tbl move (P.moved_piece_exn pos move) in
+  let history move =
+    History.get history_tbl ~previous move (P.moved_piece_exn pos move)
+  in
   let evasion_score move =
     if P.is_capture pos move
     then (if good_capture move then 2000000 else -2000000) + capture_order_score pos move
