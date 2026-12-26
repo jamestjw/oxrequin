@@ -6,6 +6,8 @@ See the [second generation](generation-two.md) for the larger sample, CUDA train
 
 The [phase experiment](phase-experiment.md) compares one and eight outputs on two sample sizes. The [file reflection experiment](file-reflection.md) tests horizontal reflection during training, a longer schedule and a blend with classical evaluation.
 
+See the [NNUE architecture diagrams](architecture.md) for the two board perspectives, incremental updates and scoring path used in the engine.
+
 ## Prepare the inputs
 
 Run the commands from the repository root on Linux x86-64. Use the project's OxCaml switch and Python 3.12. The CPU build of PyTorch suffices for this network. Choose a new output directory for each run.

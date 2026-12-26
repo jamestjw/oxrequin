@@ -85,3 +85,26 @@ The reflected model's endgame result remains uncertain: the exploratory 95% inte
 The engine at `efc97e4` loaded the reflected network with BLAKE2b-256 fingerprint `7109735cfbd1ee0e1b99272a677a52eb39b298071773cb7d5e2e9cead7e5b00a`. Switching to the previous network and back reproduced the depth-six start position score and node count. All 145 bundled Syzygy checksums matched and an eligible promotion search reported three tablebase hits.
 
 Against classical `98a3880`, both builds passed the tests and depth-four perft and solved all 14 tactical positions at depth seven. A 2+0.02 smoke match returned seven wins, one draw and no losses for the reflected network. We verified the engine names and network fingerprint in the PGN, legal moves, normal game completions and four reversed-color opening pairs. Four pairs are too few for a strength decision.
+
+## Short-time-control match
+
+The [eight-output network](architecture.md) passed the 5+0.05 screen against classical. Fastchess stopped after 325 complete opening pairs when the log likelihood ratio reached +2.95, above the +2.94 threshold. The test compared 0 against +5 normalized Elo with 5% error rates. We verified normal terminations, move legality, colors, starting positions and evaluator fingerprints for all 650 games.
+
+| Measure | Result for NNUE |
+| --- | --- |
+| Wins / losses / draws | 369 / 159 / 122 |
+| Score | 430 / 650 (66.15%) |
+| Pair counts at 0 / ½ / 1 / 1½ / 2 points | 26 / 28 / 92 / 68 / 111 |
+| Fastchess Elo estimate | +116.42 ± 26.44 |
+| Normalized Elo estimate | +126.93 ± 26.71 |
+
+The estimate comes from a sequentially stopped match on development openings. It applies to this configuration. The comparison tests the full candidate against classical; it cannot isolate the contribution of reflection, output count or sample size.
+
+```sh
+"$py" bin/experiment.py run analysis/g4/stc \
+    --base 98a3880 --candidate efc97e4 --candidate-net "$out/mirror-60-126/model.nnue" \
+    --fastchess "$fastchess" --jobs 5 --repeats 6 --seed 126 --depth 7 \
+    --preset stc --pairs 1500 --sprt gain
+```
+
+Use `--preset ltc --holdout --pairs 500 --sprt gain` in a separate run directory to confirm at 30+0.3 with the same frozen weights on reserved openings. Keep the default and live bot unchanged pending review.
