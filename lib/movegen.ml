@@ -193,7 +193,7 @@ module MoveGen = struct
   ;;
 
   (* The destination may still be attacked. [P.legal] rejects those moves. *)
-  let add_king_moves us gt pos ~king_sq ~target moves =
+  let king_moves us gt pos ~king_sq ~target =
     let targets =
       match gt with
       | EVASIONS -> BB.bb_not (P.pieces_of_colour pos us)
@@ -208,13 +208,23 @@ module MoveGen = struct
         else BB.empty
     in
     let attacks = BB.attacks_bb Types.KING king_sq in
-    let moves = add_moves (BB.bb_and attacks targets) ~src_of:(Fn.const king_sq) moves in
+    let moves = add_moves (BB.bb_and attacks targets) ~src_of:(Fn.const king_sq) [] in
     match gt with
     | QUIETS | NON_EVASIONS -> add_castling us pos ~king_sq moves
     | CAPTURES | EVASIONS | QUIET_CHECKS -> moves
   ;;
 
-  let generate_all us gt pos =
+  (* Moves of any other piece are legal unless the piece is pinned. *)
+  let remove_illegal us pos moves =
+    let pinned = BB.bb_and (P.blockers_for_king pos us) (P.pieces_of_colour pos us) in
+    if BB.bb_is_empty pinned && Option.is_none (P.ep_square pos)
+    then moves
+    else List.filter moves ~f:(P.legal pos)
+  ;;
+
+  let generate_legal_for gt pos =
+    assert (Bool.equal (equal_gen_type gt EVASIONS) (P.is_in_check pos));
+    let us = P.side_to_move pos in
     let them = Types.other_colour us in
     let checks = equal_gen_type gt QUIET_CHECKS in
     let king_sq = P.square_of_pt_and_colour pos Types.KING us in
@@ -238,25 +248,10 @@ module MoveGen = struct
         |> add_pieces Types.KNIGHT
         |> add_pieces Types.BISHOP
         |> add_pieces Types.ROOK
-        |> add_pieces Types.QUEEN)
+        |> add_pieces Types.QUEEN
+        |> remove_illegal us pos)
     in
-    add_king_moves us gt pos ~king_sq ~target moves
-  ;;
-
-  let generate_legal_for gt pos =
-    assert (Bool.equal (equal_gen_type gt EVASIONS) (P.is_in_check pos));
-    let us = P.side_to_move pos in
-    let pinned = BB.bb_and (P.blockers_for_king pos us) (P.pieces_of_colour pos us) in
-    let king_sq = P.square_of_pt_and_colour pos Types.KING us in
-    generate_all us gt pos
-    |> List.filter ~f:(fun move ->
-      let src = Types.move_src move in
-      let needs_check =
-        BB.bb_not_zero (BB.sq_and_bb src pinned)
-        || Types.equal_square src king_sq
-        || Types.equal_move_type (Types.get_move_type move) Types.EN_PASSANT
-      in
-      (not needs_check) || P.legal pos move)
+    List.filter (king_moves us gt pos ~king_sq ~target) ~f:(P.legal pos) @ moves
   ;;
 
   let generate_legal pos =
