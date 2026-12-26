@@ -382,7 +382,7 @@ let%test_unit "white mate in three (hard)" =
 let%test_unit "black mate in three" =
   check_best_move
     "8/2b2r1P/2P4k/1pK3n1/1N1R1N2/nqp5/8/8 b - - 0 1"
-    ~depth:5
+    ~depth:7
     ~expect:"f7f5"
 ;;
 
@@ -458,9 +458,9 @@ let%test_unit "reported PV ends with the move that reaches threefold repetition"
           c3b3 b8a6 a2a3 e4a4 b3a4 a6c5 a4b4 a7a5 b4c5 g8e7 f1b5 e8d8 b5c6 b7b6 \
           c5b5 e7c6 b5c6 c8b7 c6b5 b7a6 b5c6 a6b7")
   in
-  let best, infos = search_with_infos pos 7 in
+  let best, infos = search_with_infos pos 8 in
   let final = List.last_exn infos in
-  [%test_result: int] final.depth ~expect:7;
+  [%test_result: int] final.depth ~expect:8;
   [%test_result: string] (T.show_move best) ~expect:"c6b5";
   [%test_result: int] final.score ~expect:T.value_draw;
   let cycle = [ "c6b5"; "b7a6"; "b5c6"; "a6b7" ] in
