@@ -132,12 +132,12 @@ let rule50_cases =
       { name = Printf.sprintf "%s_rule50_%d" case.name rule50; fen; depth = 8 }))
 ;;
 
-let run_case { name; fen; depth } =
+let run_case ?network { name; fen; depth } =
   let pos = P.from_fen fen |> Stdlib.Result.get_ok in
   let last_info : S.info option ref = ref None in
   let on_info info = last_info := Some info in
   let start = Stdlib.Sys.time () in
-  let best_move = S.get_best_move ~on_info pos depth in
+  let best_move = S.get_best_move ?network ~on_info pos depth in
   let elapsed = Float.max 0.000001 (Stdlib.Sys.time () -. start) in
   match !last_info with
   | Some info ->
@@ -184,11 +184,19 @@ type totals =
   }
 
 let () =
-  let cases =
+  let network, args =
     match Array.to_list Stdlib.Sys.argv |> List.tl_exn with
+    | "--eval-file" :: path :: rest ->
+      let net = Nnue.load path |> Result.ok_or_failwith in
+      Stdlib.Printf.printf "EvalFile %s\n%!" (Nnue.fingerprint net);
+      Some net, rest
+    | args -> None, args
+  in
+  let cases =
+    match args with
     | [] -> bench_cases
     | [ "rule50" ] -> rule50_cases
-    | _ -> failwith "Usage: bench [rule50]"
+    | _ -> failwith "Usage: bench [--eval-file FILE] [rule50]"
   in
   let init =
     { nodes = 0
@@ -204,7 +212,7 @@ let () =
   in
   let totals =
     List.fold cases ~init ~f:(fun acc case ->
-      let info, elapsed = run_case case in
+      let info, elapsed = run_case ?network case in
       let add_counts previous counts =
         if Array.length previous = 0
         then Array.copy counts

@@ -46,6 +46,14 @@ jobs:
       - name: Test experiment launcher
         run: uv run --with chess==1.11.2 python -B -m unittest discover -s test -p 'test_*.py'
 
+      - name: Cache the OxCaml bootstrap Menhir archive from opam
+        run: |
+          key=md5/79/799748bc3b7a542798a85956c7863865
+          archive="$RUNNER_TEMP/init-menhir.tar.gz"
+          curl -fsSL --retry 3 "https://opam.ocaml.org/cache/$key" -o "$archive"
+          echo "df39956b3c07323e8edc447e773a386c1dc9036c27951e8517c231a88039c7f6  $archive" | sha256sum -c -
+          install -Dm644 "$archive" "$HOME/.opam/download-cache/$key"
+
       - name: Set-up OCaml
         uses: ocaml/setup-ocaml@v3
         with:

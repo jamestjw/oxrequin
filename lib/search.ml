@@ -106,6 +106,7 @@ type stats =
   ; mutable tt_hits : int
   ; mutable tbhits : int
   ; pawn_table : Pawns.table
+  ; nnue : Nnue.stack option
   ; mutable lmr_attempts : int
   ; mutable lmr_reruns : int
   ; search_fail_high_stage : int array
@@ -114,9 +115,14 @@ type stats =
   ; mutable stop : Stop.t
   }
 
-let static_eval stats pos is_white =
+let static_eval ?(ply = 0) stats pos is_white =
   let offset = if is_white then 1 else -1 in
-  offset * P.static_eval pos ~compute:(Eval.evaluate ~pawn_table:stats.pawn_table)
+  let score =
+    match stats.nnue with
+    | None -> P.static_eval pos ~compute:(Eval.evaluate ~pawn_table:stats.pawn_table)
+    | Some stack -> P.static_eval pos ~compute:(fun _ -> Nnue.evaluate stack ply)
+  in
+  offset * score
 ;;
 
 type info =
@@ -180,7 +186,7 @@ let record_search_fail_high stats stage idx remaining_depth =
   <- stats.search_fail_high_depth.(depth_bucket) + 1
 ;;
 
-let mk_stats ?(stop = Stop.unlimited ()) () =
+let mk_stats ?nnue ?(stop = Stop.unlimited ()) () =
   { nodes = 0
   ; qnodes = 0
   ; seldepth = 0
@@ -189,6 +195,7 @@ let mk_stats ?(stop = Stop.unlimited ()) () =
   ; tt_hits = 0
   ; tbhits = 0
   ; pawn_table = Pawns.create ()
+  ; nnue
   ; lmr_attempts = 0
   ; lmr_reruns = 0
   ; search_fail_high_stage = Array.create ~len:Move_picker.stage_count 0
@@ -227,6 +234,7 @@ let rec qsearch
           ~quiet_check_plies
           ~check_depth
   =
+  Option.iter stats.nnue ~f:(fun stack -> Nnue.enter stack ply pos);
   stats.qnodes <- stats.qnodes + 1;
   if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
@@ -262,14 +270,14 @@ let rec qsearch
     then (
       match Move_picker.qsearch_evasions pos with
       | [] -> -(T.value_mate - ply)
-      | _ when ply >= T.max_ply || check_depth <= 0 -> static_eval stats pos is_white
+      | _ when ply >= T.max_ply || check_depth <= 0 -> static_eval ~ply stats pos is_white
       | moves -> search_moves ~check_depth:(check_depth - 1) alpha moves)
     else if not (M.has_legal_non_check_move pos)
     then T.value_draw
     else if ply >= T.max_ply
-    then static_eval stats pos is_white
+    then static_eval ~ply stats pos is_white
     else (
-      let stand_pat = static_eval stats pos is_white in
+      let stand_pat = static_eval ~ply stats pos is_white in
       let alpha = if stand_pat > alpha then stand_pat else alpha in
       if stand_pat >= beta
       then beta
@@ -372,6 +380,7 @@ let rec pv_search
           ~is_pv
           ~history_tbl
   =
+  Option.iter stats.nnue ~f:(fun stack -> Nnue.enter stack ply pos);
   stats.nodes <- stats.nodes + 1;
   if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
@@ -383,7 +392,7 @@ let rec pv_search
     stats.tbhits <- stats.tbhits + 1;
     tablebase_score pos ply wdl
   | None when is_draw -> T.value_draw
-  | None when at_ply_limit -> static_eval stats pos is_white
+  | None when at_ply_limit -> static_eval ~ply stats pos is_white
   | None ->
     stats.tt_probes <- stats.tt_probes + 1;
     let tt_entry = TT.probe tt (P.key pos) in
@@ -396,7 +405,7 @@ let rec pv_search
       | Some eval_value ->
         P.set_static_eval pos ((if is_white then 1 else -1) * eval_value);
         eval_value
-      | None -> static_eval stats pos is_white
+      | None -> static_eval ~ply stats pos is_white
     in
     let is_in_check = P.is_in_check pos in
     let curr_ply =
@@ -659,6 +668,7 @@ let total_counts stats helper_progress =
 
 type search =
   { root : P.t
+  ; network : Nnue.t option
   ; root_moves : T.move list
   ; max_depth : int
   ; tt : TT.t
@@ -871,10 +881,11 @@ let order_root_moves move_scores =
 ;;
 
 let run_worker search role =
+  let nnue = Option.map search.network ~f:(fun net -> Nnue.create net search.root) in
   let worker =
     { search
     ; role
-    ; stats = mk_stats ()
+    ; stats = mk_stats ?nnue ()
     ; killers = K.mk ()
     ; history_tbl = History.mk ()
     ; aspiration_retries = 0
@@ -919,6 +930,7 @@ let run_worker search role =
 ;;
 
 let get_best_move
+      ?network
       ?(pool = Search_pool.single)
       ?(cancel = Atomic.make false)
       ?(on_info : info -> unit = ignore)
@@ -947,6 +959,7 @@ let get_best_move
     in
     let search =
       { root = pos
+      ; network
       ; root_moves = moves
       ; max_depth
       ; tt
