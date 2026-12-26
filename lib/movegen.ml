@@ -155,12 +155,11 @@ module MoveGen = struct
   ;;
 
   (* Generate non-king and non-pawn moves *)
-  let generate_moves us pt checks pos target =
+  let add_piece_moves us pt checks pos ~target moves =
     let occupancy = P.pieces pos in
     let their_king_blockers = P.blockers_for_king pos @@ Types.other_colour us in
     let pt_check_squares = P.check_squares pos pt in
-    let do_bb acc bb =
-      let src_sq = BB.bb_to_square bb in
+    let add_moves_from moves src_sq =
       let moves_bb = BB.attacks_bb_occupied pt src_sq occupancy |> BB.bb_and target in
       (* To check, you either move freely a blocker or make a direct check. *)
       let moves_bb =
@@ -176,15 +175,12 @@ module MoveGen = struct
         then BB.bb_and moves_bb pt_check_squares
         else moves_bb
       in
-      BB.fold_sq
-        ~init:acc
-        ~f:(fun acc dst_sq -> Types.mk_move dst_sq src_sq :: acc)
-        moves_bb
+      add_moves moves_bb ~src_of:(Fn.const src_sq) moves
     in
     (match pt with
      | Types.KING | Types.PAWN -> failwith "Unsupported piece type"
      | _ -> ());
-    BB.fold ~init:[] ~f:do_bb (P.pieces_of_colour_and_pt pos us pt)
+    BB.fold_sq (P.pieces_of_colour_and_pt pos us pt) ~init:moves ~f:add_moves_from
   ;;
 
   let add_castling us pos ~king_sq moves =
@@ -237,11 +233,12 @@ module MoveGen = struct
       if BB.more_than_one checkers
       then []
       else (
-        let moves = generate_pawn_moves us gt pos target in
-        let moves = generate_moves us Types.KNIGHT checks pos target @ moves in
-        let moves = generate_moves us Types.BISHOP checks pos target @ moves in
-        let moves = generate_moves us Types.ROOK checks pos target @ moves in
-        generate_moves us Types.QUEEN checks pos target @ moves)
+        let add_pieces pt = add_piece_moves us pt checks pos ~target in
+        generate_pawn_moves us gt pos target
+        |> add_pieces Types.KNIGHT
+        |> add_pieces Types.BISHOP
+        |> add_pieces Types.ROOK
+        |> add_pieces Types.QUEEN)
     in
     add_king_moves us gt pos ~king_sq ~target moves
   ;;
