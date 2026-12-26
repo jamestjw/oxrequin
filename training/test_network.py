@@ -11,6 +11,7 @@ from network import (
     OUT,
     SCALE,
     WIDTH,
+    accumulator_bound,
     centipawns,
     export,
     features,
@@ -82,6 +83,16 @@ class NetworkTest(unittest.TestCase):
         model.save(self.path)
         actual = load(self.path).predict([row["fen"] for row in rows])
         np.testing.assert_allclose(scores, actual, atol=1)
+
+    def test_export_leaves_room_for_all_pieces_and_bias(self):
+        weights = np.full((INPUTS, WIDTH), -0.25)
+        output = np.zeros(2 * WIDTH)
+        output[0] = 1
+        export(self.path, weights, np.full(WIDTH, 1), output, [0.5], squared=True)
+        net = load(self.path)
+        self.assertEqual(net.scale, 2048)
+        self.assertEqual(accumulator_bound(net.weights, net.bias), 9 * 2048)
+        self.assertEqual(net.predict([chess.STARTING_FEN])[0], 100)
 
     def test_invalid_files_and_unrepresentable_weights_fail(self):
         for value in [4.0, np.nan]:

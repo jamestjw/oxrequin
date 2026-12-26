@@ -7,7 +7,17 @@ from pathlib import Path
 import numpy as np
 import torch
 from label import digest
-from network import INPUTS, SCALE, WIDTH, WIDTHS, export, features, load, reverse
+from network import (
+    INPUTS,
+    SCALE,
+    WIDTH,
+    WIDTHS,
+    accumulator_bound,
+    export,
+    features,
+    load,
+    reverse,
+)
 from torch import nn
 
 
@@ -92,7 +102,8 @@ def train(rows, directory, epochs, *, width, squared, device):
         )
         print(json.dumps(history[-1]), flush=True)
     fens = [row["fen"] for row in validation]
-    scores = load(path).predict(fens)
+    network = load(path)
+    scores = network.predict(fens)
     integer_loss = (
         ((torch.tensor(scores / SCALE).sigmoid() - vy.cpu()) ** 2).mean().item()
     )
@@ -102,6 +113,8 @@ def train(rows, directory, epochs, *, width, squared, device):
         "history": history,
         "best_validation": best,
         "integer_validation": integer_loss,
+        "accumulator_scale": network.scale,
+        "accumulator_bound": accumulator_bound(network.weights, network.bias),
     }
 
 

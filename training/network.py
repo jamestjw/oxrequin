@@ -34,7 +34,13 @@ def quantize(values, scale, dtype):
     limits = np.iinfo(dtype)
     if not np.all((rounded >= limits.min) & (rounded <= limits.max)):
         raise ValueError("weight outside integer range")
-    return rounded.astype(dtype).tobytes()
+    return rounded.astype(dtype)
+
+
+def accumulator_bound(weights, bias):
+    magnitudes = np.abs(weights.astype(np.int32))
+    largest = np.partition(magnitudes, -32, axis=0)[-32:]
+    return int((np.abs(bias.astype(np.int32)) + largest.sum(axis=0)).max())
 
 
 def export(path, weights, bias, output, offset, *, squared=False):
@@ -46,12 +52,19 @@ def export(path, weights, bias, output, offset, *, squared=False):
         or np.size(offset) != 1
     ):
         raise ValueError("wrong NNUE dimensions")
+    scale = FT
+    while True:
+        rows = quantize(weights, scale, "<i2")
+        hidden = quantize(bias, scale, "<i2")
+        if not squared or accumulator_bound(rows, hidden) <= 32767:
+            break
+        scale //= 2
     data = (
-        HEADER.pack(SCRELU if squared else CRELU, INPUTS, width, FT, OUT, SCALE)
-        + quantize(weights, FT, "<i2")
-        + quantize(bias, FT, "<i2")
-        + quantize(output, OUT, "<i2")
-        + quantize(offset, FT * OUT, "<i4")
+        HEADER.pack(SCRELU if squared else CRELU, INPUTS, width, scale, OUT, SCALE)
+        + rows.tobytes()
+        + hidden.tobytes()
+        + quantize(output, OUT, "<i2").tobytes()
+        + quantize(offset, scale * OUT, "<i4").tobytes()
     )
     path.write_bytes(data)
 
@@ -67,6 +80,7 @@ class Network:
     output: np.ndarray
     offset: int
     squared: bool
+    scale: int
 
     def predict(self, fens):
         scores = []
@@ -74,13 +88,13 @@ class Network:
             us = np.array(features(fen), dtype=np.int32)
             indices = np.stack([us, reverse(us)])
             sums = self.weights[indices].sum(axis=1, dtype=np.int32) + self.bias
-            active = sums.clip(0, FT).ravel()
+            active = sums.clip(0, self.scale).ravel()
             if self.squared:
                 active = active**2
             scores.append(active @ self.output)
-        factor = FT if self.squared else 1
+        factor = self.scale if self.squared else 1
         raw = np.asarray(scores, dtype=np.int64) + self.offset * factor
-        return centipawns(raw, FT * OUT * factor)
+        return centipawns(raw, self.scale * OUT * factor)
 
 
 def load(path):
@@ -88,13 +102,10 @@ def load(path):
     if len(data) < HEADER.size:
         raise ValueError("truncated NNUE header")
     magic, inputs, width, ft, out, scale = HEADER.unpack_from(data)
-    if magic not in (CRELU, SCRELU) or (inputs, ft, out, scale) != (
-        INPUTS,
-        FT,
-        OUT,
-        SCALE,
-    ):
+    if magic not in (CRELU, SCRELU) or (inputs, out, scale) != (INPUTS, OUT, SCALE):
         raise ValueError("unsupported NNUE header")
+    if not 0 < ft <= FT or ft & (ft - 1) or (magic == CRELU and ft != FT):
+        raise ValueError("unsupported accumulator scale")
     length = HEADER.size + 2 * (INPUTS + 3) * width + 4
     if width not in WIDTHS or len(data) != length:
         raise ValueError("wrong NNUE format or size")
@@ -106,4 +117,5 @@ def load(path):
         output=rows[-2:].ravel().astype(np.int64),
         offset=struct.unpack_from("<i", data, length - 4)[0],
         squared=magic == SCRELU,
+        scale=ft,
     )
