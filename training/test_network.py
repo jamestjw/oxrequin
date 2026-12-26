@@ -59,10 +59,40 @@ class NetworkTest(unittest.TestCase):
         )
         self.assertEqual(load(self.path).predict([chess.STARTING_FEN])[0], 204800)
 
+    def test_square_after_clipping_and_preserve_output_bias(self):
+        for width in (128, 256, 512):
+            weights = np.zeros((INPUTS, width))
+            weights[3 * 64, :3] = (0.5, -0.25, 2)
+            output = np.zeros(2 * width)
+            output[:3] = 1
+            output[width : width + 3] = -1
+            export(self.path, weights, np.zeros(width), output, [0.125], squared=True)
+            fens = [f"4k3/8/8/8/8/8/8/R3K3 {turn} - - 0 1" for turn in "wb"]
+            self.assertEqual(load(self.path).predict(fens).tolist(), [275, -225])
+
+    def test_integer_screlu_tracks_float_scores(self):
+        rows = [
+            {"fen": fen, "cp": 0}
+            for fen in (chess.STARTING_FEN, "4k3/8/8/8/8/8/3r4/4K3 b - - 0 1")
+        ]
+        torch.manual_seed(126)
+        model = Model(256, squared=True)
+        x, _ = encode(rows)
+        scores = model(x).detach().numpy() * SCALE
+        model.save(self.path)
+        actual = load(self.path).predict([row["fen"] for row in rows])
+        np.testing.assert_allclose(scores, actual, atol=1)
+
     def test_invalid_files_and_unrepresentable_weights_fail(self):
         for value in [4.0, np.nan]:
             with self.assertRaises(ValueError):
-                export(self.path, [value], [0], [0], [0])
+                export(
+                    self.path,
+                    np.full((INPUTS, WIDTH), value),
+                    np.zeros(WIDTH),
+                    np.zeros(2 * WIDTH),
+                    [0],
+                )
         self.path.write_bytes(b"OXNNUE01")
         with self.assertRaises(ValueError):
             load(self.path)
