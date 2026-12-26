@@ -422,22 +422,6 @@ module Position = struct
     | None -> adjust_key50 pos true key
   ;;
 
-  let signed_psq_value piece sq =
-    let colour = Types.color_of_piece piece in
-    let colour_idx = Types.colour_to_enum colour in
-    let pt_idx = Types.type_of_piece piece |> Types.piece_type_to_enum in
-    let sq_idx = Types.square_to_enum sq in
-    let s =
-      Utils.matrix_get
-        (Array.get Psqt.piece_square_table_for_colour colour_idx)
-        pt_idx
-        sq_idx
-    in
-    match colour with
-    | Types.WHITE -> s
-    | Types.BLACK -> Score.neg s
-  ;;
-
   (* TODO: Test this function *)
   let set_castling_right
         ({ st; castling_rights_mask; castling_rook_square; castling_path; _ } as pos)
@@ -644,7 +628,7 @@ module Position = struct
         ; material_key
         ; psq_score =
             fold_pieces ~init:Score.zero ~f:(fun score piece sq ->
-              Score.add score (signed_psq_value piece sq))
+              Score.add score (Psqt.signed_value piece sq))
         ; checkers_bb =
             BB.bb_and
               (attackers_to_sq pos (square_of_pt_and_colour pos Types.KING us))
@@ -986,8 +970,8 @@ module Position = struct
     fold_change
       change
       ~init:score
-      ~remove:(fun score piece sq -> Score.Infix.(score - signed_psq_value piece sq))
-      ~add:(fun score piece sq -> Score.Infix.(score + signed_psq_value piece sq))
+      ~remove:(fun score piece sq -> Score.Infix.(score - Psqt.signed_value piece sq))
+      ~add:(fun score piece sq -> Score.Infix.(score + Psqt.signed_value piece sq))
   ;;
 
   let[@inline] non_pawn_material_after material change colour =
