@@ -39,6 +39,33 @@ let%test_unit "a hash move that is also a killer is searched first and only once
   [%test_result: string list] (names moves) ~expect:(names (M.generate_legal pos))
 ;;
 
+let%test_unit "every legal move is searched once" =
+  List.iter
+    [ "8/P6k/8/8/8/8/6p1/K7 w - - 0 1"
+    ; "1n5k/P7/8/8/8/8/6p1/K7 w - - 0 1"
+    ; "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+    ; "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3"
+    ; "4k3/8/8/8/7b/8/3P4/4K2R w K - 0 1"
+    ]
+    ~f:(fun fen ->
+      let pos = P.from_fen fen |> Stdlib.Result.get_ok in
+      let legal = M.generate_legal pos in
+      let names moves =
+        List.map moves ~f:T.show_move |> List.sort ~compare:String.compare
+      in
+      let searched =
+        Move_picker.fold_until
+          pos
+          ~history_tbl:(History.mk ())
+          ~hash_move:(List.last legal)
+          ~killer_moves:(List.take legal 2)
+          ~init:[]
+          ~f:(fun acc _ move -> Continue (move :: acc))
+          ~finish:Fn.id
+      in
+      [%test_result: string list] ~message:fen (names searched) ~expect:(names legal))
+;;
+
 let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
   let first =
     Move_picker.fold_until

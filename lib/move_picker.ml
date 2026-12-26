@@ -90,9 +90,7 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
     && P.legal pos move
   in
   let quiet move =
-    (not (P.is_capture pos move))
-    && (not (is_hash move))
-    && not (List.mem killer_moves move ~equal:T.equal_move)
+    (not (is_hash move)) && not (List.mem killer_moves move ~equal:T.equal_move)
   in
   let ( let* ) stage finish = stage ~finish in
   let* acc = visit Hash (Option.to_list hash_move) init in
@@ -114,14 +112,13 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
         then move :: good, bad
         else good, move :: bad)
     in
-    let bad = order_captures pos bad in
     let* acc = visit Good_captures (order_captures pos good) acc in
     let* acc = visit Killers (List.filter killer_moves ~f:usable_killer) acc in
     let quiets =
-      M.generate_legal pos
+      M.generate_legal_for M.QUIETS pos
       |> List.filter ~f:quiet
       |> ordered_moves_by_score ~score:history
     in
     let* acc = visit Quiets quiets acc in
-    visit Bad_captures bad acc ~finish)
+    visit Bad_captures (order_captures pos bad) acc ~finish)
 ;;
