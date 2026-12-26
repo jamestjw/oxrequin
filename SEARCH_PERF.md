@@ -397,3 +397,24 @@ The port's boxed versus unboxed attack-table comparison did not establish a
 clear timing win. [`Attack_table.get`](lib/attack_table.ml) boxes the loaded
 value. Check generated code and allocation counts before extending that design
 to other tables.
+
+On 2026-12-26, these search changes showed no gain. Each was played at
+3+0.03 with one thread against a build that already reduced late quiet moves
+at the root and at PV nodes. The matches were stopped by hand, before the
+SPRT reached a decision, so they do not prove a loss. Retry them once the
+NNUE network is final, because their margins depend on the evaluation.
+
+| Change | Games | Elo (95%) | Ptnml(0-2) |
+| --- | ---: | ---: | --- |
+| Quiescence probes and stores the transposition table | 922 | +7 [-8, +23] | [29, 100, 189, 108, 35] |
+| The same, with an interim NNUE network | 1196 | +1 [-13, +15] | [38, 151, 207, 173, 29] |
+| Razoring to depth 3, margin 500 + 300 × depth² | 304 | +2 [-28, +33] | [12, 40, 48, 38, 14] |
+| ProbCut from depth 5, margin 230 | 1282 | -1 [-15, +14] | [55, 146, 230, 166, 44] |
+| Two more plies of reduction at expected cut nodes | 1138 | -2 [-17, +13] | [45, 145, 201, 128, 50] |
+| Quiescence skips captures that stay 340 below alpha | 660 | -3 [-22, +17] | [27, 74, 127, 81, 21] |
+| Singular extensions from depth 8, margin 4 × depth | 1032 | -4 [-19, +12] | [39, 129, 187, 126, 35] |
+| Reduce captures that lose material | 1034 | -13 [-29, +3] | [42, 140, 186, 113, 36] |
+| Prune earlier when the evaluation is improving, reduce more when it is not | 152 | -25 [-68, +17] | [10, 16, 30, 15, 5] |
+
+Fourteen games of the cut-node match were lost on time when the machine ran
+out of memory.
