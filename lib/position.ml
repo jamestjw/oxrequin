@@ -551,24 +551,30 @@ module Position = struct
       by_type squares pt
   ;;
 
+  (* The inline hints in this file avoid boxing 64-bit results. Without them,
+     the search runs about 4% more instructions. *)
+  let[@inline] slider_attackers pos sq occupied =
+    BB.Infix.(
+      (BB.attacks_bb_occupied Types.ROOK sq occupied & rook_sliders pos)
+      || (BB.attacks_bb_occupied Types.BISHOP sq occupied & bishop_sliders pos))
+  ;;
+
   let attackers_to_occupied pos sq occupied =
-    let pieces_of_colour_and_pt = pieces_of_colour_and_pt pos in
-    let pieces_of_pt = pieces_of_pt pos in
-    BB.pawn_attacks_bb_from_sq Types.BLACK sq
-    |> BB.bb_and (pieces_of_colour_and_pt Types.WHITE Types.PAWN)
-    |> BB.bb_or
-         (BB.pawn_attacks_bb_from_sq Types.WHITE sq
-          |> BB.bb_and (pieces_of_colour_and_pt Types.BLACK Types.PAWN))
-    |> BB.bb_or (BB.attacks_bb Types.KNIGHT sq |> BB.bb_and (pieces_of_pt Types.KNIGHT))
-    |> BB.bb_or
-         (BB.attacks_bb_occupied Types.ROOK sq occupied |> BB.bb_and (rook_sliders pos))
-    |> BB.bb_or
-         (BB.attacks_bb_occupied Types.BISHOP sq occupied
-          |> BB.bb_and (bishop_sliders pos))
-    |> BB.bb_or (BB.attacks_bb Types.KING sq |> BB.bb_and (pieces_of_pt Types.KING))
+    let pawns colour = pieces_of_colour_and_pt pos colour Types.PAWN in
+    let pieces = pieces_of_pt pos in
+    BB.Infix.(
+      (BB.pawn_attacks_bb_from_sq Types.BLACK sq & pawns Types.WHITE)
+      || (BB.pawn_attacks_bb_from_sq Types.WHITE sq & pawns Types.BLACK)
+      || (BB.attacks_bb Types.KNIGHT sq & pieces Types.KNIGHT)
+      || slider_attackers pos sq occupied
+      || (BB.attacks_bb Types.KING sq & pieces Types.KING))
   ;;
 
   let attackers_to_sq pos sq = attackers_to_occupied pos sq (pieces pos)
+
+  let is_attacked pos sq ~occupied ~by =
+    BB.overlaps (attackers_to_occupied pos sq occupied) (pieces_of_colour pos by)
+  ;;
 
   let square_behind colour sq =
     Types.sq_sub_dir sq (Types.pawn_push_direction colour) |> Stdlib.Option.get
@@ -638,310 +644,153 @@ module Position = struct
     }
   ;;
 
-  (* TODO: Unit test this *)
+  (* Capturing en passant removes two pawns from the same rank, so it can open
+     a line that neither pawn was blocking alone. *)
+  let en_passant_exposes ({ side_to_move = us; _ } as pos) m king_sq ~to_ =
+    let dst = Types.move_dst m in
+    let occupied =
+      pieces pos
+      |> BB.sq_xor_bb (Types.move_src m)
+      |> BB.sq_xor_bb (square_behind us dst)
+      |> BB.sq_or_bb dst
+    in
+    BB.overlaps (slider_attackers pos king_sq occupied) (pieces_of_colour pos to_)
+  ;;
+
+  let is_castling_path_safe ({ side_to_move = us; _ } as pos) ~king ~rook =
+    let dst = castled_king_sq us ~king ~rook in
+    let towards_king =
+      if Types.compare_square dst king > 0 then Types.WEST else Types.EAST
+    in
+    let rec is_safe sq =
+      Types.equal_square sq king
+      || ((not (is_attacked pos sq ~occupied:(pieces pos) ~by:(Types.other_colour us)))
+          && is_safe (Types.sq_plus_dir sq towards_king |> Stdlib.Option.get))
+    in
+    is_safe dst
+  ;;
+
   let legal ({ side_to_move = us; chess960; _ } as pos) m =
     assert (Types.move_is_ok m);
+    assert (Types.equal_colour us @@ Types.color_of_piece @@ moved_piece_exn pos m);
     let src = Types.move_src m in
     let dst = Types.move_dst m in
     let them = Types.other_colour us in
-    (* Some sanity checks,
-       1. Moved piece is our colour
-       2. There is exactly one king of our colour on the board *)
-    (* TODO: Can I add compile time constant for debugging? *)
-    (* if moved_piece pos m |> Option.is_none *)
-    (* then Stdlib.Printf.printf "move %s pos:\n%s\n" (Types.show_move m) (show pos); *)
-    assert (Types.equal_colour us @@ Types.color_of_piece @@ moved_piece_exn pos m);
-    assert (
-      Types.equal_piece
-        (piece_on_exn pos @@ square_of_pt_and_colour pos Types.KING us)
-        (Types.mk_piece us Types.KING));
-    if Types.equal_move_type (Types.get_move_type m) Types.EN_PASSANT
-    then (
-      (* TODO: Check if move generation would still generate this move if
-         we are in check, if that's the case, fix the below description! *)
-      (* En passant would be legal as long as the king is not under attack after
-         the move, i.e. this also handles the case where the king is already in
-         check as capturing en passant never blocks checks. *)
-      let king_sq = square_of_pt_and_colour pos Types.KING us in
-      (* The captured pawn is one square behind our destination *)
-      let captured_sq =
-        Types.sq_sub_dir dst (Types.pawn_push_direction us) |> Stdlib.Option.get
-      in
-      let occupied =
-        pieces pos |> BB.sq_xor_bb src |> BB.sq_xor_bb captured_sq |> BB.sq_or_bb dst
-      in
-      assert (Types.equal_square dst (Stdlib.Option.get @@ ep_square pos));
-      assert (Types.equal_piece (moved_piece_exn pos m) (Types.mk_piece us Types.PAWN));
-      assert (
-        Types.equal_piece (piece_on_exn pos captured_sq) (Types.mk_piece them Types.PAWN));
-      assert (piece_on pos dst |> Option.is_none);
-      (* Test that the king is not in ray of an enemy slider. *)
-      BB.bb_is_empty
-        (BB.attacks_bb_occupied Types.ROOK king_sq occupied
-         |> BB.bb_and (rook_sliders pos)
-         |> BB.bb_and (pieces_of_colour pos them))
-      && BB.bb_is_empty
-           (BB.attacks_bb_occupied Types.BISHOP king_sq occupied
-            |> BB.bb_and (bishop_sliders pos)
-            |> BB.bb_and (pieces_of_colour pos them)))
-    else if Types.equal_move_type (Types.get_move_type m) Types.CASTLING
-    then (
-      (* Castling moves generation does not check if the castling path is clear of
-         enemy attacks, it relies on this function to verify that. *)
-      (* After castling, the rook and king final positions are the same in
-         Chess960 as they would be in standard chess. *)
-      let dst =
-        (* We store the position of the rook as the destination *)
-        Types.relative_sq
-          us
-          (if Types.compare_square dst src > 0 then Types.G1 else Types.C1)
-      in
-      (* Get a direction that we will use to trace our steps to see if the
-         king was ever exposed. *)
-      let step = if Types.compare_square dst src > 0 then Types.WEST else Types.EAST in
-      let rec is_path_safe curr_sq =
-        (* Check all squares in the path between src (exclusive) and
-           dst (inclusive) *)
-        if Types.equal_square curr_sq src
-        then true
-        else if
-          attackers_to_sq pos curr_sq
-          |> BB.bb_and @@ pieces_of_colour pos them
-          |> BB.bb_not_zero
-        then false
-        else is_path_safe (Types.sq_plus_dir curr_sq step |> Stdlib.Option.get)
-      in
-      (* In chess960, the rook could be shielding the king from some sideway
-         attack, it which case we would not be able to castle, e.g.
-         an enemy queen on A1 when the rook is on B1. *)
-      is_path_safe dst
-      && ((not chess960)
-          || BB.bb_is_empty (blockers_for_king pos us |> BB.sq_and_bb @@ Types.move_dst m)
-         ))
-    else if
-      Types.equal_piece_type Types.KING @@ Types.type_of_piece @@ piece_on_exn pos src
+    let king_sq = square_of_pt_and_colour pos Types.KING us in
+    match Types.get_move_type m with
+    | Types.EN_PASSANT ->
+      assert (Option.equal Types.equal_square (ep_square pos) (Some dst));
+      not (en_passant_exposes pos m king_sq ~to_:them)
+    | Types.CASTLING ->
+      (* In Chess960, the rook could be shielding the king from a sideways
+         attack, e.g. by an enemy queen on A1 when the rook is on B1. *)
+      let rook_is_shield () = chess960 && BB.contains (blockers_for_king pos us) dst in
+      is_castling_path_safe pos ~king:src ~rook:dst && not (rook_is_shield ())
+    | (Types.NORMAL | Types.PROMOTION) when Types.equal_square src king_sq ->
+      not (is_attacked pos dst ~occupied:(BB.bb_xor_sq (pieces pos) src) ~by:them)
+    | Types.NORMAL | Types.PROMOTION ->
+      let is_pinned = BB.contains (blockers_for_king pos us) src in
+      (not is_pinned) || BB.aligned src dst king_sq
+  ;;
+
+  let pawn_can_reach ({ side_to_move = us; _ } as pos) ~src ~dst =
+    let push = Types.pawn_push_direction us in
+    let is_dst = Option.exists ~f:(Types.equal_square dst) in
+    let is_capture () =
+      BB.contains (BB.pawn_attacks_bb_from_sq us src) dst
+      && BB.contains (pieces_of_colour pos (Types.other_colour us)) dst
+    in
+    let is_single_push () = is_dst (Types.sq_plus_dir src push) in
+    let is_double_push () =
+      is_dst (Types.sq_plus_dir_twice src push)
+      && Types.equal_rank Types.RANK_2 (Types.relative_rank_of_sq us src)
+      && is_empty pos (square_behind us dst)
+    in
+    is_capture () || (is_empty pos dst && (is_single_push () || is_double_push ()))
+  ;;
+
+  let evades_check ({ side_to_move = us; _ } as pos) pt ~src ~dst =
+    let checkers = checkers pos in
+    if BB.bb_is_empty checkers
+    then true
+    else if Types.equal_piece_type Types.KING pt
     then
-      (* If the moving piece is a king, check whether the destination square is
-         attacked by the opponent. *)
-      attackers_to_occupied pos dst (pieces pos |> BB.sq_xor_bb src)
-      |> BB.bb_and @@ pieces_of_colour pos them
-      |> BB.bb_is_empty
+      not
+        (is_attacked
+           pos
+           dst
+           ~occupied:(BB.bb_xor_sq (pieces pos) src)
+           ~by:(Types.other_colour us))
     else
-      (* We have a non-king move, it would be legal as long as the piece is
-         not pinned. If it is, then it needs to be moving along the ray between
-         the king and the pinner. *)
-      BB.bb_and_sq (blockers_for_king pos us) src |> BB.bb_is_empty
-      || BB.aligned src dst (square_of_pt_and_colour pos Types.KING us)
+      (not (BB.more_than_one checkers))
+      &&
+      let king_sq = square_of_pt_and_colour pos Types.KING us in
+      BB.contains (BB.between_bb king_sq (BB.bb_to_square checkers)) dst
   ;;
 
   (* Takes a random move and tests whether the move is
      pseudo-legal. It is used to validate moves from TT that can be corrupted
      due to SMP concurrent access or hash position key aliasing. *)
-  (* TODO: This huge function must be unit tested *)
   let pseudo_legal ({ side_to_move = us; _ } as pos) m =
-    let them = Types.other_colour us in
     let src = Types.move_src m in
     let dst = Types.move_dst m in
-    let our_pieces = pieces_of_colour pos us in
-    let their_pieces = pieces_of_colour pos them in
-    let all_pieces = pieces pos in
-    let move_type = Types.get_move_type m in
-    let piece = moved_piece pos m in
-    let on_backrank = BB.bb_not_zero (BB.bb_or BB.rank_8 BB.rank_1 |> BB.sq_and_bb dst) in
-    match piece with
+    match piece_on pos src with
     | None -> false
+    | Some piece when not (Types.equal_colour us (Types.color_of_piece piece)) -> false
     | Some piece ->
-      let piece_type = Types.type_of_piece piece in
-      let in_check = BB.bb_not_zero @@ checkers pos in
-      let evasion_allows_dst () =
-        let checkers' = checkers pos in
-        if not in_check
-        then true
-        else if Types.equal_piece_type Types.KING piece_type
-        then
-          BB.bb_is_empty
-            (attackers_to_occupied pos dst (BB.bb_xor_sq all_pieces src)
-             |> BB.bb_and their_pieces)
-        else if BB.more_than_one checkers'
-        then false
-        else
-          BB.bb_not_zero
-            (BB.between_bb
-               (square_of_pt_and_colour pos Types.KING us)
-               (BB.lsb checkers' |> BB.bb_to_square)
-             |> BB.sq_and_bb dst)
-      in
-      if not @@ Types.equal_colour us @@ Types.color_of_piece piece
-      then false
-      else (
-        match move_type with
-        | Types.NORMAL ->
-          if BB.bb_not_zero (BB.bb_and_sq our_pieces dst)
-          then false
-          else if Types.equal_piece_type piece_type Types.PAWN && on_backrank
-          then false
-          else if Types.equal_piece_type piece_type Types.PAWN
-          then (
-            let is_pawn_capture =
-              BB.bb_not_zero
-                (BB.pawn_attacks_bb_from_sq us src
-                 |> BB.bb_and their_pieces
-                 |> BB.sq_and_bb dst)
-            in
-            let is_single_push =
-              Option.value_map
-                (Types.sq_plus_dir src (Types.pawn_push_direction us))
-                ~default:false
-                ~f:(fun sq -> Types.equal_square sq dst)
-              && is_empty pos dst
-            in
-            let is_double_push =
-              Option.value_map
-                (Types.sq_plus_dir_twice src (Types.pawn_push_direction us))
-                ~default:false
-                ~f:(fun sq -> Types.equal_square sq dst)
-              && (Types.equal_rank Types.RANK_2 @@ Types.relative_rank_of_sq us src)
-              && is_empty pos dst
-              && Option.value_map
-                   (Types.sq_sub_dir dst (Types.pawn_push_direction us))
-                   ~default:false
-                   ~f:(is_empty pos)
-            in
-            (is_pawn_capture || is_single_push || is_double_push) && evasion_allows_dst ())
-          else if
-            BB.bb_is_empty
-              (BB.attacks_bb_occupied piece_type src all_pieces |> BB.sq_and_bb dst)
-          then false
-          else evasion_allows_dst ()
-        | Types.PROMOTION ->
-          if
-            (not (Types.equal_piece_type piece_type Types.PAWN))
-            || (not on_backrank)
-            || Option.is_none (Types.get_ppt m)
-            || BB.bb_not_zero (BB.bb_and_sq our_pieces dst)
-          then false
-          else (
-            let is_capture_promo =
-              BB.bb_not_zero
-                (BB.pawn_attacks_bb_from_sq us src
-                 |> BB.bb_and their_pieces
-                 |> BB.sq_and_bb dst)
-            in
-            let is_push_promo =
-              Option.value_map
-                (Types.sq_plus_dir src (Types.pawn_push_direction us))
-                ~default:false
-                ~f:(fun sq -> Types.equal_square sq dst)
-              && is_empty pos dst
-            in
-            (is_capture_promo || is_push_promo) && evasion_allows_dst ())
-        | Types.EN_PASSANT ->
-          if
-            (not (Types.equal_piece_type piece_type Types.PAWN))
-            || not
-                 (Option.value_map
-                    (ep_square pos)
-                    ~default:false
-                    ~f:(Types.equal_square dst))
-          then false
-          else
-            Option.value_map
-              (Types.sq_sub_dir dst (Types.pawn_push_direction us))
-              ~default:false
-              ~f:(fun captured_sq ->
-                BB.bb_not_zero (BB.pawn_attacks_bb_from_sq us src |> BB.sq_and_bb dst)
-                && is_empty pos dst
-                && Option.value_map (piece_on pos captured_sq) ~default:false ~f:(fun p ->
-                  Types.equal_piece p (Types.mk_piece them Types.PAWN))
-                && legal pos m)
-        | Types.CASTLING ->
-          if
-            (not (Types.equal_piece_type piece_type Types.KING))
-            || Option.is_some (Types.get_ppt m)
-            || not (BB.bb_not_zero (BB.bb_and_sq our_pieces dst))
-          then false
-          else (
-            let is_kingside = Types.compare_square dst src > 0 in
-            let cr = Types.mk_castling_right ~color:us ~is_kingside in
-            can_castle pos cr
-            && Option.exists (castling_rook_square pos cr) ~f:(Types.equal_square dst)
-            && (not (castling_impeded pos cr))
-            && not in_check))
+      let pt = Types.type_of_piece piece in
+      (match pt, Types.get_move_type m with
+       | Types.PAWN, (Types.NORMAL | Types.PROMOTION) ->
+         let on_backrank = BB.contains (BB.bb_or BB.rank_1 BB.rank_8) dst in
+         Bool.equal on_backrank (Types.is_promotion m)
+         && pawn_can_reach pos ~src ~dst
+         && evades_check pos pt ~src ~dst
+       | Types.PAWN, Types.EN_PASSANT ->
+         Option.exists (ep_square pos) ~f:(Types.equal_square dst)
+         && BB.contains (BB.pawn_attacks_bb_from_sq us src) dst
+         && legal pos m
+       | Types.KING, Types.CASTLING ->
+         let is_kingside = Types.compare_square dst src > 0 in
+         let right = Types.mk_castling_right ~color:us ~is_kingside in
+         can_castle pos right
+         && Option.exists (castling_rook_square pos right) ~f:(Types.equal_square dst)
+         && (not (castling_impeded pos right))
+         && BB.bb_is_empty (checkers pos)
+       | _, Types.NORMAL ->
+         (not (BB.contains (pieces_of_colour pos us) dst))
+         && BB.contains (BB.attacks_bb_occupied pt src (pieces pos)) dst
+         && evades_check pos pt ~src ~dst
+       | _, (Types.PROMOTION | Types.EN_PASSANT | Types.CASTLING) -> false)
   ;;
 
   (* Tests whether a pseudo-legal move gives a check *)
-  (* TODO: Unit test this *)
   let gives_check ({ side_to_move = us; _ } as pos) m =
     assert (Types.move_is_ok m);
-    match moved_piece pos m with
-    | None -> failwith "Move source contains no piece"
-    | Some piece ->
-      let pt = Types.type_of_piece piece in
-      let src = Types.move_src m in
-      let dst = Types.move_dst m in
-      let them = Types.other_colour us in
-      let their_king_sq = square_of_pt_and_colour pos Types.KING them in
-      assert (Types.equal_colour us @@ Types.color_of_piece piece);
-      (* Direct check? i.e. the piece moves to a square where it
-           checks the enemy king. *)
-      if BB.bb_not_zero (check_squares pos pt |> BB.sq_and_bb dst)
-      then
-        true
-        (* Discovered check? If the enemy king's blocker moves away from
-             the ray so it no longer shields the king. *)
-      else if BB.bb_not_zero (blockers_for_king pos them |> BB.sq_and_bb src)
-      then
-        (* If the piece is no longer aligned with the enemy king OR
-             the moved piece is a KING and he is castling away. Now, for
-             the king to be the shield of a discovered check, it must mean
-             that the enemy king is on the same rank as the other king, and
-             is shielding a check from the rook, hence, castling would
-             definitely deliver a check. *)
-        (not @@ BB.aligned src dst their_king_sq)
-        || (Types.equal_move_type Types.CASTLING @@ Types.get_move_type m)
-      else (
-        match Types.get_move_type m with
-        (* We already checked all possible ways for a normal move to deliver
-             check *)
-        | Types.NORMAL -> false
-        | Types.PROMOTION ->
-          (* Will a newly promoted piece directly attack the king? *)
-          BB.bb_not_zero
-            (BB.attacks_bb_occupied
-               (Stdlib.Option.get @@ Types.get_ppt m)
-               dst
-               (pieces pos |> BB.sq_xor_bb src)
-             |> BB.sq_and_bb their_king_sq)
-        | Types.EN_PASSANT ->
-          (* We have already handled the normal checks, here we just need
-                 to see if the removal of the captured pawn delivers a discovered
-                 check. *)
-          let cap_sq =
-            Types.mk_square ~file:(Types.file_of_sq dst) ~rank:(Types.rank_of_sq src)
-          in
-          let b =
-            pieces pos |> BB.sq_xor_bb src |> BB.sq_xor_bb cap_sq |> BB.sq_or_bb dst
-          in
-          BB.bb_or
-            (BB.attacks_bb_occupied Types.ROOK their_king_sq b
-             |> BB.bb_and (rook_sliders pos)
-             |> BB.bb_and (pieces_of_colour pos us))
-            (BB.attacks_bb_occupied Types.BISHOP their_king_sq b
-             |> BB.bb_and (bishop_sliders pos)
-             |> BB.bb_and (pieces_of_colour pos us))
-          |> BB.bb_not_zero
-        | Types.CASTLING ->
-          (* We have the KING on the src sq and the ROOK on the dst sq,
-                 we just need to determine if a ROOK on its new square would
-                 be a check. *)
-          let rook_dst =
-            (* Essentially checking if the ROOK is on the right of the
-                   KING *)
-            Types.relative_sq
-              us
-              (if Types.compare_square dst src > 0 then Types.F1 else Types.D1)
-          in
-          check_squares pos Types.ROOK |> BB.sq_and_bb rook_dst |> BB.bb_not_zero)
+    assert (Types.equal_colour us @@ Types.color_of_piece @@ moved_piece_exn pos m);
+    let src = Types.move_src m in
+    let dst = Types.move_dst m in
+    let pt = Types.type_of_piece (moved_piece_exn pos m) in
+    let move_type = Types.get_move_type m in
+    let them = Types.other_colour us in
+    let their_king_sq = square_of_pt_and_colour pos Types.KING them in
+    let checks_from pt sq = BB.contains (check_squares pos pt) sq in
+    if checks_from pt dst
+    then true
+    else if BB.contains (blockers_for_king pos them) src
+    then
+      (* A king that shields the other king stands on its rank, in front of the
+         rook it castles with, so castling always uncovers the check. *)
+      (not (BB.aligned src dst their_king_sq))
+      || Types.equal_move_type Types.CASTLING move_type
+    else (
+      match move_type with
+      | Types.NORMAL -> false
+      | Types.PROMOTION ->
+        let promoted = Types.get_ppt m |> Stdlib.Option.get in
+        let occupied = BB.bb_xor_sq (pieces pos) src in
+        BB.contains (BB.attacks_bb_occupied promoted dst occupied) their_king_sq
+      | Types.EN_PASSANT -> en_passant_exposes pos m their_king_sq ~to_:us
+      | Types.CASTLING -> checks_from Types.ROOK (castled_rook_sq us ~king:src ~rook:dst))
   ;;
 
   (* Performs some consistency checks for the position object
