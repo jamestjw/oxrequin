@@ -2,6 +2,8 @@
 
 This experiment asks whether a small integer network predicts Stockfish 19 scores more accurately than OxRequin's classical evaluator. It runs outside search. A win here qualifies the network for integration and timed matches.
 
+See the [second generation](generation-two.md) for the larger sample, CUDA training, SCReLU exports and comparisons against the longer-trained pilot.
+
 ## Prepare the inputs
 
 Run the commands from the repository root on Linux x86-64. Use the project's OxCaml switch and Python 3.12. The CPU build of PyTorch suffices for this network. Choose a new output directory for each run.
