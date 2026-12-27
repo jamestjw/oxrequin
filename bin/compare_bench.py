@@ -6,8 +6,8 @@ from pathlib import Path
 FIELDS = ("depth", "requested_depth", "rule50", "best", "score", "nodes")
 
 
-def run(binary, suite, output):
-    text = subprocess.check_output([binary, *suite], text=True)
+def run(binary, suite, output, *, env=None):
+    text = subprocess.check_output([binary, *suite], text=True, env=env)
     output.write_text(text)
     cases = []
     elapsed = None

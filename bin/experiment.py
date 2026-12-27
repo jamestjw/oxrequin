@@ -32,6 +32,10 @@ def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
+def engine_env():
+    return {k: v for k, v in os.environ.items() if k != "OXREQUIN_EVAL_FILE"}
+
+
 def digest(path):
     checksum = hashlib.sha256()
     with path.open("rb") as source:
@@ -71,6 +75,7 @@ def build(commit, target, *, checks=False):
 
 
 def benchmark(directory, repeats, *, network=None):
+    env = engine_env()
     samples = {"baseline": [], "candidate": []}
     cases = {}
     for i in range(repeats):
@@ -79,7 +84,9 @@ def benchmark(directory, repeats, *, network=None):
             args = []
             if network and name == "candidate":
                 args = ["--eval-file", str(directory / "candidate.nnue")]
-            rows, elapsed = compare_bench.run(directory / f"{name}.bench", args, log)
+            rows, elapsed = compare_bench.run(
+                directory / f"{name}.bench", args, log, env=env
+            )
             if args and not log.read_text().startswith(f"EvalFile {network}\n"):
                 raise ValueError("Candidate benchmark did not confirm the network")
             if rows != cases.setdefault(name, rows):
@@ -171,6 +178,7 @@ def options(args, book):
 
 
 def verify_network(directory, fingerprint):
+    env = engine_env()
     for name in ("candidate", "baseline"):
         command = [directory / name]
         identity = "id name requin"
@@ -178,7 +186,12 @@ def verify_network(directory, fingerprint):
             command.extend(["--eval-file", "candidate.nnue"])
             identity += f" NNUE {fingerprint}"
         text = subprocess.check_output(
-            command, cwd=directory, input="uci\nisready\nquit\n", text=True, timeout=15
+            command,
+            cwd=directory,
+            env=env,
+            input="uci\nisready\nquit\n",
+            text=True,
+            timeout=15,
         )
         (directory / f"{name}.uci").write_text(text)
         if not {identity, "uciok", "readyok"}.issubset(text.splitlines()):
@@ -242,8 +255,12 @@ def prepare(args, fastchess, *, checks=False):
             "perft_depth": 4,
             "benchmark": benchmark(directory, args.repeats, network=network),
             "tactics": tactics.compare(
-                directory, args.cases, args.depth, args.movetime,
+                directory,
+                args.cases,
+                args.depth,
+                args.movetime,
                 candidate_net=directory / "candidate.nnue" if network else None,
+                env=engine_env(),
             ),
             "match": {"status": "pending"},
         }
@@ -310,6 +327,7 @@ def run(directory, fastchess, opts):
         subprocess.Popen(
             cmd,
             cwd=directory,
+            env=engine_env(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -419,7 +437,6 @@ def main():
     binary = shutil.which(args.fastchess)
     if not binary:
         parser.error("Install Fastchess or supply --fastchess PATH.")
-    os.environ.pop("OXREQUIN_EVAL_FILE", None)
     fastchess = Path(binary).resolve()
     if args.action in ("start", "run"):
         if args.book and args.book.suffix.lower() not in (".pgn", ".epd"):

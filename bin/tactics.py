@@ -94,7 +94,7 @@ def parse(text, board, expected, depth):
     }
 
 
-def compare(directory, cases, depth, movetime, *, candidate_net=None):
+def compare(directory, cases, depth, movetime, *, candidate_net=None, env=None):
     if not movetime and depth is None:
         depth = 7
     limit = f"movetime {movetime}" if movetime else f"depth {depth}"
@@ -112,6 +112,7 @@ def compare(directory, cases, depth, movetime, *, candidate_net=None):
                 command.extend(["--eval-file", candidate_net])
             text = subprocess.check_output(
                 command,
+                env=env,
                 input=f"{position}\ngo {limit}\nquit\n",
                 text=True,
                 timeout=300 + (movetime or 0) / 1000,
@@ -191,7 +192,7 @@ def main():
     (args.directory / "manifest.json").write_text(
         json.dumps({"commits": commits}, indent=2) + "\n"
     )
-    compare(args.directory, cases, args.depth, args.movetime)
+    compare(args.directory, cases, args.depth, args.movetime, env=experiment.engine_env())
 
 
 if __name__ == "__main__":

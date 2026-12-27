@@ -92,20 +92,26 @@ class MatchTest(unittest.TestCase):
         ):
             experiment.verify_network(self.root, "fingerprint")
 
-    def test_match_ignores_environment_network(self):
+    def test_match_isolates_engine_environment(self):
         self.prepare()
         argv = ["experiment.py", "start", str(self.match), "--base", "old"]
+        settings = {
+            "OXREQUIN_EVAL_FILE": "untracked.nnue",
+            "OXREQUIN_SYZYGY_PATH": "/tables",
+        }
         with (
-            patch.dict(os.environ, OXREQUIN_EVAL_FILE="untracked.nnue"),
+            patch.dict(os.environ, settings),
             patch.object(sys, "argv", argv),
             patch.object(experiment.shutil, "which", return_value=str(self.fastchess)),
             patch.object(experiment, "prepare", return_value=[]),
-            patch.object(experiment, "run", return_value=0),
+            patch.object(experiment.subprocess, "Popen", side_effect=OSError) as launch,
         ):
-            with self.assertRaises(SystemExit) as exit:
+            with self.assertRaises(OSError):
                 experiment.main()
-            self.assertEqual(exit.exception.code, 0)
-            self.assertNotIn("OXREQUIN_EVAL_FILE", os.environ)
+            env = launch.call_args.kwargs["env"]
+            self.assertNotIn("OXREQUIN_EVAL_FILE", env)
+            self.assertEqual(env["OXREQUIN_SYZYGY_PATH"], "/tables")
+            self.assertEqual(os.environ["OXREQUIN_EVAL_FILE"], "untracked.nnue")
 
     def test_report_after_resume(self):
         self.prepare()

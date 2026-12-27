@@ -1,21 +1,48 @@
 open Requin
 module P = Position.Position
 module T = Types.Types
+module B = Bitboard.Bitboard
 
-let fixture width =
-  let data = Bytes.make (32 + (2 * 771 * width)) '\000' in
-  Bytes.blit_string "OXNNUE02" 0 data 0 8;
-  List.iteri
-    (fun i n -> Bytes.set_int32_le data (8 + (4 * i)) (Int32.of_int n))
-    [ 768; width; 1024; 4096; 200 ];
-  for i = 0 to (771 * width) - 1 do
-    let row = i / width in
-    let x = (((i * 11) + (row * 37)) mod 101) - 50 in
-    let weight = if row = 768 then x + 500 else if row > 768 then x * 41 else x in
-    Bytes.set_int16_le data (28 + (2 * i)) weight
-  done;
-  Bytes.set_int32_le data (Bytes.length data - 4) (-350000l);
-  data
+let fixture
+      ?(buckets = 1)
+      ?(input = fun _ _ -> 0)
+      ?(hidden_bias = fun _ -> 0)
+      ?(output_weight = fun _ _ -> 0)
+      ?(output_bias = fun _ -> 0)
+      width
+  =
+  let magic =
+    match buckets with
+    | 1 -> "OXNNUE02"
+    | 8 -> "OXNNUE03"
+    | 27 -> "OXNNUE04"
+    | _ -> invalid_arg "unsupported fixture"
+  in
+  let data = Buffer.create 1024 in
+  let add_int n = Buffer.add_int32_le data (Int32.of_int n) in
+  let add_weights count weight =
+    Seq.init count weight |> Seq.iter (Buffer.add_int16_le data)
+  in
+  Buffer.add_string data magic;
+  List.iter add_int [ 768; width; 1024; 4096; 200 ];
+  Seq.init 768 input |> Seq.iter (add_weights width);
+  add_weights width hidden_bias;
+  Seq.init buckets output_weight |> Seq.iter (add_weights (2 * width));
+  Seq.init buckets output_bias |> Seq.iter add_int;
+  Buffer.contents data
+;;
+
+let sample width =
+  let value row neuron =
+    let i = (row * width) + neuron in
+    (((i * 11) + (row * 37)) mod 101) - 50
+  in
+  fixture
+    ~input:value
+    ~hidden_bias:(fun i -> value 768 i + 500)
+    ~output_weight:(fun _ i -> value (769 + (i / width)) (i mod width) * 41)
+    ~output_bias:(fun _ -> -350000)
+    width
 ;;
 
 let with_file data f =
@@ -23,16 +50,16 @@ let with_file data f =
   Fun.protect
     ~finally:(fun () -> Sys.remove path)
     (fun () ->
-       Out_channel.with_open_bin path (fun channel -> output_bytes channel data);
+       Out_channel.with_open_bin path (fun channel -> output_string channel data);
        f path)
 ;;
 
-let network width = with_file (fixture width) (fun path -> Result.get_ok (Nnue.load path))
+let network data = Result.get_ok (Nnue.For_testing.decode data)
 
 let%test_unit "SCReLU matches Python integer predictions for both turns" =
   List.iter
     (fun (width, white, black) ->
-       let net = network width in
+       let net = network (sample width) in
        List.iter
          (fun (turn, expected) ->
             let fen = "4k3/8/8/8/8/8/8/R3K3 " ^ turn ^ " - - 0 1" in
@@ -46,51 +73,41 @@ let%test_unit "SCReLU matches Python integer predictions for both turns" =
 ;;
 
 let%test_unit "reject malformed or unsafe networks" =
-  let bad data = with_file data (fun path -> assert (Result.is_error (Nnue.load path))) in
-  bad (Bytes.of_string "OXNNUE02");
+  let bad data = assert (Result.is_error (Nnue.For_testing.decode data)) in
+  bad "OXNNUE02";
   let data = fixture 128 in
-  bad (Bytes.sub data 0 (Bytes.length data - 1));
+  bad (String.sub data 0 (String.length data - 1));
   List.iter
     (fun (offset, n) ->
-       let copy = Bytes.copy data in
+       let copy = Bytes.of_string data in
        Bytes.set_int32_le copy offset n;
-       bad copy)
+       bad (Bytes.to_string copy))
     [ 0, 0l; 8, 767l; 12, 0l; 16, 0l; 16, 1023l; 20, 4095l; 24, 0l ];
-  Bytes.set_int16_le data 28 (-32768);
-  bad data
+  bad (fixture ~input:(fun row i -> if row = 0 && i = 0 then -32768 else 0) 128)
 ;;
 
 let%test_unit "accumulator bound includes the bias and 32 largest magnitudes" =
   let width = 128 in
-  let neuron = width - 1 in
-  let data = fixture width in
-  let set row value =
-    Bytes.set_int16_le data (28 + (2 * ((row * width) + neuron))) value
+  let input row neuron =
+    if neuron <> width - 1 then 0 else if row >= 768 - 32 then -1000 else 1
   in
-  for row = 768 - 32 to 767 do
-    set row (-1000)
-  done;
-  set 768 (-767);
-  with_file data (fun path -> assert (Result.is_ok (Nnue.load path)));
-  set 768 (-768);
-  with_file data (fun path -> assert (Result.is_error (Nnue.load path)))
+  let decode bias =
+    fixture ~input ~hidden_bias:(fun _ -> bias) width |> Nnue.For_testing.decode
+  in
+  assert (Result.is_ok (decode (-767)));
+  assert (decode (-768) = Error "unsafe NNUE accumulator range")
 ;;
 
 let%test_unit "a capture switches output buckets without refreshing the hidden layer" =
-  let width = 128 in
-  let data = Bytes.make (28 + (2 * 785 * width) + 32) '\000' in
-  Bytes.blit (fixture width) 0 data 0 28;
-  Bytes.set data 7 '3';
-  Bytes.set_int16_le data (28 + (2 * 768 * width)) 512;
-  for bucket = 0 to 7 do
-    let row = 769 + (2 * bucket) in
-    Bytes.set_int16_le data (28 + (2 * row * width)) (bucket * 1024);
-    Bytes.set_int32_le
-      data
-      (28 + (2 * 785 * width) + (4 * bucket))
-      (Int32.of_int ((bucket - 4) * 262144))
-  done;
-  let net = with_file data (fun path -> Result.get_ok (Nnue.load path)) in
+  let net =
+    fixture
+      ~buckets:8
+      ~hidden_bias:(fun i -> if i = 0 then 512 else 0)
+      ~output_weight:(fun bucket i -> if i = 0 then bucket * 1024 else 0)
+      ~output_bias:(fun bucket -> (bucket - 4) * 262144)
+      128
+    |> network
+  in
   let pos = P.from_fen "r3k3/5ppp/8/8/8/8/5PPP/R3K3 w - - 0 1" |> Result.get_ok in
   let stack = Nnue.create net pos in
   let check ply expected =
@@ -106,15 +123,7 @@ let%test_unit "a capture switches output buckets without refreshing the hidden l
 ;;
 
 let%test_unit "interpolated outputs switch on a capture inside the old range" =
-  let width = 512 in
-  let biases = 28 + (2 * 823 * width) in
-  let data = Bytes.make (biases + (4 * 27)) '\000' in
-  Bytes.blit (fixture width) 0 data 0 28;
-  Bytes.set data 7 '4';
-  for i = 0 to 26 do
-    Bytes.set_int32_le data (biases + (4 * i)) (Int32.of_int ((i - 4) * 524288))
-  done;
-  let net = with_file data (fun path -> Result.get_ok (Nnue.load path)) in
+  let net = fixture ~buckets:27 ~output_bias:(fun i -> (i - 4) * 524288) 512 |> network in
   let pos = P.from_fen "r3k3/5ppp/8/8/8/8/4PPPP/R3K3 w - - 0 1" |> Result.get_ok in
   let stack = Nnue.create net pos in
   assert (Nnue.centipawns stack 0 = 25);
@@ -125,8 +134,20 @@ let%test_unit "interpolated outputs switch on a capture inside the old range" =
   assert (Nnue.centipawns (Nnue.create net kings) 0 = -100)
 ;;
 
+let%test_unit "changed squares include special moves and Chess960 swaps" =
+  let check ?(chess960 = false) fen move squares =
+    let parent = Result.get_ok (P.from_fen ~chess960 fen) in
+    let child = Result.get_ok (Uci.play_moves parent [ move ]) in
+    let expected = List.fold_left B.bb_or_sq B.empty squares in
+    assert (B.equal expected (Nnue.For_testing.changed_squares parent child))
+  in
+  check "1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1" "a7b8q" [ T.A7; T.B8 ];
+  check "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1" "e5d6" [ T.E5; T.D5; T.D6 ];
+  check ~chess960:true "4k3/8/8/8/8/8/8/5KR1 w G - 0 1" "f1g1" [ T.F1; T.G1 ]
+;;
+
 let%test_unit "lazy sums match full refresh across skipped plies and siblings" =
-  let net = network 128 in
+  let net = network (sample 128) in
   let rng = Random.State.make [| 126 |] in
   let walk root depth =
     let stack = Nnue.create net root in
@@ -183,7 +204,7 @@ let%test_unit "EvalFile changes invalidate caches and failed loads preserve them
   assert (cached state);
   P.set_static_eval state.pos 42;
   let load path = command state ("setoption name EvalFile value " ^ path) in
-  let state = with_file (fixture 128) load in
+  let state = with_file (sample 128) load in
   assert (not (cached state));
   assert (P.static_eval state.pos ~compute:(fun _ -> T.value_none) = T.value_none);
   let net = Option.get state.network in
@@ -195,8 +216,7 @@ let%test_unit "EvalFile changes invalidate caches and failed loads preserve them
   let state = command state "go depth 3" in
   assert (cached state);
   let state =
-    with_file Bytes.empty (fun path ->
-      command state ("setoption name EvalFile value " ^ path))
+    with_file "" (fun path -> command state ("setoption name EvalFile value " ^ path))
   in
   assert (Option.get state.network == net && cached state);
   assert (String.starts_with ~prefix:"info string EvalFile error:" (List.hd !replies));
