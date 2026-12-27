@@ -46,19 +46,18 @@ let decode bytes =
     || int32 24 <> 200
     || String.length bytes <> size width buckets
   then invalid_arg "unsupported NNUE dimensions, scales or file size";
-  let weights = allocate (rows buckets * width) in
-  for i = 0 to Array1.dim weights - 1 do
-    weights.{i} <- String.get_int16_le bytes (28 + (2 * i))
-  done;
-  for i = 0 to width - 1 do
-    let column = Array.init 768 (fun k -> abs weights.{(k * width) + i}) in
-    Array.sort (fun a b -> compare b a) column;
-    let bound = ref (abs weights.{(768 * width) + i}) in
-    for k = 0 to 31 do
-      bound := !bound + column.(k)
-    done;
-    if !bound > 32767 then invalid_arg "unsafe NNUE accumulator range"
-  done;
+  let read_weight i = String.get_int16_le bytes (28 + (2 * i)) in
+  let weights = Array1.init int16_signed c_layout (rows buckets * width) read_weight in
+  let accumulator_bound neuron =
+    let magnitude row = abs weights.{(row * width) + neuron} in
+    let bias = magnitude 768 in
+    List.init 768 magnitude
+    |> List.sort (fun a b -> Int.compare b a)
+    |> List.take 32
+    |> List.fold_left ( + ) bias
+  in
+  if Seq.init width accumulator_bound |> Seq.exists (fun bound -> bound > 32767)
+  then invalid_arg "unsafe NNUE accumulator range";
   let outputs =
     Array.init buckets (fun i ->
       let start = (769 + (2 * i)) * width in

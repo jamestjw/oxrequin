@@ -60,6 +60,22 @@ let%test_unit "reject malformed or unsafe networks" =
   bad data
 ;;
 
+let%test_unit "accumulator bound includes the bias and 32 largest magnitudes" =
+  let width = 128 in
+  let neuron = width - 1 in
+  let data = fixture width in
+  let set row value =
+    Bytes.set_int16_le data (28 + (2 * ((row * width) + neuron))) value
+  in
+  for row = 768 - 32 to 767 do
+    set row (-1000)
+  done;
+  set 768 (-767);
+  with_file data (fun path -> assert (Result.is_ok (Nnue.load path)));
+  set 768 (-768);
+  with_file data (fun path -> assert (Result.is_error (Nnue.load path)))
+;;
+
 let%test_unit "a capture switches output buckets without refreshing the hidden layer" =
   let width = 128 in
   let data = Bytes.make (28 + (2 * 785 * width) + 32) '\000' in
