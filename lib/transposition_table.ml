@@ -26,7 +26,8 @@ type entry =
 
 (* Hyatt's XOR verification: store (key XOR word, word) without locking.
    A reader that sees parts of two writes, even within one word, will normally
-   reconstruct a different key and miss. Zero marks an empty payload because a stored entry always has a bound.
+   reconstruct a different key and miss. Zero marks an empty payload because a
+   stored entry always has a bound.
      bits  0-15: move
      bits 16-31: value + 32768
      bits 32-47: static eval + 32768
@@ -62,7 +63,10 @@ let cluster_pos clusters key =
   ((key32 * clusters) lsr 32) * cluster_bytes
 ;;
 
-external prefetch_bytes : Bytes.t -> (int[@untagged]) -> unit
+external prefetch_bytes
+  :  Bytes.t
+  -> (int[@untagged])
+  -> unit
   = "ox_tt_prefetch_bc" "ox_tt_prefetch"
 [@@noalloc]
 

@@ -182,7 +182,9 @@ let piece_square_table =
 let signed_values =
   let value piece sq =
     let colour = Types.color_of_piece piece in
-    let table = piece_square_table.(Types.piece_type_to_enum (Types.type_of_piece piece)) in
+    let table =
+      piece_square_table.(Types.piece_type_to_enum (Types.type_of_piece piece))
+    in
     let value = table.(Types.square_to_enum (Types.relative_sq colour sq)) in
     match colour with
     | Types.WHITE -> value

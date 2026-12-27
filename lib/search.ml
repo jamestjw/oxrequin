@@ -461,7 +461,7 @@ let rec pv_search
       else None
     in
     let search_with_ply move alpha beta extra_ply ~is_null_window ~is_pv =
-      TT.prefetch tt (P.key_after pos move);
+      TT.prefetch tt (P.prefetch_key pos move);
       -1
       * pv_search
           (P.do_move' pos move)

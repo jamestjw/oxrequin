@@ -169,7 +169,9 @@ module MoveGen = struct
              that any random move would give check, hence we filter out the
              moves.*)
           && (Types.equal_piece_type pt Types.QUEEN
-              || not (BB.contains (P.blockers_for_king pos (Types.other_colour us)) src_sq))
+              || not
+                   (BB.contains (P.blockers_for_king pos (Types.other_colour us)) src_sq)
+             )
         then BB.bb_and moves_bb (P.check_squares pos pt)
         else moves_bb
       in

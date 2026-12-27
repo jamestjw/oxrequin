@@ -155,8 +155,15 @@ module Position = struct
   let moved_piece pos m = piece_on pos @@ Types.move_src m
   let moved_piece_exn pos m = piece_on_exn pos @@ Types.move_src m
   let pieces_of_pt { by_type_bb; _ } pt = by_type by_type_bb pt
-  let rook_sliders pos = BB.bb_or (pieces_of_pt pos Types.ROOK) (pieces_of_pt pos Types.QUEEN)
-  let bishop_sliders pos = BB.bb_or (pieces_of_pt pos Types.BISHOP) (pieces_of_pt pos Types.QUEEN)
+
+  let rook_sliders pos =
+    BB.bb_or (pieces_of_pt pos Types.ROOK) (pieces_of_pt pos Types.QUEEN)
+  ;;
+
+  let bishop_sliders pos =
+    BB.bb_or (pieces_of_pt pos Types.BISHOP) (pieces_of_pt pos Types.QUEEN)
+  ;;
+
   let pieces_of_colour { by_colour_bb; _ } colour = by_colour by_colour_bb colour
 
   (* Get all pieces *)
@@ -406,14 +413,15 @@ module Position = struct
       UInt64.logxor key (get_zobrist_ep sq))
   ;;
 
-  let toggle_castling_key key rights = 
+  let toggle_castling_key key rights =
     UInt64.logxor key (Int64_table.get zobrist_data.castling rights)
   ;;
 
-  (* The key after an ordinary move. It is wrong after castling, promotion, en
-     passant, and moves that change the castling rights or the en passant
-     square. Use it only for prefetching, where a wrong key costs little. *)
-  let key_after ({ st; _ } as pos) m =
+  (* A guess at the key after a move, for prefetching only, where a wrong key
+     costs little. It is wrong after castling, promotion, en passant, moves that
+     change the castling rights or the en passant square, and pawn pushes late in
+     the rule50 count. *)
+  let prefetch_key ({ st; _ } as pos) m =
     let dst = Types.move_dst m in
     let piece = moved_piece_exn pos m in
     let key = UInt64.logxor st.key zobrist_data.side in
@@ -576,9 +584,7 @@ module Position = struct
     BB.overlaps (attackers_to_occupied pos sq occupied) (pieces_of_colour pos by)
   ;;
 
-  let square_behind colour sq =
-    Types.sq_sub_dir_exn sq (Types.pawn_push_direction colour)
-  ;;
+  let square_behind colour sq = Types.sq_sub_dir_exn sq (Types.pawn_push_direction colour)
 
   (* Castling is encoded as the king capturing its own rook. Both end on the
      same squares in Chess960 as in standard chess. *)

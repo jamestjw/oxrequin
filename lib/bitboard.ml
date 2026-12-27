@@ -667,9 +667,7 @@ end = struct
       let sq2_enum = Types.square_to_enum sq2 in
       List.iter
         ~f:(fun pt ->
-          if
-            bb_not_zero
-            @@ bb_and_sq (attacks_bb pt sq1) sq2
+          if bb_not_zero @@ bb_and_sq (attacks_bb pt sq1) sq2
           then (
             Int64_table.matrix_set line_bb_tbl sq1_enum sq2_enum
             @@ (UInt64.logand
@@ -689,10 +687,7 @@ end = struct
   ;;
 
   let line_bb s1 s2 =
-    Int64_table.matrix_get
-      line_bb_tbl
-      (Types.square_to_enum s1)
-      (Types.square_to_enum s2)
+    Int64_table.matrix_get line_bb_tbl (Types.square_to_enum s1) (Types.square_to_enum s2)
   ;;
 
   let between_bb s1 s2 =

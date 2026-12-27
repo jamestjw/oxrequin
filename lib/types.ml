@@ -498,14 +498,12 @@ module Types = struct
 
   (* Swap A1 <-> A8 *)
   let flip_sq_rank sq =
-    Int.bit_xor (square_to_enum sq) (square_to_enum A8)
-    |> square_of_enum_exn
+    Int.bit_xor (square_to_enum sq) (square_to_enum A8) |> square_of_enum_exn
   ;;
 
   (* Swap A1 <-> H1 *)
   let flip_sq_file sq =
-    Int.bit_xor (square_to_enum sq) (square_to_enum H1)
-    |> square_of_enum_exn
+    Int.bit_xor (square_to_enum sq) (square_to_enum H1) |> square_of_enum_exn
   ;;
 
   let flip_piece_colour = function
@@ -594,8 +592,7 @@ module Types = struct
   ;;
 
   let mk_square ~file ~rank =
-    Int.shift_left (rank_to_enum rank) 3 + file_to_enum file
-    |> square_of_enum_exn
+    Int.shift_left (rank_to_enum rank) 3 + file_to_enum file |> square_of_enum_exn
   ;;
 
   let file_of_sq sq =
@@ -696,18 +693,11 @@ module Types = struct
   let move_is_ok move = move_not_none move && move_not_null move
 
   let move_src (Move data) =
-    Int.shift_right_logical data 6
-    |> Int.bit_and 0b111111
-    |> square_of_enum_exn
+    Int.shift_right_logical data 6 |> Int.bit_and 0b111111 |> square_of_enum_exn
   ;;
 
-  let move_dst (Move data) =
-    Int.bit_and data 0b111111 |> square_of_enum_exn
-  ;;
-
-  let get_move_type (Move data) =
-    Int.shift_right data 14 |> move_type_of_enum_exn
-  ;;
+  let move_dst (Move data) = Int.bit_and data 0b111111 |> square_of_enum_exn
+  let get_move_type (Move data) = Int.shift_right data 14 |> move_type_of_enum_exn
 
   let get_ppt (Move data as m) =
     match get_move_type m, Int.shift_right data 12 |> Int.bit_and 0b11 with

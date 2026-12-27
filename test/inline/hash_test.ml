@@ -78,7 +78,9 @@ let%test_unit "position keys distinguish rule50 buckets" =
 let%test_unit "the prefetched key is the key after an ordinary move" =
   List.iter [ 0; 13; 21 ] ~f:(fun rule50 ->
     let pos =
-      Printf.sprintf "r2q1rk1/pp2bppp/2n1bn2/3p4/3N4/1BN1B3/PPP2PPP/R2Q1RK1 w - - %d 1" rule50
+      Printf.sprintf
+        "r2q1rk1/pp2bppp/2n1bn2/3p4/3N4/1BN1B3/PPP2PPP/R2Q1RK1 w - - %d 1"
+        rule50
       |> P.from_fen
       |> Stdlib.Result.get_ok
     in
@@ -90,5 +92,7 @@ let%test_unit "the prefetched key is the key after an ordinary move" =
     in
     assert (List.exists moves ~f:is_capture);
     List.iter moves ~f:(fun move ->
-      [%test_result: int64] (P.key_after pos move) ~expect:(P.key (P.do_move' pos move))))
+      [%test_result: int64]
+        (P.prefetch_key pos move)
+        ~expect:(P.key (P.do_move' pos move))))
 ;;
