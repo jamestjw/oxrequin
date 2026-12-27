@@ -52,7 +52,15 @@ let depth_after_reduction remaining_depth idx =
   Int.max 0 (remaining_depth - 1 - reduction)
 ;;
 
-let history_lmr_bonus history_score = if history_score >= 2000 then 1 else 0
+let history_lmr_divisor = 6000
+let max_history_lmr_adjustment = 2
+
+let history_lmr_adjustment history_score =
+  Int.clamp_exn
+    (history_score / history_lmr_divisor)
+    ~min:(-max_history_lmr_adjustment)
+    ~max:max_history_lmr_adjustment
+;;
 
 let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
   let is_late_quiet =
@@ -66,9 +74,9 @@ let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
   else (
     let history_score = History.get history_tbl move (P.moved_piece_exn pos move) in
     lmr_reduction remaining_depth idx
-    - history_lmr_bonus history_score
+    - history_lmr_adjustment history_score
     - Bool.to_int is_pv
-    |> Int.max 0)
+    |> Int.clamp_exn ~min:0 ~max:(remaining_depth - 1))
 ;;
 
 let lmp_move_threshold = function
@@ -855,7 +863,6 @@ let search_depth worker ~depth ~previous_score moves =
     (match worker.role with
      | Main _ -> TT.new_search worker.search.tt
      | Helper _ -> ());
-    History.decay worker.history_tbl;
     search_root worker ~depth ~alpha ~beta moves
   in
   let full_window () = attempt ~alpha:initial_alpha ~beta:initial_beta in
@@ -955,7 +962,7 @@ let order_root_moves move_scores =
   |> List.map ~f:fst
 ;;
 
-let run_worker search role =
+let run_worker search ~history_tbl role =
   let nnue_stack =
     Option.map search.network ~f:(fun network -> Nnue.create network search.root)
   in
@@ -964,7 +971,7 @@ let run_worker search role =
     ; role
     ; stats = mk_stats ?nnue_stack ()
     ; killers = K.mk ()
-    ; history_tbl = History.mk ()
+    ; history_tbl
     ; aspiration_retries = 0
     ; aspiration_nodes = 0
     }
@@ -1012,6 +1019,8 @@ let run_worker search role =
   | exception Stop.Out_of_time -> !best_so_far
 ;;
 
+let fresh_histories pool = Array.init (Search_pool.size pool) ~f:(fun _ -> History.mk ())
+
 let get_best_move
       ?network
       ?(pool = Search_pool.single)
@@ -1020,6 +1029,7 @@ let get_best_move
       ?(on_info : info -> unit = ignore)
       ?(budget : Time_control.budget option)
       ?(tt = TT.mk ())
+      ?(histories = fresh_histories pool)
       (pos : P.t)
       max_depth
   =
@@ -1057,7 +1067,9 @@ let get_best_move
       }
     in
     let run_helper id =
-      match run_worker search (Helper helper_progress.(id - 1)) with
+      match
+        run_worker search ~history_tbl:histories.(id) (Helper helper_progress.(id - 1))
+      with
       | _ -> ()
       | exception exn ->
         Atomic.set cancel true;
@@ -1065,7 +1077,7 @@ let get_best_move
     in
     let run_main () =
       Exn.protect
-        ~f:(fun () -> run_worker search (Main on_info))
+        ~f:(fun () -> run_worker search ~history_tbl:histories.(0) (Main on_info))
         ~finally:(fun () -> Atomic.set cancel true)
     in
     Search_pool.run pool ~helper:run_helper ~main:run_main)

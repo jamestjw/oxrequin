@@ -106,3 +106,21 @@ let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
   in
   [%test_result: string] first ~expect:"d2d4"
 ;;
+
+let%test_unit "history orders rewarded quiet moves first and penalized ones last" =
+  let history_tbl = History.mk () in
+  History.update history_tbl (T.mk_move T.A3 T.A2) 4 T.W_PAWN;
+  History.penalize history_tbl (T.mk_move T.E4 T.E2) 4 T.W_PAWN;
+  let moves =
+    Move_picker.fold_until
+      P.from_start_pos
+      ~history_tbl
+      ~hash_move:None
+      ~killer_moves:[]
+      ~init:[]
+      ~f:(fun acc _ move -> Continue (T.show_move move :: acc))
+      ~finish:List.rev
+  in
+  [%test_result: string] (List.hd_exn moves) ~expect:"a2a3";
+  [%test_result: string] (List.last_exn moves) ~expect:"e2e4"
+;;

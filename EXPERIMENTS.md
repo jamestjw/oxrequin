@@ -277,9 +277,10 @@ measure checkmates within 100 halfmoves. They cannot estimate Elo.
 
 The new evaluator preserved the tablebase win throughout every game.
 The replication mates took 17–62 plies (median 38). The two
-[inline tests](test/inline/regression_test.ml) use depth seven self-play
-without external files. The old evaluator drew both at 100 plies.
-At depth six the new evaluator still drew the Black attacking fixture.
+[inline tests](test/inline/regression_test.ml) use depth eight self-play
+without external files. The old evaluator fails both. The tests first used depth
+seven, where `2270d08` still misses 26 of 400 random mates, so an unrelated search
+change could break them.
 Repeat the wider conversion test after changing search or these weights.
 
 ## Other findings

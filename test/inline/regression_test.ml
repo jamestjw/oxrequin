@@ -148,7 +148,7 @@ let check_bishop_knight_mate ~defender fen =
       if P.has_dead_material pos then fail "Lost a minor piece";
       if P.is_threefold_repetition pos then fail "Threefold repetition";
       let tt = if P.is_white_to_move pos then white else black in
-      let move = Search.get_best_move ~tt pos 7 in
+      let move = Search.get_best_move ~tt pos 8 in
       if not (List.mem legal move ~equal:T.equal_move) then fail "Illegal move";
       play (P.do_move' pos move) (ply + 1)
   in
