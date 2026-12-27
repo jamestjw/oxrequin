@@ -109,3 +109,27 @@ Fastchess accepted the gain after 250 complete pairs. The audit verified both co
     --fastchess "$fastchess" --jobs 3 --repeats 6 --seed 126 --depth 7 \
     --preset stc --pairs 1500 --sprt gain
 ```
+
+## Long-time-control confirmation
+
+The bundled October network scored **76.44% against classical at 30+0.3**. Fastchess accepted the gain after 208 complete opening pairs out of a possible 500. The SPRT tested 0 against +5 normalized Elo with 5% error rates. The network, engine revisions (`260de38` and `98a3880`) and Fastchess executable matched the short test. These results apply to those search revisions.
+
+| Measure | October vs classical at 30+0.3 |
+| --- | --- |
+| Wins / losses / draws | 273 / 53 / 90 |
+| Score | 318 / 416 (76.44%) |
+| Pair counts at 0 / ½ / 1 / 1½ / 2 points | 3 / 11 / 48 / 55 / 91 |
+| Fastchess Elo estimate | +204.48 ± 33.06 |
+| Normalized Elo estimate | +259.03 ± 33.39 |
+| Final log likelihood ratio | +2.95, boundaries ±2.94 |
+
+Five games ran concurrently. Game 417 finished before game 416, and Fastchess stopped games 418–421 when the test ended. The PGN therefore contains one extra October win whose reverse-color game never finished. We checked all 417 finished games against the event log for legal moves, engine identities, openings and normal terminations. Counting only complete pairs reproduced Fastchess's totals exactly.
+
+The 500 reserved openings were disjoint from the 1,500 development openings. The [September confirmation](file-reflection.md#long-time-control-confirmation) used the same reserved book. The two tests can share openings and should be interpreted separately.
+
+```sh
+"$py" bin/experiment.py run analysis/g5/classical-ltc \
+    --base 98a3880 --candidate 260de38 --candidate-net networks/oxrequin.nnue \
+    --fastchess "$fastchess" --jobs 5 --repeats 6 --seed 126 --depth 7 \
+    --preset ltc --holdout --pairs 500 --sprt gain
+```
