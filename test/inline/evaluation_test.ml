@@ -38,7 +38,7 @@ let%test_unit "swapping colours negates every evaluation term" =
     [ "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2QK2R w - - 0 8"
     ; "2r3k1/5ppp/p2qp3/1p1b4/3P4/P2Q1N2/1P3PPP/4R1K1 b - - 0 25"
     ; "3r2k1/1P3ppp/2n5/8/3p4/1B2q3/P3RPPP/1Q4K1 w - - 0 1"
-    ; "8/2P2k2/3n4/1K6/6p1/5p2/8/2B5 b - - 0 1"
+    ; "8/2P2k2/3n4/1K6/6p1/5p2/8/2B5 w - - 0 1"
     ]
     ~f:(fun fen ->
       let terms fen =
