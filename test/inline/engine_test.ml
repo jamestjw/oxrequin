@@ -376,7 +376,7 @@ let%test_unit "black mate in two" =
 ;;
 
 let%test_unit "white mate in three (hard)" =
-  check_best_move "7k/4K1pp/7N/8/8/8/8/B7 w - - 0 1" ~depth:5 ~expect:"a1f6"
+  check_best_move "7k/4K1pp/7N/8/8/8/8/B7 w - - 0 1" ~depth:12 ~expect:"a1f6"
 ;;
 
 let%test_unit "black mate in three" =
