@@ -22,6 +22,10 @@ The [Python reader](network.py) uses `struct.Struct("<8s5I")`. The OCaml
 loader uses `read_int32_le` for both header fields and signed output biases;
 all valid header values fit in a signed 32-bit integer.
 
+The [exporter](network.py) starts at `S = 8192` (2¹³) and halves it until
+the input weights, hidden biases and accumulator sums fit in signed 16 bits.
+Larger scales preserve finer fractions but leave less room for sums.
+
 The version determines the number of outputs `B`. For a position with `P`
 pieces, including both kings, the engine selects one output:
 

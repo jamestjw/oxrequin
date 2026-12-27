@@ -5,6 +5,7 @@ module B = Bitboard.Bitboard
 
 let fixture
       ?(buckets = 1)
+      ?(scale = 1024)
       ?(input = fun _ _ -> 0)
       ?(hidden_bias = fun _ -> 0)
       ?(output_weight = fun _ _ -> 0)
@@ -24,7 +25,7 @@ let fixture
     Seq.init count weight |> Seq.iter (Buffer.add_int16_le data)
   in
   Buffer.add_string data magic;
-  List.iter add_int [ 768; width; 1024; 4096; 200 ];
+  List.iter add_int [ 768; width; scale; 4096; 200 ];
   Seq.init 768 input |> Seq.iter (add_weights width);
   add_weights width hidden_bias;
   Seq.init buckets output_weight |> Seq.iter (add_weights (2 * width));
@@ -82,8 +83,14 @@ let%test_unit "reject malformed or unsafe networks" =
        let copy = Bytes.of_string data in
        Bytes.set_int32_le copy offset n;
        bad (Bytes.to_string copy))
-    [ 0, 0l; 8, 767l; 12, 0l; 16, 0l; 16, 1023l; 20, 4095l; 24, 0l ];
+    [ 0, 0l; 8, 767l; 12, 0l; 20, 4095l; 24, 0l ];
   bad (fixture ~input:(fun row i -> if row = 0 && i = 0 then -32768 else 0) 128)
+;;
+
+let%test_unit "accumulator scale must be a power of two from 1 through 8192" =
+  let accepted scale = Result.is_ok (Nnue.For_testing.decode (fixture ~scale 128)) in
+  assert (List.for_all accepted [ 1; 8192 ]);
+  assert (List.for_all (Fun.negate accepted) [ -1; 0; 1023; 16384 ])
 ;;
 
 let%test_unit "accumulator bound includes the bias and 32 largest magnitudes" =

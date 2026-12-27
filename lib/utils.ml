@@ -5,6 +5,7 @@ let words s =
   |> List.filter ~f:(Fn.non String.is_empty)
 ;;
 
+let is_power_of_two n = n > 0 && Int.is_pow2 n
 let matrix_get matrix i j = Array.get (Array.get matrix i) j
 let matrix_set matrix i j value = Array.set (Array.get matrix i) j value
 

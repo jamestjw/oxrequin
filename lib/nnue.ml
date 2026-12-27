@@ -19,6 +19,9 @@ type t =
   ; fingerprint : string
   }
 
+let max_accumulator_scale = 8192
+let output_scale = 4096
+let centipawn_scale = 200
 let fingerprint net = net.fingerprint
 let allocate n = Array1.create int16_signed c_layout n
 let rows buckets = 769 + (2 * buckets)
@@ -43,11 +46,10 @@ let decode_header bytes =
   if
     read_field 8 <> 768
     || (not (List.mem width [ 128; 256; 512 ]))
-    || scale <= 0
-    || scale > 8192
-    || scale land (scale - 1) <> 0
-    || read_field 20 <> 4096
-    || read_field 24 <> 200
+    || (not (Utils.is_power_of_two scale))
+    || scale > max_accumulator_scale
+    || read_field 20 <> output_scale
+    || read_field 24 <> centipawn_scale
     || String.length bytes <> size width buckets
   then Error "unsupported NNUE dimensions, scales or file size"
   else Ok (width, scale, buckets)
@@ -180,8 +182,8 @@ let update stack ply =
 ;;
 
 let to_cp scale total =
-  let divisor = scale * scale * 4096 in
-  let cp = ((abs total * 200) + (divisor / 2)) / divisor in
+  let divisor = scale * scale * output_scale in
+  let cp = ((abs total * centipawn_scale) + (divisor / 2)) / divisor in
   if total < 0 then -cp else cp
 ;;
 
