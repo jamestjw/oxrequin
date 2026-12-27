@@ -24,7 +24,7 @@ let allocate n = Array1.create int16_signed c_layout n
 let rows buckets = 769 + (2 * buckets)
 let size width buckets = 28 + (2 * rows buckets * width) + (4 * buckets)
 let ( let* ) = Result.bind
-let int32 bytes i = Int32.to_int (String.get_int32_le bytes i)
+let read_int32_le bytes i = Int32.to_int (String.get_int32_le bytes i)
 
 let decode_header bytes =
   let* buckets =
@@ -37,17 +37,17 @@ let decode_header bytes =
       | "OXNNUE04" -> Ok 27
       | _ -> Error "unsupported NNUE version")
   in
-  let int32 = int32 bytes in
-  let width = int32 12
-  and scale = int32 16 in
+  let read_field = read_int32_le bytes in
+  let width = read_field 12
+  and scale = read_field 16 in
   if
-    int32 8 <> 768
+    read_field 8 <> 768
     || (not (List.mem width [ 128; 256; 512 ]))
     || scale <= 0
     || scale > 8192
     || scale land (scale - 1) <> 0
-    || int32 20 <> 4096
-    || int32 24 <> 200
+    || read_field 20 <> 4096
+    || read_field 24 <> 200
     || String.length bytes <> size width buckets
   then Error "unsupported NNUE dimensions, scales or file size"
   else Ok (width, scale, buckets)
@@ -73,7 +73,7 @@ let decode_outputs bytes weights width buckets =
     let start = (769 + (2 * i)) * width in
     { us = Array1.sub weights start width
     ; them = Array1.sub weights (start + width) width
-    ; offset = int32 bytes (biases + (4 * i))
+    ; offset = read_int32_le bytes (biases + (4 * i))
     })
 ;;
 

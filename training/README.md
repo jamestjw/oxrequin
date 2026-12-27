@@ -96,6 +96,8 @@ f7fd274f5c10ce457d579823b984653d4d08f98c0e46759706a55c2e87b66e31  model/model.nn
 
 ## Read the network
 
+See the [`.nnue` binary format](binary-format.md) for the versions the engine loads. This section describes the original `OXNNUE01` pilot.
+
 The trainer uses a shared 768 by 128 linear layer. Half of its units start with material values plus small random perturbations. All weights remain trainable. The trainer runs AdamW for 30 epochs by default and exports the checkpoint with the lowest float validation loss. `training.json` records the learning curve and run details. `examples.json` gives validation FENs and exact integer scores for the exported model.
 
 `OXNNUE01` is specific to OxRequin. Read all fields in little-endian order.
