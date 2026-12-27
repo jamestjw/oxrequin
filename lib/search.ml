@@ -106,7 +106,7 @@ type stats =
   ; mutable tt_hits : int
   ; mutable tbhits : int
   ; pawn_table : Pawns.table
-  ; nnue : Nnue.stack option
+  ; nnue_stack : Nnue.stack option
   ; mutable lmr_attempts : int
   ; mutable lmr_reruns : int
   ; search_fail_high_stage : int array
@@ -118,7 +118,7 @@ type stats =
 let static_eval ?(ply = 0) stats pos is_white =
   let offset = if is_white then 1 else -1 in
   let score =
-    match stats.nnue with
+    match stats.nnue_stack with
     | None -> P.static_eval pos ~compute:(Eval.evaluate ~pawn_table:stats.pawn_table)
     | Some stack -> P.static_eval pos ~compute:(fun _ -> Nnue.evaluate stack ply)
   in
@@ -186,7 +186,7 @@ let record_search_fail_high stats stage idx remaining_depth =
   <- stats.search_fail_high_depth.(depth_bucket) + 1
 ;;
 
-let mk_stats ?nnue ?(stop = Stop.unlimited ()) () =
+let mk_stats ?nnue_stack ?(stop = Stop.unlimited ()) () =
   { nodes = 0
   ; qnodes = 0
   ; seldepth = 0
@@ -195,7 +195,7 @@ let mk_stats ?nnue ?(stop = Stop.unlimited ()) () =
   ; tt_hits = 0
   ; tbhits = 0
   ; pawn_table = Pawns.create ()
-  ; nnue
+  ; nnue_stack
   ; lmr_attempts = 0
   ; lmr_reruns = 0
   ; search_fail_high_stage = Array.create ~len:Move_picker.stage_count 0
@@ -234,7 +234,7 @@ let rec qsearch
           ~quiet_check_plies
           ~check_depth
   =
-  Option.iter stats.nnue ~f:(fun stack -> Nnue.enter stack ply pos);
+  Option.iter stats.nnue_stack ~f:(fun stack -> Nnue.enter stack ply pos);
   stats.qnodes <- stats.qnodes + 1;
   if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
@@ -380,7 +380,7 @@ let rec pv_search
           ~is_pv
           ~history_tbl
   =
-  Option.iter stats.nnue ~f:(fun stack -> Nnue.enter stack ply pos);
+  Option.iter stats.nnue_stack ~f:(fun stack -> Nnue.enter stack ply pos);
   stats.nodes <- stats.nodes + 1;
   if ply > stats.seldepth then stats.seldepth <- ply;
   Stop.tick stats.stop;
@@ -881,11 +881,13 @@ let order_root_moves move_scores =
 ;;
 
 let run_worker search role =
-  let nnue = Option.map search.network ~f:(fun net -> Nnue.create net search.root) in
+  let nnue_stack =
+    Option.map search.network ~f:(fun network -> Nnue.create network search.root)
+  in
   let worker =
     { search
     ; role
-    ; stats = mk_stats ?nnue ()
+    ; stats = mk_stats ?nnue_stack ()
     ; killers = K.mk ()
     ; history_tbl = History.mk ()
     ; aspiration_retries = 0

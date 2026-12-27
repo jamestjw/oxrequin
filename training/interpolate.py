@@ -4,12 +4,12 @@ from pathlib import Path
 import numpy as np
 from network import (
     BUCKETS,
+    CENTIPAWN_SCALE,
     HEADER,
     INPUTS,
     INTERPOLATED,
-    OUT,
+    OUTPUT_SCALE,
     PIECE_COUNTS,
-    SCALE,
     load,
     phase,
     quantize,
@@ -17,8 +17,8 @@ from network import (
 
 
 def interpolate(source, destination):
-    net = load(source)
-    if len(net.offset) != BUCKETS:
+    network = load(source)
+    if len(network.output_bias) != BUCKETS:
         raise ValueError("expected an eight-output OXNNUE03 network")
     sizes = np.arange(6, 6 + PIECE_COUNTS)
     centers = [sizes[phase(sizes) == i].mean() for i in range(BUCKETS)]
@@ -26,16 +26,26 @@ def interpolate(source, destination):
     left = np.floor(index).astype(int)
     right = np.ceil(index).astype(int)
     fraction = (index - left)[:, None]
-    output = net.output[left] * (1 - fraction) + net.output[right] * fraction
-    bias = np.interp(sizes, centers, net.offset)
+    output_weights = (
+        network.output_weights[left] * (1 - fraction)
+        + network.output_weights[right] * fraction
+    )
+    output_bias = np.interp(sizes, centers, network.output_bias)
     with destination.open("xb") as dst:
         dst.write(
-            HEADER.pack(INTERPOLATED, INPUTS, len(net.bias), net.scale, OUT, SCALE)
+            HEADER.pack(
+                INTERPOLATED,
+                INPUTS,
+                len(network.hidden_bias),
+                network.accumulator_scale,
+                OUTPUT_SCALE,
+                CENTIPAWN_SCALE,
+            )
         )
-        dst.write(net.weights.tobytes())
-        dst.write(net.bias.tobytes())
-        dst.write(quantize(output, 1, "<i2").tobytes())
-        dst.write(quantize(bias, 1, "<i4").tobytes())
+        dst.write(network.weights.tobytes())
+        dst.write(network.hidden_bias.tobytes())
+        dst.write(quantize(output_weights, 1, "<i2").tobytes())
+        dst.write(quantize(output_bias, 1, "<i4").tobytes())
 
 
 if __name__ == "__main__":

@@ -7,14 +7,14 @@ let () =
     match Array.to_list Sys.argv with
     | [ _ ] ->
       fun pos ->
-        let white = Evaluation.evaluate ~pawn_table pos in
-        let score = if P.is_white_to_move pos then white else -white in
+        let white_score = Evaluation.evaluate ~pawn_table pos in
+        let score = if P.is_white_to_move pos then white_score else -white_score in
         float_of_int score *. 100. /. float_of_int Types.Types.pawn_value
-    | [ _; "--eval-file"; file ] ->
+    | [ _; "--eval-file"; eval_file ] ->
       let network =
-        match Nnue.load file with
-        | Ok net -> net
-        | Error msg -> failwith msg
+        match Nnue.load eval_file with
+        | Ok network -> network
+        | Error message -> failwith message
       in
       fun pos -> float_of_int (Nnue.centipawns (Nnue.create network pos) 0)
     | _ -> failwith "Usage: eval_positions [--eval-file FILE]"

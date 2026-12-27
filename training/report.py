@@ -5,11 +5,11 @@ from pathlib import Path
 import chess
 import numpy as np
 from label import digest
-from network import SCALE, load
+from network import CENTIPAWN_SCALE, load
 
 
 def probability(cp):
-    return 1 / (1 + np.exp(-np.asarray(cp, dtype=np.float64) / SCALE))
+    return 1 / (1 + np.exp(-np.asarray(cp, dtype=np.float64) / CENTIPAWN_SCALE))
 
 
 def fit_scale(rows):
@@ -36,7 +36,7 @@ def interval(games, differences):
     return np.quantile(samples, [0.025, 0.975]).tolist()
 
 
-def evaluate(rows, model, scale, reference=None):
+def evaluate(rows, network, scale, reference=None):
     if not rows:
         raise ValueError("empty evaluation split")
     fens = [row["fen"] for row in rows]
@@ -44,7 +44,7 @@ def evaluate(rows, model, scale, reference=None):
     teacher = np.array([row["cp"] for row in rows])
     target = probability(teacher)
     classical = np.array([row["classical_cp"] for row in rows])
-    prediction = probability(model.predict(fens))
+    prediction = probability(network.predict(fens))
     if prediction.shape != target.shape or not np.isfinite(prediction).all():
         raise ValueError("invalid network predictions")
     baseline = (probability(classical) - target) ** 2
@@ -107,7 +107,7 @@ def main():
     )
     parser.add_argument("--validation-only", action="store_true")
     args = parser.parse_args()
-    model = load(args.network)
+    network = load(args.network)
     reference = load(args.reference) if args.reference else None
     with args.data.open() as stream:
         rows = [
@@ -120,14 +120,14 @@ def main():
         "report_script_sha256": digest(Path(__file__)),
         "network_sha256": digest(args.network),
         "data_sha256": digest(args.data),
-        "scale_cp": SCALE,
+        "scale_cp": CENTIPAWN_SCALE,
         "classical_multiplier": scale,
     }
     if args.reference:
         report["reference_sha256"] = digest(args.reference)
     for split in ["validation"] if args.validation_only else ["validation", "test"]:
         report[split] = evaluate(
-            [r for r in rows if r["split"] == split], model, scale, reference
+            [r for r in rows if r["split"] == split], network, scale, reference
         )
     print(json.dumps(report, indent=2, allow_nan=False))
 

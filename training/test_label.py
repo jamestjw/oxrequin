@@ -52,12 +52,16 @@ class LabelTest(unittest.TestCase):
             "1. a3 a6 2. b3 b6 3. c3 c6 4. d3 d6 5. e3 e6 6. f3 f6 7. g3 g6 8. h3 h6 "
             "9. a4 a5 10. b4 b5 11. c4 c5 12. d4 d5 13. e4 e5 14. f4 f5 15. g4 g5 16. h4 h5 *"
         )
-        for game_id, subset in [("0", "train"), ("18", "validation"), ("20", "test")]:
+        for game_id, split_name in [
+            ("0", "train"),
+            ("18", "validation"),
+            ("20", "test"),
+        ]:
             game = f'[Site "https://lichess.org/{game_id}"]\n\n{moves}\n\n'
             rows = list(candidates(io.StringIO(game), 126, balanced=True))
-            self.assertEqual({r["split"] for r in rows}, {subset})
+            self.assertEqual({r["split"] for r in rows}, {split_name})
             plies = {chess.Board(r["fen"]).ply() for r in rows}
-            if subset == "train":
+            if split_name == "train":
                 self.assertTrue(set(range(24, 32)) <= plies)
                 self.assertGreaterEqual(len(plies), 12)
             else:

@@ -18,7 +18,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(interval(["a", "a", "b", "b"], [1, -1, 2, -2]), [0, 0])
 
     def test_strict_improvement_required(self):
-        model = Mock()
+        network = Mock()
         rows = [
             {
                 "fen": f"4k3/pp2pppp/2p5/3p4/3P4/2P5/PP2PPPP/4K2R {side} - - 0 1",
@@ -28,16 +28,16 @@ class ReportTest(unittest.TestCase):
             }
             for side, score in [("w", 600), ("b", -600)]
         ]
-        model.predict.return_value = np.array([600, -600])
-        result = evaluate(rows, model, 1)
+        network.predict.return_value = np.array([600, -600])
+        result = evaluate(rows, network, 1)
         self.assertTrue(result["passed"])
         self.assertEqual(result["groups"]["black"]["integer"], 0)
-        self.assertFalse(evaluate(rows, model, 1, reference=model)["passed"])
+        self.assertFalse(evaluate(rows, network, 1, reference=network)["passed"])
         reference = Mock()
         reference.predict.return_value = np.zeros(2)
-        self.assertTrue(evaluate(rows, model, 1, reference=reference)["passed"])
+        self.assertTrue(evaluate(rows, network, 1, reference=reference)["passed"])
         for row in rows:
             row["classical_cp"] = row["cp"] / 2
-        self.assertFalse(evaluate(rows, model, 2, reference=reference)["passed"])
-        model.predict.return_value = np.zeros(2)
-        self.assertFalse(evaluate(rows, model, 1)["passed"])
+        self.assertFalse(evaluate(rows, network, 2, reference=reference)["passed"])
+        network.predict.return_value = np.zeros(2)
+        self.assertFalse(evaluate(rows, network, 1)["passed"])

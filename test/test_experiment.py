@@ -66,18 +66,20 @@ class MatchTest(unittest.TestCase):
         self.args.candidate_net.write_bytes(b"frozen")
         with patch.object(experiment, "verify_network") as verify:
             opts = self.prepare()
-        config = json.loads((self.match / "manifest.json").read_text())
-        verify.assert_called_once_with(self.match, config["network_blake2b"])
+        manifest = json.loads((self.match / "manifest.json").read_text())
+        verify.assert_called_once_with(self.match, manifest["network_blake2b"])
         self.assertEqual(opts[3:5], ["args=--eval-file candidate.nnue", "-engine"])
-        model = self.match / "candidate.nnue"
-        self.assertEqual(model.read_bytes(), b"frozen")
-        self.assertEqual(config["sha256"][model.name], experiment.digest(model))
+        network_path = self.match / "candidate.nnue"
+        self.assertEqual(network_path.read_bytes(), b"frozen")
+        self.assertEqual(
+            manifest["sha256"][network_path.name], experiment.digest(network_path)
+        )
         (self.match / "match.json").write_text("{}")
         (self.match / "events").write_text(
             json.dumps({"event": "tournament_finished", "resumable": True})
         )
         experiment.finish(self.match, "events")
-        model.write_bytes(b"changed")
+        network_path.write_bytes(b"changed")
         with self.assertRaisesRegex(SystemExit, "candidate.nnue changed"):
             experiment.resume(self.match, self.fastchess)
 

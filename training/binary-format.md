@@ -55,7 +55,7 @@ Squares run from a1 = 0 through h1 = 7 to h8 = 63. For Black's perspective,
 swap colors and flip ranks before computing the row.
 
 After **all** output pairs come `B` consecutive `int32` biases, one per
-output in index order. Bias `i` is `outputs.(i).offset` in OCaml.
+output in index order. Bias `i` is `outputs.(i).bias` in OCaml.
 
 ```text
 first bias byte = 28 + 2 × W × (769 + 2 × B)

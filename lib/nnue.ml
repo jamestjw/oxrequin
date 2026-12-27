@@ -8,7 +8,7 @@ type buffer = (int, int16_signed_elt, c_layout) Array1.t
 type output =
   { us : buffer
   ; them : buffer
-  ; offset : int
+  ; bias : int
   }
 
 type t =
@@ -22,7 +22,7 @@ type t =
 let max_accumulator_scale = 8192
 let output_scale = 4096
 let centipawn_scale = 200
-let fingerprint net = net.fingerprint
+let fingerprint network = network.fingerprint
 let allocate n = Array1.create int16_signed c_layout n
 let rows buckets = 769 + (2 * buckets)
 let size width buckets = 28 + (2 * rows buckets * width) + (4 * buckets)
@@ -70,12 +70,12 @@ let validate_accumulators weights width =
 ;;
 
 let decode_outputs bytes weights width buckets =
-  let biases = 28 + (2 * Array1.dim weights) in
+  let biases_offset = 28 + (2 * Array1.dim weights) in
   Array.init buckets (fun i ->
-    let start = (769 + (2 * i)) * width in
-    { us = Array1.sub weights start width
-    ; them = Array1.sub weights (start + width) width
-    ; offset = read_int32_le bytes (biases + (4 * i))
+    let row_offset = (769 + (2 * i)) * width in
+    { us = Array1.sub weights row_offset width
+    ; them = Array1.sub weights (row_offset + width) width
+    ; bias = read_int32_le bytes (biases_offset + (4 * i))
     })
 ;;
 
@@ -89,9 +89,9 @@ let decode bytes =
   Ok { width; scale; weights; outputs; fingerprint }
 ;;
 
-let read_file path =
+let read_file eval_file =
   try
-    In_channel.with_open_bin path (fun file ->
+    In_channel.with_open_bin eval_file (fun file ->
       let length = In_channel.length file in
       if length > Int64.of_int (size 512 27)
       then Error "oversized network"
@@ -99,24 +99,24 @@ let read_file path =
         In_channel.really_input_string file (Int64.to_int length)
         |> Option.to_result ~none:"truncated network")
   with
-  | Sys_error msg -> Error msg
+  | Sys_error message -> Error message
 ;;
 
-let load path =
-  let* bytes = read_file path in
+let load eval_file =
+  let* bytes = read_file eval_file in
   decode bytes
 ;;
 
 external copy : buffer -> int -> int -> unit = "ox_nnue_copy" [@@noalloc]
 
-external edit_row : buffer -> int -> buffer -> int -> int -> unit = "ox_nnue_edit"
+external edit_row : buffer -> int -> buffer -> int -> int -> unit = "ox_nnue_edit_row"
 [@@noalloc]
 
 external screlu_dot : buffer -> int -> buffer -> int -> int = "ox_nnue_screlu_dot"
 [@@noalloc]
 
 type stack =
-  { net : t
+  { network : t
   ; positions : P.t array
   ; acc : buffer
   ; mutable ready : int
@@ -124,21 +124,22 @@ type stack =
 
 let feature pc sq = (T.piece_to_enum pc * 64) + T.square_to_enum sq
 
-let edit { net = { width; weights; _ }; acc; _ } pos base sign sq =
+let edit { network = { width; weights; _ }; acc; _ } pos base sign sq =
   match P.piece_on pos sq with
   | None -> ()
   | Some pc ->
-    let white = feature pc sq in
-    let black = feature (T.flip_piece_colour pc) (T.flip_sq_rank sq) in
-    edit_row acc base weights (white * width) (sign * width);
-    edit_row acc (base + width) weights (black * width) (sign * width)
+    let white_feature = feature pc sq in
+    let black_feature = feature (T.flip_piece_colour pc) (T.flip_sq_rank sq) in
+    let signed_width = sign * width in
+    edit_row acc base weights (white_feature * width) signed_width;
+    edit_row acc (base + width) weights (black_feature * width) signed_width
 ;;
 
-let create net root =
+let create network root =
   if B.popcount (P.pieces root) > 32 then invalid_arg "more than 32 pieces";
-  let { width; weights; _ } = net in
+  let { width; weights; _ } = network in
   let acc = allocate ((T.max_ply + 1) * 2 * width) in
-  let stack = { net; acc; positions = Array.make (T.max_ply + 1) root; ready = 0 } in
+  let stack = { network; acc; positions = Array.make (T.max_ply + 1) root; ready = 0 } in
   for i = 0 to width - 1 do
     let bias = weights.{(768 * width) + i} in
     acc.{i} <- bias;
@@ -167,19 +168,19 @@ let changed_squares parent child =
 let update stack ply =
   let parent = stack.positions.(ply - 1)
   and child = stack.positions.(ply) in
-  let count = 2 * stack.net.width in
+  let count = 2 * stack.network.width in
   let base = ply * count in
-  let mask = changed_squares parent child in
-  let rec apply pos sign bits =
-    if B.bb_not_zero bits
+  let squares = changed_squares parent child in
+  let rec apply pos sign squares =
+    if B.bb_not_zero squares
     then (
-      let bit, rest = B.pop_lsb bits in
+      let bit, remaining = B.pop_lsb squares in
       edit stack pos base sign (B.bb_to_square bit);
-      apply pos sign rest)
+      apply pos sign remaining)
   in
   copy stack.acc base count;
-  apply parent (-1) mask;
-  apply child 1 mask
+  apply parent (-1) squares;
+  apply child 1 squares
 ;;
 
 let to_cp scale total =
@@ -188,13 +189,13 @@ let to_cp scale total =
   if total < 0 then -cp else cp
 ;;
 
-let select_output net pos =
-  let buckets = Array.length net.outputs in
+let select_output network pos =
+  let buckets = Array.length network.outputs in
   if buckets = 1
-  then net.outputs.(0)
+  then network.outputs.(0)
   else (
     let pieces = B.popcount (P.pieces pos) in
-    net.outputs.(max 0 ((pieces - 6) * buckets / 27)))
+    network.outputs.(max 0 ((pieces - 6) * buckets / 27)))
 ;;
 
 let ensure_ready stack ply =
@@ -204,49 +205,49 @@ let ensure_ready stack ply =
   stack.ready <- ply
 ;;
 
-let score net pos acc ply =
-  let { width; scale; _ } = net in
-  let white = P.is_white_to_move pos in
-  let head = select_output net pos in
+let score network pos acc ply =
+  let { width; scale; _ } = network in
+  let white_to_move = P.is_white_to_move pos in
+  let output = select_output network pos in
   let base = ply * width * 2 in
-  let us = if white then base else base + width in
-  let them = if white then base + width else base in
+  let us_offset = if white_to_move then base else base + width in
+  let them_offset = if white_to_move then base + width else base in
   to_cp
     scale
-    ((head.offset * scale)
-     + screlu_dot acc us head.us scale
-     + screlu_dot acc them head.them scale)
+    ((output.bias * scale)
+     + screlu_dot acc us_offset output.us scale
+     + screlu_dot acc them_offset output.them scale)
 ;;
 
 let centipawns stack ply =
   ensure_ready stack ply;
-  score stack.net stack.positions.(ply) stack.acc ply
+  score stack.network stack.positions.(ply) stack.acc ply
 ;;
 
-let to_internal_score ~white cp =
+let to_internal_score ~white_to_move cp =
   let score =
     min (T.value_tb_win_in_max_ply - 1) (((abs cp * T.pawn_value) + 50) / 100)
   in
-  if white = (cp >= 0) then score else -score
+  if white_to_move = (cp >= 0) then score else -score
 ;;
 
 let evaluate stack ply =
-  let white = P.is_white_to_move stack.positions.(ply) in
-  to_internal_score ~white (centipawns stack ply)
+  let white_to_move = P.is_white_to_move stack.positions.(ply) in
+  to_internal_score ~white_to_move (centipawns stack ply)
 ;;
 
 module For_testing = struct
   let decode = decode
   let changed_squares = changed_squares
 
-  let refresh_neuron { width; weights; _ } pos ~white neuron =
+  let refresh_neuron { width; weights; _ } pos ~white_perspective neuron =
     let weight row = weights.{(row * width) + neuron} in
     let add_piece sum sq =
       match P.piece_on pos sq with
       | None -> sum
       | Some pc ->
         let row =
-          if white
+          if white_perspective
           then feature pc sq
           else feature (T.flip_piece_colour pc) (T.flip_sq_rank sq)
         in
@@ -257,20 +258,22 @@ module For_testing = struct
 
   let verify stack ply =
     let cp = centipawns stack ply in
-    let { width; scale; _ } = stack.net in
+    let { width; scale; _ } = stack.network in
     let pos = stack.positions.(ply) in
-    let head = select_output stack.net pos in
+    let output = select_output stack.network pos in
     let contribution i =
-      let white = i < width in
+      let white_perspective = i < width in
       let neuron = i mod width in
-      let sum = refresh_neuron stack.net pos ~white neuron in
+      let sum = refresh_neuron stack.network pos ~white_perspective neuron in
       if sum <> stack.acc.{(ply * 2 * width) + i} then failwith "NNUE sum mismatch";
       let a = min scale (max 0 sum) in
-      let row = if P.is_white_to_move pos = white then head.us else head.them in
+      let row =
+        if P.is_white_to_move pos = white_perspective then output.us else output.them
+      in
       a * a * row.{neuron}
     in
     let total =
-      Seq.init (2 * width) contribution |> Seq.fold_left ( + ) (head.offset * scale)
+      Seq.init (2 * width) contribution |> Seq.fold_left ( + ) (output.bias * scale)
     in
     if cp <> to_cp scale total then failwith "NNUE score mismatch"
   ;;

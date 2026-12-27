@@ -7,10 +7,10 @@ import numpy as np
 import torch
 from interpolate import interpolate
 from network import (
-    FT,
+    CENTIPAWN_SCALE,
     INPUTS,
-    OUT,
-    SCALE,
+    MAX_ACCUMULATOR_SCALE,
+    OUTPUT_SCALE,
     WIDTH,
     accumulator_bound,
     centipawns,
@@ -73,16 +73,19 @@ class NetworkTest(unittest.TestCase):
         weights = np.zeros((INPUTS, WIDTH))
         weights[3 * 64, 0] = 2
         weights[5 * 64 + 4, 0] = -0.5
-        output = np.zeros(2 * WIDTH)
-        output[0], output[WIDTH] = 1, -1
-        export(self.path, weights, np.zeros(WIDTH), output, [0.25])
+        output_weights = np.zeros(2 * WIDTH)
+        output_weights[0], output_weights[WIDTH] = 1, -1
+        export(self.path, weights, np.zeros(WIDTH), output_weights, [0.25])
         fens = [f"4k3/8/8/8/8/8/8/R3K3 {turn} - - 0 1" for turn in "wb"]
         self.assertEqual(load(self.path).predict(fens).tolist(), [250, -150])
 
     def test_symmetric_rounding_and_wide_output(self):
-        raw = np.array([-FT * OUT, -1, 0, 1, FT * OUT], dtype=np.int64)
-        self.assertEqual(centipawns(raw).tolist(), [-SCALE, 0, 0, 0, SCALE])
-        half = FT * OUT // 16
+        divisor = MAX_ACCUMULATOR_SCALE * OUTPUT_SCALE
+        raw = np.array([-divisor, -1, 0, 1, divisor], dtype=np.int64)
+        self.assertEqual(
+            centipawns(raw).tolist(), [-CENTIPAWN_SCALE, 0, 0, 0, CENTIPAWN_SCALE]
+        )
+        half = divisor // 16
         self.assertEqual(centipawns(np.array([-half, half])).tolist(), [-13, 13])
         export(
             self.path,
@@ -97,10 +100,17 @@ class NetworkTest(unittest.TestCase):
         for width in (128, 256, 512):
             weights = np.zeros((INPUTS, width))
             weights[3 * 64, :3] = (0.5, -0.25, 2)
-            output = np.zeros(2 * width)
-            output[:3] = 1
-            output[width : width + 3] = -1
-            export(self.path, weights, np.zeros(width), output, [0.125], squared=True)
+            output_weights = np.zeros(2 * width)
+            output_weights[:3] = 1
+            output_weights[width : width + 3] = -1
+            export(
+                self.path,
+                weights,
+                np.zeros(width),
+                output_weights,
+                [0.125],
+                squared=True,
+            )
             fens = [f"4k3/8/8/8/8/8/8/R3K3 {turn} - - 0 1" for turn in "wb"]
             self.assertEqual(load(self.path).predict(fens).tolist(), [275, -225])
 
@@ -112,7 +122,7 @@ class NetworkTest(unittest.TestCase):
         torch.manual_seed(126)
         model = Model(256, squared=True)
         x, _ = encode(rows)
-        scores = model(x).detach().numpy() * SCALE
+        scores = model(x).detach().numpy() * CENTIPAWN_SCALE
         model.save(self.path)
         actual = load(self.path).predict([row["fen"] for row in rows])
         np.testing.assert_allclose(scores, actual, atol=1)
@@ -136,10 +146,14 @@ class NetworkTest(unittest.TestCase):
             model.output.weight.zero_()
             model.output.weight[:, 0] = torch.arange(8) / 4
             model.output.bias.copy_(torch.arange(8) / 16 - 0.25)
-        np.testing.assert_array_equal(model(x).detach().numpy() * SCALE, expected)
+        np.testing.assert_array_equal(
+            model(x).detach().numpy() * CENTIPAWN_SCALE, expected
+        )
         model.save(self.path)
-        net = load(self.path)
-        np.testing.assert_array_equal(net.predict([r["fen"] for r in rows]), expected)
+        network = load(self.path)
+        np.testing.assert_array_equal(
+            network.predict([r["fen"] for r in rows]), expected
+        )
         self.path.write_bytes(self.path.read_bytes()[:-4])
         with self.assertRaises(ValueError):
             load(self.path)
@@ -148,7 +162,7 @@ class NetworkTest(unittest.TestCase):
         model = Model(squared=True, phased=True)
         with torch.no_grad():
             model.output.weight.zero_()
-            model.output.weight[:, 0] = torch.arange(8) * 7 / OUT
+            model.output.weight[:, 0] = torch.arange(8) * 7 / OUTPUT_SCALE
             model.output.weight[:, WIDTH] = -model.output.weight[:, 0]
             model.output.bias.copy_(torch.arange(8) / 8)
         model.save(self.path)
@@ -157,17 +171,20 @@ class NetworkTest(unittest.TestCase):
         interpolate(self.path, dest)
         after = load(dest)
         np.testing.assert_array_equal(after.weights, before.weights)
-        np.testing.assert_array_equal(after.bias, before.bias)
-        self.assertEqual(before.scale, after.scale)
-        self.assertEqual(after.output.shape, (27, 2 * WIDTH))
+        np.testing.assert_array_equal(after.hidden_bias, before.hidden_bias)
+        self.assertEqual(before.accumulator_scale, after.accumulator_scale)
+        self.assertEqual(after.output_weights.shape, (27, 2 * WIDTH))
         expected = [0, 0, *range(1, 24, 2), *range(26, 45, 2), 47, 49, 49]
-        np.testing.assert_array_equal(after.output[:, 0], expected)
-        np.testing.assert_array_equal(after.output[:, WIDTH], np.negative(expected))
-        self.assertEqual(after.offset[0], before.offset[0])
-        self.assertEqual(after.offset[5], before.offset[1])
-        self.assertEqual(after.offset[-1], before.offset[-1])
+        np.testing.assert_array_equal(after.output_weights[:, 0], expected)
+        np.testing.assert_array_equal(
+            after.output_weights[:, WIDTH], np.negative(expected)
+        )
+        self.assertEqual(after.output_bias[0], before.output_bias[0])
+        self.assertEqual(after.output_bias[5], before.output_bias[1])
+        self.assertEqual(after.output_bias[-1], before.output_bias[-1])
         self.assertEqual(
-            after.offset[13], round((2 * before.offset[3] + before.offset[4]) / 3)
+            after.output_bias[13],
+            round((2 * before.output_bias[3] + before.output_bias[4]) / 3),
         )
         with self.assertRaises(FileExistsError):
             interpolate(self.path, dest)
@@ -179,20 +196,24 @@ class NetworkTest(unittest.TestCase):
 
     def test_export_leaves_room_for_all_pieces_and_bias(self):
         weights = np.full((INPUTS, WIDTH), -0.25)
-        output = np.zeros(2 * WIDTH)
-        output[0] = 1
-        export(self.path, weights, np.full(WIDTH, 1), output, [0.5], squared=True)
-        net = load(self.path)
-        self.assertEqual(net.scale, 2048)
-        self.assertEqual(accumulator_bound(net.weights, net.bias), 9 * 2048)
-        self.assertEqual(net.predict([chess.STARTING_FEN])[0], 100)
+        output_weights = np.zeros(2 * WIDTH)
+        output_weights[0] = 1
+        export(
+            self.path, weights, np.full(WIDTH, 1), output_weights, [0.5], squared=True
+        )
+        network = load(self.path)
+        self.assertEqual(network.accumulator_scale, 2048)
+        self.assertEqual(
+            accumulator_bound(network.weights, network.hidden_bias), 9 * 2048
+        )
+        self.assertEqual(network.predict([chess.STARTING_FEN])[0], 100)
 
     def test_large_screlu_weight_reduces_scale_or_fails(self):
         weights = np.zeros((INPUTS, WIDTH))
         weights[0, 0] = 4
         args = weights, np.zeros(WIDTH), np.zeros(2 * WIDTH), [0]
         export(self.path, *args, squared=True)
-        self.assertEqual(load(self.path).scale, 4096)
+        self.assertEqual(load(self.path).accumulator_scale, 4096)
         weights[0, 0] = 32768
         with self.assertRaisesRegex(ValueError, "no safe accumulator scale"):
             export(self.path, *args, squared=True)

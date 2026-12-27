@@ -9,33 +9,33 @@
 #define NNUE_KERNEL
 #endif
 
-CAMLprim value ox_nnue_copy(value acc, value start, value count) {
-    int16_t *dest = (int16_t *)Caml_ba_data_val(acc) + Long_val(start);
+CAMLprim value ox_nnue_copy(value acc, value base, value count) {
+    int16_t *dest = (int16_t *)Caml_ba_data_val(acc) + Long_val(base);
     memcpy(dest, dest - Long_val(count), Long_val(count) * sizeof(int16_t));
     return Val_unit;
 }
 
-CAMLprim NNUE_KERNEL value ox_nnue_edit(value acc, value start, value weights,
-                                       value row, value signed_width) {
-    int16_t *restrict dest = (int16_t *)Caml_ba_data_val(acc) + Long_val(start);
-    const int16_t *source = (const int16_t *)Caml_ba_data_val(weights) + Long_val(row);
-    int n = Long_val(signed_width);
-    if (n > 0) {
-        for (int i = 0; i < n; i++) dest[i] += source[i];
+CAMLprim NNUE_KERNEL value ox_nnue_edit_row(value acc, value base, value weights,
+                                           value row_offset, value signed_width_val) {
+    int16_t *restrict dest = (int16_t *)Caml_ba_data_val(acc) + Long_val(base);
+    const int16_t *source = (const int16_t *)Caml_ba_data_val(weights) + Long_val(row_offset);
+    int signed_width = Long_val(signed_width_val);
+    if (signed_width > 0) {
+        for (int i = 0; i < signed_width; i++) dest[i] += source[i];
     } else {
-        for (int i = 0; i < -n; i++) dest[i] -= source[i];
+        for (int i = 0; i < -signed_width; i++) dest[i] -= source[i];
     }
     return Val_unit;
 }
 
-CAMLprim NNUE_KERNEL value ox_nnue_screlu_dot(value acc, value start,
-                                             value weights, value limit) {
-    const int16_t *x = (const int16_t *)Caml_ba_data_val(acc) + Long_val(start);
+CAMLprim NNUE_KERNEL value ox_nnue_screlu_dot(value acc, value base,
+                                             value weights, value scale_val) {
+    const int16_t *x = (const int16_t *)Caml_ba_data_val(acc) + Long_val(base);
     const int16_t *w = Caml_ba_data_val(weights);
-    int n = Caml_ba_array_val(weights)->dim[0];
-    int scale = Long_val(limit);
+    int width = Caml_ba_array_val(weights)->dim[0];
+    int scale = Long_val(scale_val);
     int64_t total = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < width; i++) {
         int a = x[i] < 0 ? 0 : x[i] > scale ? scale : x[i];
         total += (int64_t)(a * a) * w[i];
     }

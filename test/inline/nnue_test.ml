@@ -46,41 +46,41 @@ let sample width =
     width
 ;;
 
-let with_file data f =
-  let path = Filename.temp_file "test network " ".nnue" in
+let with_file bytes f =
+  let eval_file = Filename.temp_file "test network " ".nnue" in
   Fun.protect
-    ~finally:(fun () -> Sys.remove path)
+    ~finally:(fun () -> Sys.remove eval_file)
     (fun () ->
-       Out_channel.with_open_bin path (fun channel -> output_string channel data);
-       f path)
+       Out_channel.with_open_bin eval_file (fun channel -> output_string channel bytes);
+       f eval_file)
 ;;
 
-let network data = Result.get_ok (Nnue.For_testing.decode data)
+let decode_network bytes = Result.get_ok (Nnue.For_testing.decode bytes)
 
 let%test_unit "SCReLU matches Python integer predictions for both turns" =
   List.iter
-    (fun (width, white, black) ->
-       let net = network (sample width) in
+    (fun (width, white_cp, black_cp) ->
+       let network = decode_network (sample width) in
        List.iter
          (fun (turn, expected) ->
             let fen = "4k3/8/8/8/8/8/8/R3K3 " ^ turn ^ " - - 0 1" in
-            let s = Nnue.create net (Result.get_ok (P.from_fen fen)) in
-            Nnue.For_testing.verify s 0;
-            assert (Nnue.centipawns s 0 = expected);
+            let stack = Nnue.create network (Result.get_ok (P.from_fen fen)) in
+            Nnue.For_testing.verify stack 0;
+            assert (Nnue.centipawns stack 0 = expected);
             let value = ((expected * T.pawn_value) - 50) / 100 in
-            assert (Nnue.evaluate s 0 = if turn = "w" then value else -value))
-         [ "w", white; "b", black ])
+            assert (Nnue.evaluate stack 0 = if turn = "w" then value else -value))
+         [ "w", white_cp; "b", black_cp ])
     [ 128, -180, -151; 256, -520, -161; 512, -1041, -1519 ]
 ;;
 
 let%test_unit "reject malformed or unsafe networks" =
-  let bad data = assert (Result.is_error (Nnue.For_testing.decode data)) in
+  let bad bytes = assert (Result.is_error (Nnue.For_testing.decode bytes)) in
   bad "OXNNUE02";
-  let data = fixture 128 in
-  bad (String.sub data 0 (String.length data - 1));
+  let bytes = fixture 128 in
+  bad (String.sub bytes 0 (String.length bytes - 1));
   List.iter
     (fun (offset, n) ->
-       let copy = Bytes.of_string data in
+       let copy = Bytes.of_string bytes in
        Bytes.set_int32_le copy offset n;
        bad (Bytes.to_string copy))
     [ 0, 0l; 8, 767l; 12, 0l; 20, 4095l; 24, 0l ];
@@ -106,17 +106,17 @@ let%test_unit "accumulator bound includes the bias and 32 largest magnitudes" =
 ;;
 
 let%test_unit "a capture switches output buckets without refreshing the hidden layer" =
-  let net =
+  let network =
     fixture
       ~buckets:8
       ~hidden_bias:(fun i -> if i = 0 then 512 else 0)
       ~output_weight:(fun bucket i -> if i = 0 then bucket * 1024 else 0)
       ~output_bias:(fun bucket -> (bucket - 4) * 262144)
       128
-    |> network
+    |> decode_network
   in
   let pos = P.from_fen "r3k3/5ppp/8/8/8/8/5PPP/R3K3 w - - 0 1" |> Result.get_ok in
-  let stack = Nnue.create net pos in
+  let stack = Nnue.create network pos in
   let check ply expected =
     Nnue.For_testing.verify stack ply;
     assert (Nnue.centipawns stack ply = expected)
@@ -126,19 +126,21 @@ let%test_unit "a capture switches output buckets without refreshing the hidden l
   check 1 (-50);
   Nnue.enter stack 1 (Uci.play_moves pos [ "a1a2" ] |> Result.get_ok);
   check 1 (-25);
-  assert (Nnue.centipawns (Nnue.create net P.from_start_pos) 0 = 125)
+  assert (Nnue.centipawns (Nnue.create network P.from_start_pos) 0 = 125)
 ;;
 
 let%test_unit "interpolated outputs switch on a capture inside the old range" =
-  let net = fixture ~buckets:27 ~output_bias:(fun i -> (i - 4) * 524288) 512 |> network in
+  let network =
+    fixture ~buckets:27 ~output_bias:(fun i -> (i - 4) * 524288) 512 |> decode_network
+  in
   let pos = P.from_fen "r3k3/5ppp/8/8/8/8/4PPPP/R3K3 w - - 0 1" |> Result.get_ok in
-  let stack = Nnue.create net pos in
+  let stack = Nnue.create network pos in
   assert (Nnue.centipawns stack 0 = 25);
   Nnue.enter stack 1 (Uci.play_moves pos [ "a1a8" ] |> Result.get_ok);
   assert (Nnue.centipawns stack 1 = 0);
-  assert (Nnue.centipawns (Nnue.create net P.from_start_pos) 0 = 550);
+  assert (Nnue.centipawns (Nnue.create network P.from_start_pos) 0 = 550);
   let kings = P.from_fen "4k3/8/8/8/8/8/8/4K3 w - - 0 1" |> Result.get_ok in
-  assert (Nnue.centipawns (Nnue.create net kings) 0 = -100)
+  assert (Nnue.centipawns (Nnue.create network kings) 0 = -100)
 ;;
 
 let%test_unit "changed squares include special moves and Chess960 swaps" =
@@ -154,10 +156,10 @@ let%test_unit "changed squares include special moves and Chess960 swaps" =
 ;;
 
 let%test_unit "lazy sums match full refresh across skipped plies and siblings" =
-  let net = network (sample 128) in
+  let network = decode_network (sample 128) in
   let rng = Random.State.make [| 126 |] in
   let walk root depth =
-    let stack = Nnue.create net root in
+    let stack = Nnue.create network root in
     let rec descend pos ply =
       if ply mod 3 = 0 || ply = depth then Nnue.For_testing.verify stack ply;
       if ply < depth
@@ -210,22 +212,23 @@ let%test_unit "EvalFile changes invalidate caches and failed loads preserve them
   let state = command state "go depth 3" in
   assert (cached state);
   P.set_static_eval state.pos 42;
-  let load path = command state ("setoption name EvalFile value " ^ path) in
+  let load eval_file = command state ("setoption name EvalFile value " ^ eval_file) in
   let state = with_file (sample 128) load in
   assert (not (cached state));
   assert (P.static_eval state.pos ~compute:(fun _ -> T.value_none) = T.value_none);
-  let net = Option.get state.network in
-  assert (List.hd !replies = "info string EvalFile " ^ Nnue.fingerprint net);
+  let network = Option.get state.network in
+  assert (List.hd !replies = "info string EvalFile " ^ Nnue.fingerprint network);
   let state = command state "setoption name Hash value 1" in
   let resized = state.tt in
   let state = command state "ucinewgame" in
-  assert (Option.get state.network == net);
+  assert (Option.get state.network == network);
   let state = command state "go depth 3" in
   assert (cached state);
   let state =
-    with_file "" (fun path -> command state ("setoption name EvalFile value " ^ path))
+    with_file "" (fun eval_file ->
+      command state ("setoption name EvalFile value " ^ eval_file))
   in
-  assert (Option.get state.network == net && cached state);
+  assert (Option.get state.network == network && cached state);
   assert (String.starts_with ~prefix:"info string EvalFile error:" (List.hd !replies));
   let state = command state "setoption name EvalFile value <empty>" in
   assert (state.tt == resized && state.hash_megabytes = 1);

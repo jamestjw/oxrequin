@@ -72,8 +72,8 @@ def candidates(stream, seed, *, balanced=False, previous=None):
         game_id = game.headers["Site"].rsplit("/", 1)[-1]
         if game_id in excluded_games:
             continue
-        subset = split(game_id, seed)
-        rebalance = balanced and subset == "train"
+        split_name = split(game_id, seed)
+        rebalance = balanced and split_name == "train"
         sampler = random.Random(f"sample:{seed}:{game_id}") if balanced else rng
         moves = list(game.mainline_moves())
         plies = range(16, len(moves))
@@ -94,10 +94,10 @@ def candidates(stream, seed, *, balanced=False, previous=None):
                     or sampler.random() < 0.25
                 )
             ):
-                features = key(board)
-                if features not in seen:
-                    seen.add(features)
-                    yield {"game": game_id, "fen": board.fen(), "split": subset}
+                placement_key = key(board)
+                if placement_key not in seen:
+                    seen.add(placement_key)
+                    yield {"game": game_id, "fen": board.fen(), "split": split_name}
             board.push(move)
 
 

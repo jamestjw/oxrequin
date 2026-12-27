@@ -179,11 +179,11 @@ let handle_setoption ~send ~line state args =
     in
     (match path () with
      | "" | "<empty>" -> switch None "classical"
-     | file ->
-       (match Nnue.load file with
-        | Ok net -> switch (Some net) (Nnue.fingerprint net)
-        | Error msg ->
-          send ("info string EvalFile error: " ^ msg);
+     | eval_file ->
+       (match Nnue.load eval_file with
+        | Ok network -> switch (Some network) (Nnue.fingerprint network)
+        | Error message ->
+          send ("info string EvalFile error: " ^ message);
           state))
   | [ "name"; name ], [ "value"; n ] when String.Caseless.equal name "Threads" ->
     (match Int.of_string_opt n with
@@ -251,7 +251,7 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
   | "uci" :: _ ->
     (match state.network with
      | None -> send "id name requin"
-     | Some net -> send ("id name requin NNUE " ^ Nnue.fingerprint net));
+     | Some network -> send ("id name requin NNUE " ^ Nnue.fingerprint network));
     send "id author James Tan";
     send "option name Move Overhead type spin default 30 min 0 max 5000";
     send
@@ -291,11 +291,11 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
 
 let handle_line ~send state line = Option.map (dispatch ~send state line) ~f:finish
 
-let run ?eval_file () =
+let run ?startup_network () =
   let default_eval_file, network =
-    match eval_file with
+    match startup_network with
     | None -> "<empty>", None
-    | Some (file, network) -> file, Some network
+    | Some (eval_file, network) -> eval_file, Some network
   in
   if not (String.equal syzygy_path "<empty>")
   then ignore (Syzygy.set_path syzygy_path : Syzygy.path_status);

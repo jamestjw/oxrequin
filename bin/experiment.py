@@ -74,7 +74,7 @@ def build(commit, target, *, checks=False):
                     )
 
 
-def benchmark(directory, repeats, *, network=None):
+def benchmark(directory, repeats, *, fingerprint=None):
     env = engine_env()
     samples = {"baseline": [], "candidate": []}
     cases = {}
@@ -82,12 +82,12 @@ def benchmark(directory, repeats, *, network=None):
         for name in reversed(samples) if i % 2 else samples:
             log = directory / f"{name}-{i}.txt"
             args = []
-            if network and name == "candidate":
+            if fingerprint and name == "candidate":
                 args = ["--eval-file", str(directory / "candidate.nnue")]
             rows, elapsed = compare_bench.run(
                 directory / f"{name}.bench", args, log, env=env
             )
-            if args and not log.read_text().startswith(f"EvalFile {network}\n"):
+            if args and not log.read_text().startswith(f"EvalFile {fingerprint}\n"):
                 raise ValueError("Candidate benchmark did not confirm the network")
             if rows != cases.setdefault(name, rows):
                 raise ValueError(f"Inconsistent benchmark for {name}")
@@ -216,17 +216,20 @@ def prepare(args, fastchess, *, checks=False):
             f"Requested {args.pairs} pairs but found only {count} openings."
         )
     files = [*commits, book.name]
-    network = None
+    fingerprint = None
+    network_path = None
     if args.candidate_net:
-        model = directory / "candidate.nnue"
-        shutil.copyfile(args.candidate_net, model)
-        files.append(model.name)
-        network = hashlib.blake2b(model.read_bytes(), digest_size=32).hexdigest()
+        network_path = directory / "candidate.nnue"
+        shutil.copyfile(args.candidate_net, network_path)
+        files.append(network_path.name)
+        fingerprint = hashlib.blake2b(
+            network_path.read_bytes(), digest_size=32
+        ).hexdigest()
     for name, commit in commits.items():
         print(f"Building {name}: {commit}", flush=True)
         build(commit, directory / name, checks=checks)
-    if network:
-        verify_network(directory, network)
+    if fingerprint:
+        verify_network(directory, fingerprint)
     manifest = {
         "created": datetime.now(timezone.utc).isoformat(),
         "commits": commits,
@@ -240,7 +243,7 @@ def prepare(args, fastchess, *, checks=False):
         "fastchess": output(fastchess, "-version"),
         "fastchess_sha256": digest(fastchess),
         "sha256": {name: digest(directory / name) for name in files},
-        "network_blake2b": network,
+        "network_blake2b": fingerprint,
         "options": options(args, book),
     }
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -253,13 +256,13 @@ def prepare(args, fastchess, *, checks=False):
             "suite": args.suite,
             "tests": "passed",
             "perft_depth": 4,
-            "benchmark": benchmark(directory, args.repeats, network=network),
+            "benchmark": benchmark(directory, args.repeats, fingerprint=fingerprint),
             "tactics": tactics.compare(
                 directory,
                 args.cases,
                 args.depth,
                 args.movetime,
-                candidate_net=directory / "candidate.nnue" if network else None,
+                candidate_net=network_path,
                 env=engine_env(),
             ),
             "match": {"status": "pending"},
@@ -284,8 +287,8 @@ def resume(directory, fastchess):
     for name, checksum in manifest["sha256"].items():
         if not (directory / name).is_file() or digest(directory / name) != checksum:
             raise SystemExit(f"{name} changed since the match started.")
-    if network := manifest.get("network_blake2b"):
-        verify_network(directory.resolve(), network)
+    if fingerprint := manifest.get("network_blake2b"):
+        verify_network(directory.resolve(), fingerprint)
     return ["-config", "file=match.json", "stats=true"]
 
 

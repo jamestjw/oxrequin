@@ -9,8 +9,8 @@ import torch
 from label import digest, exclusions
 from network import (
     BUCKETS,
+    CENTIPAWN_SCALE,
     INPUTS,
-    SCALE,
     WIDTH,
     WIDTHS,
     accumulator_bound,
@@ -30,7 +30,7 @@ def encode(rows):
         active[i, 0, us] = 1
         active[i, 1, reverse(us)] = 1
     target = torch.tensor([row["cp"] for row in rows], dtype=torch.float32)
-    return torch.from_numpy(active), torch.sigmoid(target / SCALE)
+    return torch.from_numpy(active), torch.sigmoid(target / CENTIPAWN_SCALE)
 
 
 def placement(fen):
@@ -68,7 +68,7 @@ class Model(nn.Module):
         units = width // 2
         span = 5000
         signed = torch.cat([material, -material]) / span
-        contribution = span / (2 * units * SCALE)
+        contribution = span / (2 * units * CENTIPAWN_SCALE)
         with torch.no_grad():
             self.hidden.weight[:units] = signed + torch.randn(units, INPUTS) * 0.001
             self.hidden.bias.fill_(0.5)
@@ -155,7 +155,9 @@ def train(
     network = load(path)
     scores = network.predict(fens)
     integer_loss = (
-        ((torch.tensor(scores / SCALE).sigmoid() - vy.cpu()) ** 2).mean().item()
+        ((torch.tensor(scores / CENTIPAWN_SCALE).sigmoid() - vy.cpu()) ** 2)
+        .mean()
+        .item()
     )
     examples = [{"fen": fen, "cp": int(cp)} for fen, cp in zip(fens[:8], scores[:8])]
     (directory / "examples.json").write_text(json.dumps(examples, indent=2) + "\n")
@@ -164,8 +166,8 @@ def train(
         "best_validation": best,
         "integer_validation": integer_loss,
         "mirror_eligible": int(eligible.sum()) if protected is not None else 0,
-        "accumulator_scale": network.scale,
-        "accumulator_bound": accumulator_bound(network.weights, network.bias),
+        "accumulator_scale": network.accumulator_scale,
+        "accumulator_bound": accumulator_bound(network.weights, network.hidden_bias),
     }
 
 

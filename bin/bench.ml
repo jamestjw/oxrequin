@@ -186,10 +186,10 @@ type totals =
 let () =
   let network, args =
     match Array.to_list Stdlib.Sys.argv |> List.tl_exn with
-    | "--eval-file" :: path :: rest ->
-      let net = Nnue.load path |> Result.ok_or_failwith in
-      Stdlib.Printf.printf "EvalFile %s\n%!" (Nnue.fingerprint net);
-      Some net, rest
+    | "--eval-file" :: eval_file :: rest ->
+      let network = Nnue.load eval_file |> Result.ok_or_failwith in
+      Stdlib.Printf.printf "EvalFile %s\n%!" (Nnue.fingerprint network);
+      Some network, rest
     | args -> None, args
   in
   let cases =
