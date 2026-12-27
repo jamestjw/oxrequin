@@ -188,7 +188,7 @@ let to_cp scale total =
   if total < 0 then -cp else cp
 ;;
 
-let output net pos =
+let select_output net pos =
   let buckets = Array.length net.outputs in
   if buckets = 1
   then net.outputs.(0)
@@ -207,7 +207,7 @@ let ensure_ready stack ply =
 let score net pos acc ply =
   let { width; scale; _ } = net in
   let white = P.is_white_to_move pos in
-  let head = output net pos in
+  let head = select_output net pos in
   let base = ply * width * 2 in
   let us = if white then base else base + width in
   let them = if white then base + width else base in
@@ -259,7 +259,7 @@ module For_testing = struct
     let cp = centipawns stack ply in
     let { width; scale; _ } = stack.net in
     let pos = stack.positions.(ply) in
-    let head = output stack.net pos in
+    let head = select_output stack.net pos in
     let contribution i =
       let white = i < width in
       let neuron = i mod width in
