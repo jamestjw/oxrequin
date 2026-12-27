@@ -25,6 +25,9 @@ let see_threshold ~is_quiet depth =
 ;;
 
 let see_check_threshold depth = -173 * depth
+let futility_max_depth = 8
+let futility_max_reduced_depth = 5
+let futility_margin reduced_depth = 160 + (110 * reduced_depth)
 
 let lmr_reduction remaining_depth move_index =
   let reduction =
@@ -37,6 +40,15 @@ let lmr_reduction remaining_depth move_index =
     |> Int.min 8
   in
   Int.min (remaining_depth - 1) reduction
+;;
+
+let depth_after_reduction remaining_depth idx =
+  let reduction =
+    if remaining_depth >= lmr_depth_threshold && idx >= lmr_move_threshold
+    then lmr_reduction remaining_depth idx
+    else 0
+  in
+  Int.max 0 (remaining_depth - 1 - reduction)
 ;;
 
 let history_lmr_bonus history_score = if history_score >= 2000 then 1 else 0
@@ -520,6 +532,15 @@ let rec pv_search
            (P.gives_check pos move
             && P.see_ge pos move (see_check_threshold remaining_depth))
     in
+    let may_skip_hopeless_quiets =
+      (not is_pv) && (not is_in_check) && remaining_depth <= futility_max_depth
+    in
+    let is_hopeless move ~idx ~alpha =
+      let reduced_depth = depth_after_reduction remaining_depth idx in
+      reduced_depth <= futility_max_reduced_depth
+      && eval_value + futility_margin reduced_depth <= alpha
+      && not (P.gives_check pos move)
+    in
     let store_in_tt move value bound =
       TT.store
         tt
@@ -534,10 +555,10 @@ let rec pv_search
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
       let can_skip =
         (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
-        || (may_skip_losing_moves
-            && idx > 0
+        || (idx > 0
             && alpha > T.value_tb_loss_in_max_ply
-            && loses_material stage move ~is_quiet)
+            && ((may_skip_losing_moves && loses_material stage move ~is_quiet)
+                || (may_skip_hopeless_quiets && is_quiet && is_hopeless move ~idx ~alpha)))
       in
       if can_skip
       then Continue_or_stop.Continue { progress with idx = idx + 1 }
