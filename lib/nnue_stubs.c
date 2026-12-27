@@ -28,8 +28,8 @@ CAMLprim NNUE_KERNEL value ox_nnue_edit(value stack, value start, value weights,
     return Val_unit;
 }
 
-CAMLprim NNUE_KERNEL value ox_nnue_dot(value stack, value start, value weights,
-                                      value limit) {
+CAMLprim NNUE_KERNEL value ox_nnue_screlu_dot(value stack, value start,
+                                             value weights, value limit) {
     const int16_t *x = (const int16_t *)Caml_ba_data_val(stack) + Long_val(start);
     const int16_t *w = Caml_ba_data_val(weights);
     int n = Caml_ba_array_val(weights)->dim[0];

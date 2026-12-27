@@ -112,7 +112,8 @@ external copy : buffer -> int -> int -> unit = "ox_nnue_copy" [@@noalloc]
 external edit_row : buffer -> int -> buffer -> int -> int -> unit = "ox_nnue_edit"
 [@@noalloc]
 
-external dot : buffer -> int -> buffer -> int -> int = "ox_nnue_dot" [@@noalloc]
+external screlu_dot : buffer -> int -> buffer -> int -> int = "ox_nnue_screlu_dot"
+[@@noalloc]
 
 type stack =
   { net : t
@@ -212,7 +213,9 @@ let score net pos acc ply =
   let them = if white then base + width else base in
   to_cp
     scale
-    ((head.offset * scale) + dot acc us head.us scale + dot acc them head.them scale)
+    ((head.offset * scale)
+     + screlu_dot acc us head.us scale
+     + screlu_dot acc them head.them scale)
 ;;
 
 let centipawns stack ply =
