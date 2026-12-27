@@ -532,10 +532,10 @@ let rec pv_search
            (P.gives_check pos move
             && P.see_ge pos move (see_check_threshold remaining_depth))
     in
-    let may_skip_hopeless_quiets =
+    let may_skip_futile_quiets =
       (not is_pv) && (not is_in_check) && remaining_depth <= futility_max_depth
     in
-    let is_hopeless move ~idx ~alpha =
+    let is_futile move ~idx ~alpha =
       let reduced_depth = depth_after_reduction remaining_depth idx in
       reduced_depth <= futility_max_reduced_depth
       && eval_value + futility_margin reduced_depth <= alpha
@@ -558,7 +558,7 @@ let rec pv_search
         || (idx > 0
             && alpha > T.value_tb_loss_in_max_ply
             && ((may_skip_losing_moves && loses_material stage move ~is_quiet)
-                || (may_skip_hopeless_quiets && is_quiet && is_hopeless move ~idx ~alpha)))
+                || (may_skip_futile_quiets && is_quiet && is_futile move ~idx ~alpha)))
       in
       if can_skip
       then Continue_or_stop.Continue { progress with idx = idx + 1 }
