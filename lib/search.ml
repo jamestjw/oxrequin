@@ -638,12 +638,10 @@ let rec pv_search
         then (
           stats.cutoffs <- stats.cutoffs + 1;
           record_search_fail_high stats stage idx remaining_depth;
-          if
-            T.move_is_ok move
-            && is_quiet
-            && not (T.equal_move_type (T.get_move_type move) T.CASTLING)
+          if T.move_is_ok move && is_quiet
           then (
-            K.add_killer killers ply move;
+            if not (T.equal_move_type (T.get_move_type move) T.CASTLING)
+            then K.add_killer killers ply move;
             History.update
               history_tbl
               ~previous
