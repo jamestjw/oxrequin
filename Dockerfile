@@ -32,7 +32,7 @@ RUN OXREQUIN_FATHOM=1 C_INCLUDE_PATH=/tmp/fathom/src LIBRARY_PATH=/tmp/fathom \
 
 FROM golang:1.25-bookworm AS bot-builder
 
-ARG GOLICHESS_REF=972565369e279b13cd39063f12379a8fdaf78b0f
+ARG GOLICHESS_REF=1e39eeb66b4c72762aa4830278f8ae8c57783277
 RUN CGO_ENABLED=0 go install "github.com/jamestjw/golichess@${GOLICHESS_REF}"
 
 FROM debian:bookworm-slim
