@@ -21,6 +21,9 @@ fi
 sudo install -d -m 0755 "$install_dir"
 sudo cp -a "$repo_dir/." "$install_dir/"
 sudo install -d -m 0755 "$install_dir/data"
+if command -v restorecon >/dev/null 2>&1; then
+  sudo restorecon -R "$install_dir"
+fi
 sudo chmod 0600 "$install_dir/deploy/.env"
 sudo chmod 0600 "$install_dir/deploy/config/config.yml"
 sudo install -m 0644 "$install_dir/deploy/oxrequin.service" /etc/systemd/system/oxrequin.service
