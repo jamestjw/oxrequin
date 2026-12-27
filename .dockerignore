@@ -1,3 +1,7 @@
 _build
 _opam
 .git
+analysis
+data
+deploy/.env
+deploy/config/config.yml

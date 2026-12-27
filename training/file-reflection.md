@@ -119,7 +119,7 @@ The same frozen September network **passed the 30+0.3 confirmation** against cla
 | Fastchess Elo estimate | +155.85 ± 29.37 |
 | Normalized Elo estimate | +186.33 ± 30.70 |
 
-The 500 reserved openings were disjoint from all 1,500 development openings. We verified the same engine revisions, network SHA-256 and Fastchess binary as in the short match. The audit verified both colors for each completed opening, normal terminations, legal moves, engine identities and agreement between the PGN and the tournament totals. The two estimates describe separate time controls. The classical default and live bot configuration remain unchanged pending review.
+The 500 reserved openings were disjoint from all 1,500 development openings. We verified the same engine revisions, network SHA-256 and Fastchess binary as in the short match. The audit verified both colors for each completed opening, normal terminations, legal moves, engine identities and agreement between the PGN and the tournament totals. The two estimates describe separate time controls.
 
 ```sh
 "$py" bin/experiment.py run analysis/g4/ltc \

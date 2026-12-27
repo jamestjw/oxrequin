@@ -5,6 +5,7 @@ engine:
   ponder: false
   silence_stderr: false
   uci_options:
+    EvalFile: /app/networks/oxrequin.nnue
     Move Overhead: 100
     Threads: 4
   polyglot:

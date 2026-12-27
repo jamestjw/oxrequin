@@ -1,6 +1,6 @@
 # Compare the second NNUE generation
 
-SCReLU-128 reduced held-out loss by 30.3% against calibrated classical and 31.5% against the longer-trained pilot. It used the same 768 piece-square inputs and a single linear output. The [3,000-game match](#integrated-engine-match) ended with a positive score and an inconclusive sequential test. Keep classical as the default.
+SCReLU-128 reduced held-out loss by 30.3% against calibrated classical and 31.5% against the longer-trained pilot. It used the same 768 piece-square inputs and a single linear output. The [3,000-game match](#integrated-engine-match) ended with a positive score and an inconclusive sequential test. We kept classical as the default for that generation.
 
 ## Prepare the previous network
 

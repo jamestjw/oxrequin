@@ -242,7 +242,7 @@ let finish ?(stop = false) state =
     { state with running = None }
 ;;
 
-let dispatch ~send state line =
+let dispatch ?(default_eval_file = "<empty>") ~send state line =
   match Utils.words line with
   | "isready" :: _ ->
     send "readyok";
@@ -261,7 +261,7 @@ let dispatch ~send state line =
          "option name Hash type spin default %d min 1 max %d"
          TT.default_megabytes
          TT.max_megabytes);
-    send "option name EvalFile type string default <empty>";
+    send ("option name EvalFile type string default " ^ default_eval_file);
     send ("option name SyzygyPath type string default " ^ syzygy_path);
     send "option name UCI_ShowWDL type check default false";
     send "uciok";
@@ -291,7 +291,12 @@ let dispatch ~send state line =
 
 let handle_line ~send state line = Option.map (dispatch ~send state line) ~f:finish
 
-let run ?network () =
+let run ?eval_file () =
+  let default_eval_file, network =
+    match eval_file with
+    | None -> "<empty>", None
+    | Some (file, network) -> file, Some network
+  in
   if not (String.equal syzygy_path "<empty>")
   then ignore (Syzygy.set_path syzygy_path : Syzygy.path_status);
   let output = Stdlib.Mutex.create () in
@@ -299,7 +304,7 @@ let run ?network () =
   let rec loop state =
     match Stdlib.read_line () with
     | line ->
-      (match dispatch ~send state line with
+      (match dispatch ~default_eval_file ~send state line with
        | Some next -> loop next
        | None -> ())
     | exception End_of_file -> Search_pool.close (finish state).pool

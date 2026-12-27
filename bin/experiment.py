@@ -419,6 +419,7 @@ def main():
     binary = shutil.which(args.fastchess)
     if not binary:
         parser.error("Install Fastchess or supply --fastchess PATH.")
+    os.environ.pop("OXREQUIN_EVAL_FILE", None)
     fastchess = Path(binary).resolve()
     if args.action in ("start", "run"):
         if args.book and args.book.suffix.lower() not in (".pgn", ".epd"):

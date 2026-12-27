@@ -24,6 +24,20 @@ jobs:
           tags: oxrequin:check
           cache-from: type=gha,scope=syzygy
           cache-to: type=gha,scope=syzygy,mode=max
+      - name: Check the default and configured NNUE network offline
+        shell: bash
+        run: |
+          config=deploy/config/config.example.yml
+          engine=$(yq -er '.engine.path' "$config")
+          net=$(yq -er '.engine.uci_options.EvalFile' "$config")
+          fingerprint=$(b2sum -l 256 networks/oxrequin.nnue | cut -d' ' -f1)
+          printf 'uci\nsetoption name EvalFile value %s\nucinewgame\nposition startpos\ngo depth 3\nsetoption name EvalFile value <empty>\nuci\nquit\n' "$net" |
+            docker run --rm -i --network none --entrypoint "$engine" oxrequin:check > engine.log
+          grep -Fx "id name requin NNUE $fingerprint" engine.log
+          grep -Fx "option name EvalFile type string default $net" engine.log
+          grep -Fx "info string EvalFile $fingerprint" engine.log
+          grep -E '^info depth 3 ' engine.log
+          grep -Fx 'id name requin' engine.log
       - name: Check that the engine probes the bundled Syzygy tables offline
         shell: bash
         run: |

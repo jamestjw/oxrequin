@@ -40,10 +40,17 @@ and `sudo`. Have your Lichess bot token ready.
 
 The service starts at boot. Matchmaking history persists in `/opt/oxrequin/data`.
 
+The Docker image ships the [October NNUE network](networks/oxrequin.nnue)
+and loads it by default, including for existing configurations that omit
+`EvalFile`. The [sample configuration](deploy/config/config.example.yml)
+selects `/app/networks/oxrequin.nnue` explicitly. To use classical evaluation,
+set `EvalFile: "<empty>"` under `engine.uci_options` and restart the bot.
+See [evaluation options](UCI.md#evaluation) and [match results](training/interpolation.md).
+
 The sample configuration requests four [search workers](UCI.md#parallel-search)
-and lets the engine manage the game clock. Existing configurations retain
-their settings. Remove `engine.go_commands.depth` from a previous configuration
-to lift its depth cap. The engine now honors `engine.uci_options.Threads`.
+and lets the engine manage the game clock. Remove `engine.go_commands.depth`
+from a previous configuration to lift its depth cap. The engine now honors
+`engine.uci_options.Threads`.
 
 ### Opening books
 
@@ -98,11 +105,15 @@ Run these commands from the repository root after you initialize opam.
 3. Test the engine from the starting position.
 
    ```sh
-   printf 'uci\nisready\nposition startpos\ngo depth 5\nquit\n' | _build/default/bin/main.exe
+   printf 'uci\nisready\nposition startpos\ngo depth 5\nquit\n' |
+       _build/default/bin/main.exe --eval-file networks/oxrequin.nnue
    ```
 
-Look for `uciok`, `readyok`, and a line that starts with `bestmove`.
-In your chess GUI, select `_build/default/bin/main.exe` as the UCI engine.
+Look for `id name requin NNUE` followed by the network fingerprint, `uciok`,
+`readyok`, and a line that starts with `bestmove`. In your chess GUI, select
+`_build/default/bin/main.exe` and set `EvalFile` to the absolute path of
+`networks/oxrequin.nnue`. A local engine with no network configured starts
+with classical evaluation.
 
 ## Use Syzygy tablebases
 

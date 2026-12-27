@@ -1,6 +1,6 @@
 # OxRequin NNUE training and strength tests
 
-Start with the [architecture diagrams](architecture.md) and [EvalFile instructions](../UCI.md#evaluation). Classical evaluation remains the default. The October network uses 27 outputs precomputed from eight trained heads. It beat both [September](interpolation.md#head-to-head-match) and [classical](interpolation.md#direct-comparison-with-classical) at 5+0.05. September passed the [short match](file-reflection.md#short-time-control-match) and [longer confirmation](file-reflection.md#long-time-control-confirmation) against classical.
+Start with the [architecture diagrams](architecture.md) and [EvalFile instructions](../UCI.md#evaluation). The Docker image and sample bot config use the [October network](../networks/oxrequin.nnue) by default. It uses 27 outputs precomputed from eight trained heads. It beat both [September](interpolation.md#head-to-head-match) and [classical](interpolation.md#direct-comparison-with-classical) at 5+0.05. September passed the [short match](file-reflection.md#short-time-control-match) and [longer confirmation](file-reflection.md#long-time-control-confirmation) against classical.
 
 The match reports identify the exact engine revisions and weights tested. Search has since changed on `main`, so the reported Elo estimates apply only to those builds.
 

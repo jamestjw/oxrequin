@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -90,6 +91,21 @@ class MatchTest(unittest.TestCase):
             self.assertRaisesRegex(SystemExit, "candidate did not confirm"),
         ):
             experiment.verify_network(self.root, "fingerprint")
+
+    def test_match_ignores_environment_network(self):
+        self.prepare()
+        argv = ["experiment.py", "start", str(self.match), "--base", "old"]
+        with (
+            patch.dict(os.environ, OXREQUIN_EVAL_FILE="untracked.nnue"),
+            patch.object(sys, "argv", argv),
+            patch.object(experiment.shutil, "which", return_value=str(self.fastchess)),
+            patch.object(experiment, "prepare", return_value=[]),
+            patch.object(experiment, "run", return_value=0),
+        ):
+            with self.assertRaises(SystemExit) as exit:
+                experiment.main()
+            self.assertEqual(exit.exception.code, 0)
+            self.assertNotIn("OXREQUIN_EVAL_FILE", os.environ)
 
     def test_report_after_resume(self):
         self.prepare()
