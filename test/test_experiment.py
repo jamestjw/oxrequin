@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ class MatchTest(unittest.TestCase):
         self.args = SimpleNamespace(
             base="old",
             candidate="new",
+            candidate_net=None,
             directory=self.match,
             book=None,
             holdout=False,
@@ -53,8 +55,65 @@ class MatchTest(unittest.TestCase):
         self.assertEqual(opts[1], "cmd=./candidate")
         self.assertIn("tc=2+0.02", opts)
         self.assertNotIn("-sprt", opts)
+        self.assertFalse(any("eval-file" in arg for arg in opts))
         with self.assertRaises(SystemExit):
             self.prepare()
+
+    def test_freeze_candidate_network_and_verify_both_engines(self):
+        self.args.candidate_net = self.root / "weights"
+        with self.assertRaisesRegex(SystemExit, "Missing candidate network"):
+            self.prepare()
+        self.args.candidate_net.write_bytes(b"frozen")
+        with patch.object(experiment, "verify_network") as verify:
+            opts = self.prepare()
+        manifest = json.loads((self.match / "manifest.json").read_text())
+        verify.assert_called_once_with(self.match, manifest["network_blake2b"])
+        self.assertEqual(opts[3:5], ["args=--eval-file candidate.nnue", "-engine"])
+        network_path = self.match / "candidate.nnue"
+        self.assertEqual(network_path.read_bytes(), b"frozen")
+        self.assertEqual(
+            manifest["sha256"][network_path.name], experiment.digest(network_path)
+        )
+        (self.match / "match.json").write_text("{}")
+        (self.match / "events").write_text(
+            json.dumps({"event": "tournament_finished", "resumable": True})
+        )
+        experiment.finish(self.match, "events")
+        network_path.write_bytes(b"changed")
+        with self.assertRaisesRegex(SystemExit, "candidate.nnue changed"):
+            experiment.resume(self.match, self.fastchess)
+
+    def test_refuse_classical_fallback(self):
+        with (
+            patch.object(
+                experiment.subprocess,
+                "check_output",
+                return_value="id name requin\nuciok\nreadyok\n",
+            ),
+            self.assertRaisesRegex(SystemExit, "candidate did not confirm"),
+        ):
+            experiment.verify_network(self.root, "fingerprint")
+
+    def test_match_isolates_engine_environment(self):
+        self.prepare()
+        argv = ["experiment.py", "start", str(self.match), "--base", "old"]
+        settings = {
+            "OXREQUIN_EVAL_FILE": "untracked.nnue",
+            "OXREQUIN_SYZYGY_PATH": "/tables",
+        }
+        with (
+            patch.dict(os.environ, settings),
+            patch.object(sys, "argv", argv),
+            patch.object(experiment.shutil, "which", return_value=str(self.fastchess)),
+            patch.object(experiment, "prepare", return_value=[]),
+            patch.object(experiment.subprocess, "Popen", side_effect=OSError) as launch,
+        ):
+            with self.assertRaises(OSError):
+                experiment.main()
+            env = launch.call_args.kwargs["env"]
+            self.assertNotIn("OXREQUIN_EVAL_FILE", env)
+            self.assertEqual(env["OXREQUIN_SYZYGY_PATH"], "/tables")
+            self.assertEqual(os.environ["OXREQUIN_EVAL_FILE"], "untracked.nnue")
 
     def test_report_after_resume(self):
         self.prepare()
@@ -117,7 +176,9 @@ class MatchTest(unittest.TestCase):
         self.args.book.write_text('[Event "Test"]\n\n1. e4 e5 *\n')
         self.args.pairs = 1
         self.assertIn("format=pgn", self.prepare())
-        self.assertEqual((self.match / "book.pgn").read_bytes(), self.args.book.read_bytes())
+        self.assertEqual(
+            (self.match / "book.pgn").read_bytes(), self.args.book.read_bytes()
+        )
 
     def test_no_book_recycling(self):
         self.args.pairs = 1501

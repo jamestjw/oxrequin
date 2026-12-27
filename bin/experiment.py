@@ -32,6 +32,10 @@ def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
+def engine_env():
+    return {k: v for k, v in os.environ.items() if k != "OXREQUIN_EVAL_FILE"}
+
+
 def digest(path):
     checksum = hashlib.sha256()
     with path.open("rb") as source:
@@ -70,14 +74,21 @@ def build(commit, target, *, checks=False):
                     )
 
 
-def benchmark(directory, repeats):
+def benchmark(directory, repeats, *, fingerprint=None):
+    env = engine_env()
     samples = {"baseline": [], "candidate": []}
     cases = {}
     for i in range(repeats):
         for name in reversed(samples) if i % 2 else samples:
+            log = directory / f"{name}-{i}.txt"
+            args = []
+            if fingerprint and name == "candidate":
+                args = ["--eval-file", str(directory / "candidate.nnue")]
             rows, elapsed = compare_bench.run(
-                directory / f"{name}.bench", [], directory / f"{name}-{i}.txt"
+                directory / f"{name}.bench", args, log, env=env
             )
+            if args and not log.read_text().startswith(f"EvalFile {fingerprint}\n"):
+                raise ValueError("Candidate benchmark did not confirm the network")
             if rows != cases.setdefault(name, rows):
                 raise ValueError(f"Inconsistent benchmark for {name}")
             samples[name].append(elapsed)
@@ -125,6 +136,7 @@ def options(args, book):
         "-engine",
         "cmd=./candidate",
         "name=Candidate",
+        *(["args=--eval-file candidate.nnue"] if args.candidate_net else []),
         "-engine",
         "cmd=./baseline",
         "name=Baseline",
@@ -165,10 +177,33 @@ def options(args, book):
     return opts
 
 
+def verify_network(directory, fingerprint):
+    env = engine_env()
+    for name in ("candidate", "baseline"):
+        command = [directory / name]
+        identity = "id name requin"
+        if name == "candidate":
+            command.extend(["--eval-file", "candidate.nnue"])
+            identity += f" NNUE {fingerprint}"
+        text = subprocess.check_output(
+            command,
+            cwd=directory,
+            env=env,
+            input="uci\nisready\nquit\n",
+            text=True,
+            timeout=15,
+        )
+        (directory / f"{name}.uci").write_text(text)
+        if not {identity, "uciok", "readyok"}.issubset(text.splitlines()):
+            raise SystemExit(f"{name} did not confirm expected evaluator")
+
+
 def prepare(args, fastchess, *, checks=False):
     commits = {"baseline": resolve(args.base), "candidate": resolve(args.candidate)}
     if commits["baseline"] == commits["candidate"]:
         raise SystemExit("Both revisions resolve to the same commit.")
+    if args.candidate_net and not args.candidate_net.is_file():
+        raise SystemExit("Missing candidate network")
     directory = args.directory.resolve()
     if directory.exists():
         raise SystemExit(
@@ -180,9 +215,21 @@ def prepare(args, fastchess, *, checks=False):
         raise SystemExit(
             f"Requested {args.pairs} pairs but found only {count} openings."
         )
+    files = [*commits, book.name]
+    fingerprint = None
+    network_path = None
+    if args.candidate_net:
+        network_path = directory / "candidate.nnue"
+        shutil.copyfile(args.candidate_net, network_path)
+        files.append(network_path.name)
+        fingerprint = hashlib.blake2b(
+            network_path.read_bytes(), digest_size=32
+        ).hexdigest()
     for name, commit in commits.items():
         print(f"Building {name}: {commit}", flush=True)
         build(commit, directory / name, checks=checks)
+    if fingerprint:
+        verify_network(directory, fingerprint)
     manifest = {
         "created": datetime.now(timezone.utc).isoformat(),
         "commits": commits,
@@ -195,7 +242,8 @@ def prepare(args, fastchess, *, checks=False):
         "dune": output("dune", "--version"),
         "fastchess": output(fastchess, "-version"),
         "fastchess_sha256": digest(fastchess),
-        "sha256": {name: digest(directory / name) for name in [*commits, book.name]},
+        "sha256": {name: digest(directory / name) for name in files},
+        "network_blake2b": fingerprint,
         "options": options(args, book),
     }
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -208,9 +256,14 @@ def prepare(args, fastchess, *, checks=False):
             "suite": args.suite,
             "tests": "passed",
             "perft_depth": 4,
-            "benchmark": benchmark(directory, args.repeats),
+            "benchmark": benchmark(directory, args.repeats, fingerprint=fingerprint),
             "tactics": tactics.compare(
-                directory, args.cases, args.depth, args.movetime
+                directory,
+                args.cases,
+                args.depth,
+                args.movetime,
+                candidate_net=network_path,
+                env=engine_env(),
             ),
             "match": {"status": "pending"},
         }
@@ -234,6 +287,8 @@ def resume(directory, fastchess):
     for name, checksum in manifest["sha256"].items():
         if not (directory / name).is_file() or digest(directory / name) != checksum:
             raise SystemExit(f"{name} changed since the match started.")
+    if fingerprint := manifest.get("network_blake2b"):
+        verify_network(directory.resolve(), fingerprint)
     return ["-config", "file=match.json", "stats=true"]
 
 
@@ -275,6 +330,7 @@ def run(directory, fastchess, opts):
         subprocess.Popen(
             cmd,
             cwd=directory,
+            env=engine_env(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -358,6 +414,7 @@ def main():
     start = argparse.ArgumentParser(add_help=False, parents=[common])
     start.add_argument("--base", required=True)
     start.add_argument("--candidate", default="HEAD")
+    start.add_argument("--candidate-net", type=Path)
     start.add_argument("--preset", choices=PRESETS, default="smoke")
     start.add_argument("--pairs", type=positive, default=4)
     start.add_argument("--jobs", type=positive, default=2)

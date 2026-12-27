@@ -1,0 +1,175 @@
+import struct
+from dataclasses import dataclass
+
+import chess
+import numpy as np
+
+INPUTS = 768
+WIDTH = 128
+WIDTHS = (128, 256, 512)
+CENTIPAWN_SCALE = 200
+MAX_ACCUMULATOR_SCALE = 8192
+OUTPUT_SCALE = 4096
+HEADER = struct.Struct("<8s5I")
+CRELU = b"OXNNUE01"
+SCRELU = b"OXNNUE02"
+PHASED = b"OXNNUE03"
+INTERPOLATED = b"OXNNUE04"
+BUCKETS = 8
+PIECE_COUNTS = 27
+OUTPUT_COUNTS = {CRELU: 1, SCRELU: 1, PHASED: BUCKETS, INTERPOLATED: PIECE_COUNTS}
+
+
+def phase(pieces, buckets=BUCKETS):
+    return (pieces - 6) * buckets // PIECE_COUNTS
+
+
+def features(fen):
+    board = chess.Board(fen)
+    if not board.turn:
+        board = board.mirror()
+    return [
+        (piece.piece_type - 1 + 6 * (not piece.color)) * 64 + square
+        for square, piece in board.piece_map().items()
+    ]
+
+
+def reverse(indices):
+    return ((indices + INPUTS // 2) % INPUTS) ^ 56
+
+
+def quantize(values, scale, dtype):
+    rounded = np.rint(np.asarray(values, dtype=np.float64) * scale)
+    limits = np.iinfo(dtype)
+    if not np.all((rounded >= limits.min) & (rounded <= limits.max)):
+        raise ValueError("weight outside integer range")
+    return rounded.astype(dtype)
+
+
+def accumulator_bound(weights, hidden_bias):
+    magnitudes = np.abs(weights.astype(np.int32))
+    largest = np.partition(magnitudes, -32, axis=0)[-32:]
+    return int((np.abs(hidden_bias.astype(np.int32)) + largest.sum(axis=0)).max())
+
+
+def export(
+    path,
+    weights,
+    hidden_bias,
+    output_weights,
+    output_bias,
+    *,
+    squared=False,
+    phased=False,
+):
+    width = len(hidden_bias)
+    count = BUCKETS if phased else 1
+    if (
+        width not in WIDTHS
+        or (phased and not squared)
+        or np.shape(hidden_bias) != (width,)
+        or np.shape(weights) != (INPUTS, width)
+        or np.size(output_weights) != count * 2 * width
+        or (phased and np.shape(output_weights) != (count, 2 * width))
+        or np.size(output_bias) != count
+    ):
+        raise ValueError("wrong NNUE dimensions")
+    accumulator_scale = MAX_ACCUMULATOR_SCALE
+    while accumulator_scale:
+        try:
+            rows = quantize(weights, accumulator_scale, "<i2")
+            quantized_bias = quantize(hidden_bias, accumulator_scale, "<i2")
+        except ValueError:
+            if not squared:
+                raise
+            accumulator_scale //= 2
+            continue
+        if not squared or accumulator_bound(rows, quantized_bias) <= 32767:
+            break
+        accumulator_scale //= 2
+    else:
+        raise ValueError("no safe accumulator scale")
+    magic = PHASED if phased else SCRELU if squared else CRELU
+    data = (
+        HEADER.pack(
+            magic, INPUTS, width, accumulator_scale, OUTPUT_SCALE, CENTIPAWN_SCALE
+        )
+        + rows.tobytes()
+        + quantized_bias.tobytes()
+        + quantize(output_weights, OUTPUT_SCALE, "<i2").tobytes()
+        + quantize(output_bias, accumulator_scale * OUTPUT_SCALE, "<i4").tobytes()
+    )
+    path.write_bytes(data)
+
+
+def centipawns(raw, divisor=MAX_ACCUMULATOR_SCALE * OUTPUT_SCALE):
+    return np.sign(raw) * ((np.abs(raw) * CENTIPAWN_SCALE + divisor // 2) // divisor)
+
+
+@dataclass(frozen=True)
+class Network:
+    weights: np.ndarray
+    hidden_bias: np.ndarray
+    output_weights: np.ndarray
+    output_bias: np.ndarray
+    squared: bool
+    accumulator_scale: int
+
+    def predict(self, fens):
+        scores = []
+        factor = self.accumulator_scale if self.squared else 1
+        for fen in fens:
+            us = np.array(features(fen), dtype=np.int32)
+            indices = np.stack([us, reverse(us)])
+            sums = self.weights[indices].sum(axis=1, dtype=np.int32) + self.hidden_bias
+            active = sums.clip(0, self.accumulator_scale).ravel()
+            if self.squared:
+                active = active**2
+            count = len(self.output_bias)
+            bucket = min(count - 1, max(0, phase(len(us), count)))
+            scores.append(
+                active @ self.output_weights[bucket] + self.output_bias[bucket] * factor
+            )
+        raw = np.asarray(scores, dtype=np.int64)
+        return centipawns(raw, self.accumulator_scale * OUTPUT_SCALE * factor)
+
+
+def load(path):
+    data = path.read_bytes()
+    if len(data) < HEADER.size:
+        raise ValueError("truncated NNUE header")
+    magic, inputs, width, accumulator_scale, output_scale, centipawn_scale = (
+        HEADER.unpack_from(data)
+    )
+    if magic not in OUTPUT_COUNTS or (inputs, output_scale, centipawn_scale) != (
+        INPUTS,
+        OUTPUT_SCALE,
+        CENTIPAWN_SCALE,
+    ):
+        raise ValueError("unsupported NNUE header")
+    if (
+        not 0 < accumulator_scale <= MAX_ACCUMULATOR_SCALE
+        or accumulator_scale & (accumulator_scale - 1)
+        or (magic == CRELU and accumulator_scale != MAX_ACCUMULATOR_SCALE)
+    ):
+        raise ValueError("unsupported accumulator scale")
+    buckets = OUTPUT_COUNTS[magic]
+    count = (INPUTS + 1 + 2 * buckets) * width
+    length = HEADER.size + 2 * count + 4 * buckets
+    if width not in WIDTHS or len(data) != length:
+        raise ValueError("wrong NNUE format or size")
+    rows = np.frombuffer(data, "<i2", offset=HEADER.size, count=count).reshape(
+        -1, width
+    )
+    if magic != CRELU and accumulator_bound(rows[:INPUTS], rows[INPUTS]) > 32767:
+        raise ValueError("unsafe SCReLU accumulator range")
+    return Network(
+        weights=rows[:INPUTS],
+        hidden_bias=rows[INPUTS],
+        output_weights=rows[INPUTS + 1 :].reshape(buckets, -1).astype(np.int64),
+        output_bias=np.frombuffer(data, "<i4", offset=length - 4 * buckets).astype(
+            np.int64
+        ),
+        squared=magic != CRELU,
+        accumulator_scale=accumulator_scale,
+    )

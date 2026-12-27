@@ -6,8 +6,8 @@ from pathlib import Path
 FIELDS = ("depth", "requested_depth", "rule50", "best", "score", "nodes")
 
 
-def run(binary, suite, output):
-    text = subprocess.check_output([binary, *suite], text=True)
+def run(binary, args, output, *, env=None):
+    text = subprocess.check_output([binary, *args], text=True, env=env)
     output.write_text(text)
     cases = []
     elapsed = None
@@ -31,14 +31,14 @@ def main():
     parser.add_argument("--rule50", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(parents=True)
-    suite = ["rule50"] if args.rule50 else []
+    bench_args = ["rule50"] if args.rule50 else []
     builds = [("before", args.before), ("after", args.after)]
     times = {"before": [], "after": []}
     reference = None
     for i in range(6):
         for label, binary in builds:
             path = args.output / f"{label}-{i + 1}.txt"
-            cases, elapsed = run(binary, suite, path)
+            cases, elapsed = run(binary, bench_args, path)
             if reference is None:
                 reference = cases
             if cases != reference:

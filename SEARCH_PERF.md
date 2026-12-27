@@ -203,6 +203,16 @@ building either one, extracts each into a temporary directory and builds
 `bin/main.exe` with the same release toolchain. Uncommitted engine changes
 are excluded. The candidate is always the first engine in the results.
 
+For a classical versus NNUE match, add `--candidate-net networks/oxrequin.nnue`
+to `run` or `start` for the bundled October network. The launcher ignores
+`OXREQUIN_EVAL_FILE` so the baseline stays classical. It copies the network
+into the run directory, records its SHA-256 and checks both UCI engine names.
+Only the candidate
+receives `--eval-file`, including during benchmarks and tactics. Its
+BLAKE2b-256 fingerprint appears in `candidate.uci` and the game headers.
+`resume` checks the saved model and both engine identities again. A network
+change requires a new run directory.
+
 | Preset | Limit per side | Use |
 | --- | --- | --- |
 | `smoke` (default) | 2 seconds + 20 ms/move | Check integration |

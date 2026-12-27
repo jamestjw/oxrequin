@@ -1,5 +1,38 @@
 # OxRequin UCI reference
 
+## Evaluation
+
+The Docker image sets `OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue`
+to load the bundled [October network](training/interpolation.md) at startup.
+The sample bot config selects the same file through `engine.uci_options.EvalFile`.
+Existing configs without this option inherit the image default.
+
+For a local build, use `--eval-file networks/oxrequin.nnue` from the repository
+root or set `OXREQUIN_EVAL_FILE` to an absolute path. The command-line flag
+takes precedence. Without a flag or a nonempty environment variable, the
+engine starts with classical evaluation. An invalid startup file stops the
+process. The `uci` response reports the startup path as the `EvalFile` default.
+
+To change the network during a session, send:
+
+```text
+setoption name EvalFile value /path/to/model.nnue
+isready
+```
+
+The engine reports `info string EvalFile` followed by the BLAKE2b-256
+fingerprint of the loaded file. Use `setoption name EvalFile value <empty>`
+to return to classical evaluation. A failed load reports `EvalFile error`
+and keeps the current evaluator. The engine waits for any active search
+before switching. A successful switch clears cached evaluations and the
+transposition table. The selection persists across `ucinewgame`.
+
+The UCI engine name includes the fingerprint when a network is active.
+The engine accepts single-output
+`OXNNUE02`, [phase-specific](training/phase-experiment.md) `OXNNUE03`
+and [interpolated](training/interpolation.md) `OXNNUE04`
+files with safe signed 16-bit accumulators.
+
 ## Parallel search
 
 `setoption name Threads value 4` selects four search workers, including

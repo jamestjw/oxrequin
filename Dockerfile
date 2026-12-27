@@ -50,6 +50,9 @@ RUN mkdir -p /app/engines
 COPY --from=ocaml-builder /work/_build/default/bin/main.exe /app/engines/requin
 COPY --from=bot-builder /go/bin/golichess /usr/local/bin/golichess
 COPY books /app/books
+COPY networks/oxrequin.nnue /app/networks/oxrequin.nnue
+ENV OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue
+RUN echo "94f515a5f3afe8667322838e525b76772c8e170208a62e853db90a3a1036a8ac  $OXREQUIN_EVAL_FILE" | sha256sum -c -
 
 ARG RELEASE=dev
 ARG BUILD_DATE=unknown
