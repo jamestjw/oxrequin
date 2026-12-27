@@ -158,9 +158,9 @@ let enter stack ply pos =
 
 let changed_squares parent child =
   let diff f = B.bb_xor (f parent) (f child) in
-  let colour c = diff (fun board -> P.pieces_of_colour board c) in
+  let colour c = diff (fun pos -> P.pieces_of_colour pos c) in
   (* A Chess960 king-rook swap can leave both color occupancies unchanged. *)
-  let kings = diff (fun board -> P.pieces_of_pt board T.KING) in
+  let kings = diff (fun pos -> P.pieces_of_pt pos T.KING) in
   B.bb_or kings (B.bb_or (colour T.WHITE) (colour T.BLACK))
 ;;
 
@@ -170,12 +170,12 @@ let update stack ply =
   let count = 2 * stack.net.width in
   let base = ply * count in
   let mask = changed_squares parent child in
-  let rec apply board sign bits =
+  let rec apply pos sign bits =
     if B.bb_not_zero bits
     then (
       let bit, rest = B.pop_lsb bits in
-      edit stack board base sign (B.bb_to_square bit);
-      apply board sign rest)
+      edit stack pos base sign (B.bb_to_square bit);
+      apply pos sign rest)
   in
   copy stack.acc base count;
   apply parent (-1) mask;
