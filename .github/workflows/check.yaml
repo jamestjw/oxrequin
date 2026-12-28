@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3
-      - name: Build the bot image
+      - name: Build the Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -27,12 +27,10 @@ jobs:
       - name: Check the default and configured NNUE network offline
         shell: bash
         run: |
-          config=deploy/config/config.example.yml
-          engine=$(yq -er '.engine.path' "$config")
-          net=$(yq -er '.engine.uci_options.EvalFile' "$config")
+          net=/app/networks/oxrequin.nnue
           fingerprint=$(b2sum -l 256 networks/oxrequin.nnue | cut -d' ' -f1)
           printf 'uci\nsetoption name EvalFile value %s\nucinewgame\nposition startpos\ngo depth 3\nsetoption name EvalFile value <empty>\nuci\nquit\n' "$net" |
-            docker run --rm -i --network none --entrypoint "$engine" oxrequin:check > engine.log
+            docker run --rm -i --network none oxrequin:check > engine.log
           grep -Fx "id name requin NNUE $fingerprint" engine.log
           grep -Fx "option name EvalFile type string default $net" engine.log
           grep -Fx "info string EvalFile $fingerprint" engine.log
@@ -42,7 +40,7 @@ jobs:
         shell: bash
         run: |
           printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' |
-            docker run --rm -i --network none --entrypoint /app/engines/requin oxrequin:check |
+            docker run --rm -i --network none oxrequin:check |
             grep -E 'tbhits [1-9]'
 
   ci:

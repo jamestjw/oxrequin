@@ -4,84 +4,55 @@ OxRequin is a UCI chess engine written in OxCaml. It ports
 [Requin](https://github.com/jamestjw/requin_ocaml/tree/ffee5e9fb51e44ac4c92076a90e9293875a61825)
 to a standalone executable.
 
-[Run the Lichess bot](#run-the-lichess-bot) with Docker, or
-[build the engine locally](#build-the-engine-locally) to use it with a chess GUI.
+[Run the engine with Docker](#run-the-engine-with-docker), or
+[build it locally](#build-the-engine-locally) to use it with a chess GUI.
+To play on Lichess, [connect it to golichess](#play-on-lichess).
 The [UCI reference](UCI.md) covers time controls and Syzygy tablebases.
 [Trace a search](SEARCH_FLOW.md) from `go` through one depth to `bestmove`.
 
-## Run the Lichess bot
+## Run the engine with Docker
 
-Use a Linux host with Git, Docker Engine, the Docker Compose plugin, systemd,
-and `sudo`. Have your Lichess bot token ready.
+The image `ghcr.io/jamestjw/oxrequin` starts the engine and speaks UCI on
+standard input and output.
 
-1. Clone the repository and copy the sample configuration.
+```sh
+printf 'uci\nisready\nposition startpos\ngo depth 5\nquit\n' |
+	docker run --rm -i ghcr.io/jamestjw/oxrequin:latest
+```
 
-   ```sh
-   git clone https://github.com/jamestjw/oxrequin.git
-   cd oxrequin
-   cp deploy/config/config.example.yml deploy/config/config.yml
-   cp deploy/.env.example deploy/.env
-   ```
+The image has these files under `/app`:
 
-2. Set `LICHESS_BOT_TOKEN` in `deploy/.env`. Keep the token private.
-3. Run the installer as your regular user. The installer uses `sudo` to copy
-   the checkout to `/opt/oxrequin`, pull the image, and start the service.
+| Path | Contents |
+| --- | --- |
+| `engines/requin` | The engine binary. |
+| `networks/oxrequin.nnue` | The [October NNUE network](networks/oxrequin.nnue). |
+| `syzygy/` | The [Syzygy tablebases](#use-syzygy-tablebases). |
+| `books/` | The [opening books](#opening-books). |
 
-   ```sh
-   sh deploy/install.sh
-   ```
+The engine loads the network by default. To use classical evaluation, set the
+UCI option `EvalFile` to `<empty>`. See [evaluation options](UCI.md#evaluation)
+and [match results](training/interpolation.md).
 
-4. Check that the service is active and the bot connects to Lichess.
+If you copy these files out of the image, set the UCI options `EvalFile` and
+`SyzygyPath` to their new paths. The image sets both defaults with environment
+variables, which a copy does not include.
 
-   ```sh
-   sudo systemctl status oxrequin
-   sudo journalctl -u oxrequin -f
-   ```
+## Play on Lichess
 
-The service starts at boot. Matchmaking history persists in `/opt/oxrequin/data`.
+[golichess](https://github.com/jamestjw/golichess) connects the engine to a
+Lichess BOT account. Its README explains how to run a bot.
 
-The Docker image ships the [October NNUE network](networks/oxrequin.nnue)
-and loads it by default, including for existing configurations that omit
-`EvalFile`. The [sample configuration](deploy/config/config.example.yml)
-selects `/app/networks/oxrequin.nnue` explicitly. To use classical evaluation,
-set `EvalFile: "<empty>"` under `engine.uci_options` and restart the bot.
-See [evaluation options](UCI.md#evaluation) and [match results](training/interpolation.md).
-
-The sample configuration requests four [search workers](UCI.md#parallel-search)
-and lets the engine manage the game clock. Remove `engine.go_commands.depth`
-from a previous configuration to lift its depth cap. The engine now honors
-`engine.uci_options.Threads`.
+If you installed the bot with `deploy/install.sh`, [move it to
+golichess](deploy/MIGRATING.md). Later OxRequin images don't contain the bot.
 
 ### Opening books
 
-The [sample configuration](deploy/config/config.example.yml) uses the first
-book with a matching move. `book-overrides.bin` plays `5...O-O` after
+The engine does not read opening books. golichess reads them through its
+`engine.polyglot.books` setting and uses the first book with a matching move.
+List `book-overrides.bin` before `perfect2023/Perfect2023.bin`.
+
+`book-overrides.bin` plays `5...O-O` after
 `1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.O-O Nf6 5.Re1` to avoid the knight shuffle.
-Other positions fall through to Perfect2023, then to the engine.
-
-For an existing installation, put `/app/books/book-overrides.bin` first in
-`engine.polyglot.books` in `/opt/oxrequin/deploy/config/config.yml`. If the
-`polyglot` section is missing, copy it from the sample under `engine`.
-Restart the service with the updated image to load the books.
-
-### Update or remove the bot
-
-To pull the latest image and restart the bot, run:
-
-```sh
-sudo systemctl restart oxrequin
-```
-
-If an older installation loses matchmaking history on restart, update your
-original checkout with `git pull --ff-only origin main`. Add
-`history_file: /data/matchmaking.json` under `matchmaking` in
-`deploy/config/config.yml`. Run `sh deploy/install.sh` again.
-
-To remove the service and keep the checkout, token, and history, run:
-
-```sh
-sh /opt/oxrequin/deploy/uninstall.sh
-```
 
 ## Build the engine locally
 
@@ -123,19 +94,19 @@ at startup. You can use the bundled tables offline.
 
 ### Check the Docker image
 
-Run a promotion search without a network connection or a bot token.
+Run a promotion search without a network connection.
 Replace the image name if you built the image locally.
 
 ```sh
 printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' |
-	docker run --rm -i --network none --entrypoint /app/engines/requin ghcr.io/jamestjw/oxrequin:latest
+	docker run --rm -i --network none ghcr.io/jamestjw/oxrequin:latest
 ```
 
 Look for `tbhits` followed by a positive number in the `info` line.
 The engine omits `tbhits` when no probe succeeds.
 
 To add six-piece tables, mount their directory at `/extra` with read-only
-access. Set `OXREQUIN_SYZYGY_PATH=/app/syzygy:/extra` in `deploy/.env`.
+access and set the environment variable `OXREQUIN_SYZYGY_PATH=/app/syzygy:/extra`.
 
 ### Enable Syzygy in a local build
 

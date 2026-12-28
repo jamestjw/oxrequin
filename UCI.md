@@ -4,8 +4,6 @@
 
 The Docker image sets `OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue`
 to load the bundled [October network](training/interpolation.md) at startup.
-The sample bot config selects the same file through `engine.uci_options.EvalFile`.
-Existing configs without this option inherit the image default.
 
 For a local build, use `--eval-file networks/oxrequin.nnue` from the repository
 root or set `OXREQUIN_EVAL_FILE` to an absolute path. The command-line flag
