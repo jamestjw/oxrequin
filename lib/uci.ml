@@ -13,7 +13,7 @@ let max_threads =
 type running =
   { cancel : bool Atomic.t
   ; endless : bool
-  ; may_move : Semaphore.t
+  ; bestmove_gate : Semaphore.t
   ; thread : Thread.t
   }
 
@@ -150,7 +150,7 @@ let limits { pos; move_overhead; _ } args =
 let handle_go
       ~send
       ~cancel
-      ~may_move
+      ~bestmove_gate
       { pos; tt; network; pool; _ }
       { budget; max_depth; _ }
   =
@@ -171,7 +171,7 @@ let handle_go
   in
   (* UCI forbids a move from an endless search before [stop], even after the last
      depth. *)
-  Semaphore.acquire may_move;
+  Semaphore.acquire bestmove_gate;
   send ("bestmove " ^ format_move best_move)
 ;;
 
@@ -253,9 +253,9 @@ let handle_setoption ~send ~line state args =
 let finish ?(stop = false) state =
   match state.running with
   | None -> state
-  | Some { cancel; endless; may_move; thread } ->
+  | Some { cancel; endless; bestmove_gate; thread } ->
     if stop || endless then Atomic.set cancel true;
-    Semaphore.release may_move;
+    Semaphore.release bestmove_gate;
     Thread.join thread;
     { state with running = None }
 ;;
@@ -308,9 +308,9 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
     let limits = limits state args in
     let endless = limits.endless in
     let cancel = Atomic.make false in
-    let may_move = Semaphore.make (not endless) in
-    let thread = Thread.create (handle_go ~send ~cancel ~may_move state) limits in
-    Some { state with running = Some { cancel; endless; may_move; thread } }
+    let bestmove_gate = Semaphore.make (not endless) in
+    let thread = Thread.create (handle_go ~send ~cancel ~bestmove_gate state) limits in
+    Some { state with running = Some { cancel; endless; bestmove_gate; thread } }
   | "quit" :: _ ->
     Search_pool.close (finish state).pool;
     None
