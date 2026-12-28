@@ -50,7 +50,7 @@ at different times, so repeated searches can produce different lines.
 The main worker manages the clock and chooses the move. `stop` ends the
 search and returns one `bestmove` from the last completed depth.
 `isready` can return `readyok` during a search. A queued `quit` waits for
-the search to finish. Send `stop` before `quit` to interrupt it.
+a search with a limit to finish. Send `stop` before `quit` to interrupt it.
 
 The `info` line reports the main worker's depth, score and principal
 variation. With multiple workers, `nodes` includes work reported by the
@@ -70,7 +70,13 @@ step-by-step example of iterative deepening.
 | `winc`, `binc` | Increment per move for White and Black. Each defaults to zero. |
 | `movestogo` | Moves until the next time control. The default is 20. The engine limits the value to 1 through 50. |
 | `movetime` | Time for this move. It takes precedence over the clocks. |
-| `depth` | Optional depth limit in plies. With a clock, the engine searches up to its internal limit of 128 plies. Without a time or depth limit, it searches 5 plies. |
+| `depth` | Optional depth limit in plies, up to 128. |
+| `infinite` | Search to 128 plies and send `bestmove` only after `stop`. `go` with no arguments does the same. |
+
+An `infinite` search also stops when the engine reads a command that waits for
+the search, such as `position` or `quit`, and at the end of the input. The
+engine does not support `nodes`, `mate`, `ponder` or `searchmoves`. A `go`
+command with only those arguments searches 5 plies.
 
 `setoption name Move Overhead value N` reserves time for network and GUI
 delays. The default is 30 ms. The engine limits `N` to 0 through 5000 ms.
