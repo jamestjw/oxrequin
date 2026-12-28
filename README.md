@@ -42,8 +42,8 @@ variables, which a copy does not include.
 [golichess](https://github.com/jamestjw/golichess) connects the engine to a
 Lichess BOT account. Its README explains how to run a bot.
 
-If you installed the bot with `deploy/install.sh`, [migrate to the golichess
-image](deploy/MIGRATING.md). Later OxRequin images don't contain the bot.
+If you installed the bot with `deploy/install.sh`, [move it to
+golichess](deploy/MIGRATING.md). Later OxRequin images don't contain the bot.
 
 ### Opening books
 
