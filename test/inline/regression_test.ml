@@ -114,6 +114,55 @@ let%test_unit "promotion capture updates material counts for both sides" =
   [%test_result: int] (evaluate child) ~expect:(evaluate expected)
 ;;
 
+let%test_unit "bishop and knight drive the lone king to a matching corner" =
+  let stats = Search.mk_stats () in
+  let score fen = Search.static_eval stats (position fen) true in
+  let right = score "7k/8/5K2/8/3B4/4N3/8/8 w - - 1 1" in
+  let wrong = score "k7/8/2K5/8/3B4/4N3/8/8 w - - 1 1" in
+  assert (right > wrong && wrong > 0);
+  [%test_result: int] (score "k7/8/2K5/8/4B3/3N4/8/8 w - - 1 1") ~expect:right;
+  [%test_result: int] (score "8/8/4n3/3b4/8/5k2/8/7K b - - 1 1") ~expect:(-right);
+  List.iter
+    [ "7k/8/5K2/8/3B4/4N3/1P6/8 w - - 1 1"
+    ; "7k/8/5K2/8/3B4/4n3/8/8 w - - 1 1"
+    ; "7k/8/5K2/8/3B4/4B3/8/8 w - - 1 1"
+    ]
+    ~f:(fun fen ->
+      let expected = Evaluation.evaluate ~pawn_table:stats.pawn_table (position fen) in
+      [%test_result: int] (score fen) ~expect:expected)
+;;
+
+let check_bishop_knight_mate ~defender fen =
+  let white = TT.mk ~megabytes:4 () in
+  let black = TT.mk ~megabytes:4 () in
+  let rec play pos ply =
+    let fail reason =
+      failwith (Printf.sprintf "%s after %d plies from %s" reason ply fen)
+    in
+    match Movegen.MoveGen.generate_legal pos with
+    | [] ->
+      if not (P.is_in_check pos) then fail "Stalemate";
+      if not (T.equal_colour (P.side_to_move pos) defender) then fail "Wrong side mated"
+    | legal ->
+      if ply >= 100 then fail "Fifty-move draw";
+      if P.has_dead_material pos then fail "Lost a minor piece";
+      if P.is_threefold_repetition pos then fail "Threefold repetition";
+      let tt = if P.is_white_to_move pos then white else black in
+      let move = Search.get_best_move ~tt pos 7 in
+      if not (List.mem legal move ~equal:T.equal_move) then fail "Illegal move";
+      play (P.do_move' pos move) (ply + 1)
+  in
+  play (position fen) 0
+;;
+
+let%test_unit "White mates with bishop and knight within fifty moves after Nxg2" =
+  check_bishop_knight_mate ~defender:T.BLACK "8/8/2KB4/7k/8/8/6N1/8 b - - 0 3"
+;;
+
+let%test_unit "Black mates with a light-squared bishop and knight within fifty moves" =
+  check_bishop_knight_mate ~defender:T.WHITE "5K2/8/3n4/7k/2b5/8/8/8 b - - 0 1"
+;;
+
 let%test_unit "zero is a valid transposition key" =
   let table = TT.mk () in
   assert (Option.is_none (TT.probe table 0L));

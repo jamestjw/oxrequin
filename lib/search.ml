@@ -1,5 +1,6 @@
 open Base
 module P = Position.Position
+module BB = Bitboard.Bitboard
 module M = Movegen.MoveGen
 module T = Types.Types
 module K = Killer
@@ -127,14 +128,58 @@ type stats =
   ; mutable stop : Stop.t
   }
 
-let static_eval ?(ply = 0) stats pos is_white =
-  let offset = if is_white then 1 else -1 in
-  let score =
-    match stats.nnue_stack with
-    | None -> P.static_eval pos ~compute:(Eval.evaluate ~pawn_table:stats.pawn_table)
-    | Some stack -> P.static_eval pos ~compute:(fun _ -> Nnue.evaluate stack ply)
+let bishop_knight_attacker pos =
+  let has_both colour =
+    P.count_by_colour_and_pt pos colour T.BISHOP = 1
+    && P.count_by_colour_and_pt pos colour T.KNIGHT = 1
   in
-  offset * score
+  if BB.popcount (P.pieces pos) <> 4
+  then None
+  else if has_both T.WHITE
+  then Some T.WHITE
+  else if has_both T.BLACK
+  then Some T.BLACK
+  else None
+;;
+
+let confinement_bonus ~bishop ~defender =
+  let file = T.file_to_enum (T.file_of_sq defender) in
+  let rank = T.rank_to_enum (T.rank_of_sq defender) in
+  let matching_corner =
+    if BB.contains P.dark_squares bishop
+    then Int.abs (file + rank - 7)
+    else Int.abs (file - rank)
+  in
+  let edge_distance = Int.min (Int.min file (7 - file)) (Int.min rank (7 - rank)) in
+  (80 * matching_corner) + (48 * (3 - edge_distance))
+;;
+
+let bishop_knight_score pos attacker =
+  let defender = P.square_of_pt_and_colour pos T.KING (T.other_colour attacker) in
+  let bishop = P.square_of_pt_and_colour pos T.BISHOP attacker in
+  let proximity pt =
+    7 - BB.sq_distance defender (P.square_of_pt_and_colour pos pt attacker)
+  in
+  let score =
+    T.bishop_value
+    + T.knight_value
+    + confinement_bonus ~bishop ~defender
+    + (32 * proximity T.KING)
+    + (12 * proximity T.KNIGHT)
+  in
+  if T.equal_colour attacker T.WHITE then score else -score
+;;
+
+let compute_static_eval stats ~ply pos =
+  match bishop_knight_attacker pos, stats.nnue_stack with
+  | Some attacker, _ -> bishop_knight_score pos attacker
+  | None, Some stack -> Nnue.evaluate stack ply
+  | None, None -> Eval.evaluate ~pawn_table:stats.pawn_table pos
+;;
+
+let static_eval ?(ply = 0) stats pos is_white =
+  let score = P.static_eval pos ~compute:(compute_static_eval stats ~ply) in
+  if is_white then score else -score
 ;;
 
 type info =
