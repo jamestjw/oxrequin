@@ -143,6 +143,25 @@ let%test_unit "interpolated outputs switch on a capture inside the old range" =
   assert (Nnue.centipawns (Nnue.create network kings) 0 = -100)
 ;;
 
+let%test_unit "bishop and knight override NNUE only on the last pawn capture" =
+  let pos = P.from_fen "8/8/2KB4/7k/8/4N3/6p1/8 w - - 0 3" |> Result.get_ok in
+  let network = decode_network (sample 128) in
+  let stack = Nnue.create network pos in
+  let stats = Search.mk_stats ~nnue_stack:stack () in
+  let enter move =
+    let child = Uci.play_moves pos [ move ] |> Result.get_ok in
+    Nnue.enter stack 1 child;
+    Search.static_eval ~ply:1 stats child false
+  in
+  let capture = P.from_fen "8/8/2KB4/7k/8/8/6N1/8 b - - 0 3" |> Result.get_ok in
+  let expected = Search.static_eval (Search.mk_stats ()) capture false in
+  assert (expected < 0);
+  assert (enter "e3g2" = expected);
+  let quiet = enter "e3f5" in
+  Nnue.For_testing.verify stack 1;
+  assert (quiet = -Nnue.evaluate stack 1)
+;;
+
 let%test_unit "changed squares include special moves and Chess960 swaps" =
   let check ?(chess960 = false) fen move squares =
     let parent = Result.get_ok (P.from_fen ~chess960 fen) in

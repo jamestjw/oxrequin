@@ -163,6 +163,46 @@ All 38 positions kept the same move, score, depth, and node count.
 The post-change CPU profile still showed piece evaluation, move execution,
 and garbage collection as major costs.
 
+## Bishop and knight against a lone king
+
+After `3.Nxg2` in `8/8/2KB4/7k/8/4N3/6p1/8 w - - 0 3`, the engine
+could keep a winning position without making progress toward mate.
+The bundled Syzygy files report win, draw or loss. They give no distance
+to mate, and we skip these probes once the halfmove clock is positive.
+
+For these four pieces only, the static evaluator starts from the bishop
+and knight values. It rewards driving the lone king toward a corner of
+the bishop's color (80 per step) and an edge (48), and bringing the
+attacking king (32) and knight (12) closer. This replaces either NNUE or
+classical evaluation. Search still has to find the mate.
+
+For example, after `3.Nxg2` the bishop on d6 covers dark squares, so
+White wants the black king near a1 or h8. Here are two legal replies,
+in internal units from White's perspective:
+
+| Reply | Material | Corner | Edge | King | Knight | Static score |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `3...Kg5` | 1,606 | 240 | 96 | 96 | 48 | 2,086 |
+| `3...Kh6` | 1,606 | 400 | 144 | 64 | 36 | 2,250 |
+
+We tested the evaluation alone on `v0.1.29` with November weights,
+one thread, 24 MB hash, depth ten and 145 Syzygy WDL tables. Both
+attackers faced the same unmodified defender from each winning start.
+We alternated which attacker went first. These paired conversion tests
+measure checkmates within 100 halfmoves. They cannot estimate Elo.
+
+| Date | Starts | Games | Original mates | New mates | Gains / losses | Two-sided sign test |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-28 | Screening | 128 | 5/64 | 64/64 | 59 / 0 | p = 3.47 × 10⁻¹⁸ |
+| 2026-12-28 | Replication | 256 | 15/128 | 128/128 | 113 / 0 | p = 1.93 × 10⁻³⁴ |
+
+The new evaluator preserved the tablebase win throughout every game.
+The replication mates took 17–62 plies (median 38). The two
+[inline tests](test/inline/regression_test.ml) use depth seven self-play
+without external files. The old evaluator drew both at 100 plies.
+At depth six the new evaluator still drew the Black attacking fixture.
+Repeat the wider conversion test after changing search or these weights.
+
 ## Other findings
 
 - **No single pruning rule explains the remaining blunders.** On 2026-12-27 we took 31
