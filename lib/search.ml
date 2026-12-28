@@ -30,12 +30,12 @@ let futility_max_depth = 8
 let futility_max_reduced_depth = 5
 let futility_margin reduced_depth = 160 + (110 * reduced_depth)
 
+let logs = Array.init 256 ~f:(fun n -> Float.log (Float.of_int n))
+let log n = logs.(Int.min n 255)
+
 let lmr_reduction remaining_depth move_index =
   let reduction =
-    0.75
-    +. (Float.log (Float.of_int remaining_depth)
-        *. Float.log (Float.of_int move_index)
-        /. 2.25)
+    0.75 +. (log remaining_depth *. log move_index /. 2.25)
     |> Stdlib.int_of_float
     |> Int.max 1
     |> Int.min 8
@@ -602,8 +602,8 @@ let rec pv_search
         (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
         || (idx > 0
             && alpha > T.value_tb_loss_in_max_ply
-            && ((may_skip_losing_moves && loses_material stage move ~is_quiet)
-                || (may_skip_futile_quiets && is_quiet && is_futile move ~idx ~alpha)))
+            && ((may_skip_futile_quiets && is_quiet && is_futile move ~idx ~alpha)
+                || (may_skip_losing_moves && loses_material stage move ~is_quiet)))
       in
       if can_skip
       then Continue_or_stop.Continue { progress with idx = idx + 1 }
