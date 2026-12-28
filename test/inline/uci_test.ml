@@ -95,17 +95,19 @@ let with_session f =
 
 let%test_unit "an endless search goes past depth 5 and moves only after stop" =
   with_session (fun ~replies ~send:_ ~command ~moves ->
-    List.iter [ "go infinite"; "go" ] ~f:(fun go ->
-      let state = command (command Uci.initial_state "ucinewgame") go in
-      let deadline = Unix.gettimeofday () +. 60. in
-      while not (List.exists !replies ~f:(String.is_prefix ~prefix:"info depth 7 ")) do
-        assert (Float.(Unix.gettimeofday () < deadline));
-        Thread.delay 0.001
-      done;
-      [%test_eq: int] (moves ()) 0;
-      ignore (command state "stop" : Uci.t);
-      [%test_eq: int] (moves ()) 1;
-      replies := []))
+    List.iter
+      [ "go infinite"; "go"; "go nodes 1000"; "go depth 0"; "go wtime abc" ]
+      ~f:(fun go ->
+        let state = command (command Uci.initial_state "ucinewgame") go in
+        let deadline = Unix.gettimeofday () +. 60. in
+        while not (List.exists !replies ~f:(String.is_prefix ~prefix:"info depth 7 ")) do
+          assert (Float.(Unix.gettimeofday () < deadline));
+          Thread.delay 0.001
+        done;
+        [%test_eq: int] (moves ()) 0;
+        ignore (command state "stop" : Uci.t);
+        [%test_eq: int] (moves ()) 1;
+        replies := []))
 ;;
 
 let%test_unit "an endless search with nothing left to search waits for stop" =
@@ -132,15 +134,6 @@ let%test_unit "a command that waits for the search ends an endless one" =
         let state = command Uci.initial_state "go infinite" in
         ignore (Uci.dispatch ~send state line : Uci.t option);
         [%test_eq: int] (moves ()) 1))
-;;
-
-let%test_unit "a search with only unsupported limits ends by itself" =
-  with_session (fun ~replies ~send ~command:_ ~moves ->
-    List.iter [ "go nodes 1000"; "go mate 3"; "go depth 0" ] ~f:(fun go ->
-      ignore (Uci.handle_line ~send Uci.initial_state go : Uci.t option);
-      [%test_eq: int] (moves ()) 1;
-      assert (String.is_prefix (List.nth_exn !replies 1) ~prefix:"info depth 5 ");
-      replies := []))
 ;;
 
 let%test_unit "Hash sets the table size and keeps it across games" =

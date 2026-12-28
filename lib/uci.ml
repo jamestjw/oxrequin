@@ -10,8 +10,6 @@ let max_threads =
   Int.min Stdlib.Domain.max_domain_count (Stdlib.Domain.recommended_domain_count ())
 ;;
 
-let unknown_limit_depth = 5
-
 type running =
   { cancel : bool Atomic.t
   ; endless : bool
@@ -143,12 +141,10 @@ let limits { pos; move_overhead; _ } args =
       ~white_to_move:(P.is_white_to_move pos)
       ~move_overhead_ms:move_overhead
   in
-  let has_no_limit = List.is_empty args || List.mem args "infinite" ~equal:String.equal in
-  match depth, budget with
-  | Some max_depth, _ -> { budget; max_depth; endless = false }
-  | None, Some _ -> { budget; max_depth = T.max_ply; endless = false }
-  | None, None when has_no_limit -> { budget; max_depth = T.max_ply; endless = true }
-  | None, None -> { budget; max_depth = unknown_limit_depth; endless = false }
+  { budget
+  ; max_depth = Option.value depth ~default:T.max_ply
+  ; endless = Option.is_none depth && Option.is_none budget
+  }
 ;;
 
 let handle_go

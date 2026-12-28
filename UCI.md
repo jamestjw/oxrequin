@@ -71,12 +71,12 @@ step-by-step example of iterative deepening.
 | `movestogo` | Moves until the next time control. The default is 20. The engine limits the value to 1 through 50. |
 | `movetime` | Time for this move. It takes precedence over the clocks. |
 | `depth` | Optional depth limit in plies, up to 128. |
-| `infinite` | Search to 128 plies and send `bestmove` only after `stop`. `go` with no arguments does the same. |
+| `infinite` | Search to 128 plies and send `bestmove` only after `stop`. A `go` command without a depth, a clock or a `movetime` does the same. |
 
 An `infinite` search also stops when the engine reads a command that waits for
 the search, such as `position` or `quit`, and at the end of the input. The
-engine does not support `nodes`, `mate`, `ponder` or `searchmoves`. A `go`
-command with only those arguments searches 5 plies.
+engine ignores `nodes`, `mate`, `ponder` and `searchmoves`, so `go nodes 1000`
+also searches until `stop`.
 
 `setoption name Move Overhead value N` reserves time for network and GUI
 delays. The default is 30 ms. The engine limits `N` to 0 through 5000 ms.
