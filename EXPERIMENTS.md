@@ -55,6 +55,7 @@ The Docker image switched directly from October to December.
 | 2026-12-28 | December vs November on `v0.1.27`, fresh openings | 30+0.3 | 914 | +55 [+40, +71] | [9, 71, 181, 159, 37] | #45 |
 | 2026-12-28 | Learn more from quiet moves, score them by the move they answer, and keep the scores between moves | 5+0.05 | 770 | +33 ± 16 | [6, 76, 174, 98, 31] | #49 |
 | 2026-12-28 | The same history changes, on held-out openings | 10+0.1 | 576 | +42 ± 17 | [6, 43, 128, 97, 14] | #49 |
+| 2026-12-28 | The same history changes, with four threads | 3+0.03 | 400 | +32 ± 23 | [10, 31, 83, 64, 12] | #49 |
 | 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
@@ -118,6 +119,13 @@ early (#44). The matches used the November network and one thread at 3+0.03.
 | 2026-12-28 | Reverse futility margin of 210 per ply, at 10+0.1 with the October network | 1964 | +6 [-4, +15] | [35, 214, 446, 258, 29] | Not confirmed. The SPRT was undecided (LLR 0.70) when we stopped it 18 pairs before the cap. We think any gain is about 5 Elo, too small for a match of this size to show. |
 | 2026-12-28 | Reverse futility margin of 250 per ply, instead of 170 | 800 | -7 [-23, +10] | [32, 88, 164, 95, 21] | We think it prunes too little. |
 | 2026-12-28 | Reverse futility margin of 130 per ply up to depth 8, instead of 170 up to depth 6 | 800 | -21 [-37, -5] | [25, 117, 156, 85, 17] | Weaker. We think it cuts positions where the lead is too small. |
+
+Each change in this group played a match against `fbf9609`, which includes the history changes
+from #49. The matches used the December network and one thread at 3+0.03.
+
+| Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
+| --- | --- | ---: | ---: | --- | --- |
+| 2026-12-28 | Follow-up history: a second reply table, which scores a quiet move by the side's own previous move | 800 | +6 ± 16 | [10, 108, 161, 100, 21] | We think a gain is possible but too small for 800 games to show. Retry together with other small history changes. |
 
 Each change below played a match against `v0.1.27`, which has no futility pruning. Unless the row says
 otherwise, the matches used the October network and one thread at 5+0.05.
