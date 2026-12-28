@@ -69,38 +69,25 @@ let qsearch_checks pos =
   |> order_captures pos
 ;;
 
-let move_bits = 16
-let pack score (T.Move move) = (score lsl move_bits) lor move
-let packed_score packed = packed asr move_bits
-let packed_move packed = T.Move (packed land ((1 lsl move_bits) - 1))
+module Scored_move = struct
+  let move_bits = 16
+  let create (T.Move move) ~score = (score lsl move_bits) lor move
+  let score scored = scored asr move_bits
+  let move scored = T.Move (scored land ((1 lsl move_bits) - 1))
+end
 
-let visit_quiets moves ~keep ~score ~f init ~finish =
-  let ordered = Array.create ~len:(List.length moves) 0 in
-  let rec insert i value packed =
-    if i > 0 && packed_score ordered.(i - 1) < value
+let insertion_sort_by_score moves ~score =
+  let sorted = Array.create ~len:(List.length moves) 0 in
+  let rec insert i scored =
+    if i > 0 && Scored_move.score sorted.(i - 1) < Scored_move.score scored
     then (
-      ordered.(i) <- ordered.(i - 1);
-      insert (i - 1) value packed)
-    else ordered.(i) <- packed
+      sorted.(i) <- sorted.(i - 1);
+      insert (i - 1) scored)
+    else sorted.(i) <- scored
   in
-  let rec fill count = function
-    | [] -> count
-    | move :: rest when keep move ->
-      let value = score move in
-      insert count value (pack value move);
-      fill (count + 1) rest
-    | _ :: rest -> fill count rest
-  in
-  let count = fill 0 moves in
-  let rec visit i acc =
-    if i = count
-    then finish acc
-    else (
-      match f acc Quiets (packed_move ordered.(i)) with
-      | Continue_or_stop.Continue next -> visit (i + 1) next
-      | Stop result -> result)
-  in
-  visit 0 init
+  List.iteri moves ~f:(fun i move ->
+    insert i (Scored_move.create move ~score:(score move)));
+  sorted
 ;;
 
 let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
@@ -123,8 +110,13 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
     && P.pseudo_legal pos move
     && P.legal pos move
   in
-  let quiet move =
-    (not (is_hash move)) && not (List.mem killer_moves move ~equal:T.equal_move)
+  let already_visited move =
+    is_hash move || List.mem killer_moves move ~equal:T.equal_move
+  in
+  let visit_quiets scored_moves init ~finish =
+    Array.fold_until scored_moves ~init ~finish ~f:(fun acc scored ->
+      let move = Scored_move.move scored in
+      if already_visited move then Continue acc else f acc Quiets move)
   in
   let ( let* ) stage finish = stage ~finish in
   let* acc = visit Hash (Option.to_list hash_move) init in
@@ -148,7 +140,9 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
     in
     let* acc = visit Good_captures (order_captures pos good) acc in
     let* acc = visit Killers (List.filter killer_moves ~f:usable_killer) acc in
-    let quiets = M.generate_legal_for M.QUIETS pos in
-    let* acc = visit_quiets quiets ~keep:quiet ~score:history ~f acc in
+    let quiets =
+      M.generate_legal_for M.QUIETS pos |> insertion_sort_by_score ~score:history
+    in
+    let* acc = visit_quiets quiets acc in
     visit Bad_captures (order_captures pos bad) acc ~finish)
 ;;
