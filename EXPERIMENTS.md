@@ -281,6 +281,34 @@ from #49. The matches used the December network and one thread at 3+0.03.
 | 2026-12-28 | Follow-up history and capture history together | 800 | -3 ± 16 | [23, 96, 166, 96, 19] | We think the other settings did not fit the larger history scores. The extra lookups cost about 2% more instructions per node. |
 | 2026-12-28 | Stronger effect of history on late move reductions: one ply for each 4,000 points up to three plies, instead of 6,000 and two | 800 | +1 ± 16 | [18, 98, 170, 91, 23] | We think strength changes little near the values from #49. The joint tuning chose 5,400. |
 
+Each change in this group played a match against `a2ca0d4` (`v0.1.32`). The matches used the December
+network and one thread at 3+0.03.
+
+| Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
+| --- | --- | ---: | ---: | --- | --- |
+| 2026-12-28 | Scale the network's evaluation by total material, as Stockfish does: multiply by (90649 + material) / 108649 | 408 | -3 [-25, +18] | [8, 51, 91, 45, 9] | Not known. We set a rule before the match to stop halfway if the score was below 0. The depth 11 tree grew by 19%. |
+| 2026-12-28 | Shrink the network's evaluation as the 50-move counter grows, as Stockfish does: subtract eval × counter / 189 | 800 | +6 [-11, +23] | [23, 88, 167, 96, 26] | We think few games reach a high counter, so any gain is too small for this match to show. |
+| 2026-12-28 | Return beta when the hash table holds a lower bound of at least beta + 250 from at most 4 plies less depth, as Stockfish does | 0 | No match | No match | The rule almost never applies. It changed the depth 12 node count by 0.005%, so we did not play a match. |
+| 2026-12-28 | Skip captures up to 6 plies from the leaves in non-PV nodes when eval + 200 + 130 × (depth - 1) + the captured piece's value is at most alpha | 402 | -15 [-37, +8] | [8, 62, 82, 37, 12] | We stopped halfway by the same rule. The depth 12 tree shrank by 32%. We think the margin is too small and skips useful captures. The next row uses a larger one. |
+| 2026-12-28 | The same rule for captures, with a margin of 400 + 200 × (depth - 1) | 800 | -2 [-19, +15] | [24, 103, 152, 96, 25] | The depth 12 tree shrank by 16%. We think the static exchange rule already skips most captures that are safe to skip. |
+
+The next change is a speedup. It uses each quiet move's history score from the sort instead of looking
+it up again, and drops futile quiet moves before the sort. The first two matches played against
+`124f920` with the December network. The last two played against `736688b` with the Test80 network.
+Each match used openings that the earlier ones did not.
+
+| Date | Time control | Threads | Games | Elo (95%) | Ptnml(0-2) | Outcome |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| 2026-12-30 | 3+0.03 | 1 | 800 | +13 [-3, +29] | [16, 89, 160, 119, 16] | Positive, so we played the second match. |
+| 2026-12-30 | 10+0.1 | 1 | 1600 | +12 [+2, +23] | [22, 164, 389, 186, 39] | Not confirmed. The SPRT for [0, 10] had to accept within 800 pairs, and it ended undecided at 1.99 of 2.94. |
+| 2026-12-30 | 3+0.03 | 1 | 800 | +6 [-9, +20] | [11, 93, 183, 98, 15] | No clear gain. We think the larger network leaves less time to save. |
+| 2026-12-30 | 3+0.03 | 4 | 400 | +3 [-17, +24] | [6, 46, 92, 50, 6] | No sign of a problem with several threads. |
+
+With the Test80 network, the change runs 8% fewer instructions to reach depth 11 on 160 positions. The
+tree size stays the same within the ±3% error. On an ARM Neoverse V3 it takes 11% less time than
+`736688b` to reach depth 12 on 100 positions. Picking the best quiet move only when the search needs it,
+instead of sorting them all, ran 11% more instructions.
+
 Each change below played a match against `v0.1.27`, which has no futility pruning. Unless the row says
 otherwise, the matches used the October network and one thread at 5+0.05.
 
@@ -556,8 +584,9 @@ reached 31 halfmoves without a capture or pawn move.
   a match or test several threads. Retry with several threads or long searches.
 - **Three threads suit a four-core ARM machine that also runs other programs.** On 2026-12-28 we
   searched 12 positions to depth 15 with `v0.1.31` on a Neoverse N2 with four cores. The table gives
-  the median time of three runs. Runs with several threads vary by up to 30%. The bots moved from
-  two threads to three. We did not play a match.
+  the median time of three runs. Runs with several threads vary by up to 30%. The bots tried
+  three threads for a few hours. They went back to two, because we were not sure how many cores
+  their node has. We did not play a match.
 
   | Cores busy with other work | 1 thread | 2 threads | 3 threads | 4 threads |
   | --- | ---: | ---: | ---: | ---: |
