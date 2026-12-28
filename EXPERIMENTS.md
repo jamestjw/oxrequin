@@ -194,10 +194,10 @@ on x86-64:
 ## Speed changes that worked
 
 On 2026-12-28 we made five changes that keep the search identical. On two GitHub ARM runners
-(Neoverse N2), 12 searches with 8.9 million nodes in total took 4.30 s instead of 4.89 s, and
-3.41 s instead of 3.80 s (medians of seven runs). That is 14% and 11% more nodes per second. On
-x86-64 the engine ran 3,306 instructions per node instead of 3,857. After each change except the
-packing, the count was:
+(Neoverse N2), 12 searches with 8.9 million nodes in total took 4.33 s instead of 4.91 s, and
+3.42 s instead of 3.75 s (medians of seven runs). That is 13% and 10% more nodes per second. On
+x86-64 the engine ran 3,290 instructions per node instead of 3,857. After each of the first steps,
+the count was:
 
 | Change | Instructions per node, x86-64 |
 | --- | ---: |
@@ -207,9 +207,10 @@ packing, the count was:
 | Read the logarithms for late move reductions from a table | 3,430 |
 | Check futility before static exchange | 3,308 |
 
-The first version kept moves and scores in two arrays. It gained only 2% to 6% on the same ARM
-runners. Packing each move and its score into one integer gave the rest. With lists instead of
-arrays, the other changes together were about 2% slower than the final version. Time every
+We compared three ways to order quiet moves in an earlier run on two ARM runners. With two arrays,
+one for moves and one for scores, the engine was 7% to 9% slower than with one array that packs
+each move and its score into an integer. With lists it was 1.5% to 2.6% slower. We then split the
+packed version into a sort and a visit to make it readable, which cost about 1% on ARM. Time every
 speed change on ARM too, because the bots run there.
 
 On 2026-12-28 we asked GCC for `-O3` in the network functions on ARM, as we already did on
