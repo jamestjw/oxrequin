@@ -46,6 +46,8 @@ thread unless the row says otherwise.
 | 2026-12-26 | Reduce late quiet moves at the root and at PV nodes | 3+0.03 | 816 | +38 [+20, +57] | [19, 90, 140, 101, 58] | #28 |
 | 2026-12-27 | Skip quiet moves that cannot reach alpha (futility pruning) | 10+0.1 | 358 | +77 [+52, +102] | [2, 29, 57, 71, 20] | #39 |
 | 2026-12-27 | Futility pruning, with four threads | 3+0.03 | 400 | +66 [+41, +91] | [5, 34, 68, 67, 26] | #39 |
+| 2026-12-28 | Search equal captures before killers and quiet moves, instead of after them | 10+0.1 | 648 | +40 [+23, +57] | [8, 54, 142, 96, 24] | #44 |
+| 2026-12-28 | Search equal captures earlier, with four threads | 3+0.03 | 400 | +45 [+21, +68] | [5, 41, 70, 66, 18] | #44 |
 | 2026-12-27 | November network `fcc078b9b596` instead of October, not in `main` yet | 30+0.3 | 734 | +74 ± 17 | [6, 52, 139, 123, 47] | None |
 
 PR #37 made the search about 30% faster and kept its results the same. For the
@@ -68,6 +70,8 @@ otherwise, the matches used the November network and one thread at 3+0.03.
 | 2026-12-27 | Singular extensions from depth 7, margin 2 × depth, together with unclipped scores | 800 | -6 [-23, +11] | [22, 117, 140, 95, 26] | We think the search at 3+0.03 is too shallow for this rule, which costs extra nodes. Retry at a longer time control. |
 | 2026-12-27 | Return scores outside the alpha-beta window instead of clipping them. Opponent: `727bc5d`, before futility pruning | 1400 | -1 [-14, +13] | [45, 184, 248, 174, 49] | We think few search rules use the more precise hash table scores. |
 | 2026-12-27 | Search one ply less when there is no hash move, from depth 4. Opponent: `727bc5d` | 800 | +5 [-12, +22] | [21, 103, 143, 109, 24] | Not known. |
+| 2026-12-28 | Null move reduction of 3 + depth / 3, instead of 3 | 800 | +7 [-9, +24] | [19, 93, 161, 106, 21] | Not known. Retry at a longer time control, where the reduction applies at greater depths. |
+| 2026-12-28 | When the static evaluation is above its value two plies earlier, prune earlier with a 170 smaller reverse futility margin. Otherwise, reduce late quiet moves by one more ply | 800 | -17 [-33, 0] | [25, 118, 148, 88, 21] | We think the extra reduction is too large, because the depth 12 tree shrank by 36%. The classical version also scored below 0. Retry the two parts separately. |
 | 2026-12-28 | Search one ply less when there is no hash move, from depth 4 | 800 | +7 [-9, +23] | [22, 87, 163, 109, 19] | Not known. Both matches scored slightly above 0. Retry with more games. |
 
 Each change below played a match against `v0.1.27`, which has no futility pruning. Unless the row says

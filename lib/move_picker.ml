@@ -74,7 +74,7 @@ let fold_until pos ~history_tbl ~hash_move ~killer_moves ~init ~f ~finish =
     List.fold_until moves ~init ~f:(fun acc move -> f acc stage move) ~finish
   in
   let is_hash move = Option.exists hash_move ~f:(T.equal_move move) in
-  let good_capture move = T.is_promotion move || P.see_ge pos move 1 in
+  let good_capture move = T.is_promotion move || P.see_ge pos move 0 in
   let history move = History.get history_tbl move (P.moved_piece_exn pos move) in
   let evasion_score move =
     if P.is_capture pos move
