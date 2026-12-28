@@ -30,6 +30,24 @@ CAMLprim NNUE_KERNEL value ox_nnue_edit_row(value acc, value base, value weights
     return Val_unit;
 }
 
+CAMLprim NNUE_KERNEL value ox_nnue_replace_row(value acc, intnat base, value weights,
+                                              intnat removed_offset, intnat added_offset,
+                                              intnat width) {
+    int16_t *restrict dest = (int16_t *)Caml_ba_data_val(acc) + base;
+    const int16_t *parent = dest - 2 * width;
+    const int16_t *rows = Caml_ba_data_val(weights);
+    const int16_t *removed = rows + removed_offset;
+    const int16_t *added = rows + added_offset;
+    for (intnat i = 0; i < width; i++) dest[i] = parent[i] - removed[i] + added[i];
+    return Val_unit;
+}
+
+CAMLprim value ox_nnue_replace_row_bc(value *argv, int argn) {
+    (void)argn;
+    return ox_nnue_replace_row(argv[0], Long_val(argv[1]), argv[2], Long_val(argv[3]),
+                               Long_val(argv[4]), Long_val(argv[5]));
+}
+
 CAMLprim NNUE_KERNEL value ox_nnue_screlu_dot(value acc, value base,
                                              value weights, value scale_val) {
     const int16_t *x = (const int16_t *)Caml_ba_data_val(acc) + Long_val(base);

@@ -182,7 +182,36 @@ Different minor heap sizes and compiler settings for inlining did not help
 either. Small edits can change what the compiler inlines, so count instructions
 after every change.
 
+On 2026-12-28 we tried three settings on `a2ca0d4` or on the faster search above. None of them helped
+on x86-64:
+
+- `-unsafe`, which should remove bounds checks, did not change the instruction count.
+- 2 MB memory pages for the hash table did not change the cycles per node. The search misses the
+  address cache only about once per node. We did not test this on ARM.
+- A minor heap of 16k to 64k words, instead of 256k, ran 4% to 13% more instructions. A heap of
+  1M words ran the same number. Neither showed a gain in cycles.
+
 ## Speed changes that worked
+
+On 2026-12-28 we made five changes that keep the search identical. On two GitHub ARM runners
+(Neoverse N2), 12 searches with 8.9 million nodes in total took 4.33 s instead of 4.91 s, and
+3.42 s instead of 3.75 s (medians of seven runs). That is 13% and 10% more nodes per second. On
+x86-64 the engine ran 3,290 instructions per node instead of 3,857. After each of the first steps,
+the count was:
+
+| Change | Instructions per node, x86-64 |
+| --- | ---: |
+| `main` at `a2ca0d4` | 3,857 |
+| Order quiet moves in arrays instead of lists | 3,724 |
+| Copy, subtract and add a moved piece's network rows in one pass. Compare integers without the generic C function | 3,481 |
+| Read the logarithms for late move reductions from a table | 3,430 |
+| Check futility before static exchange | 3,308 |
+
+We compared three ways to order quiet moves in an earlier run on two ARM runners. With two arrays,
+one for moves and one for scores, the engine was 7% to 9% slower than with one array that packs
+each move and its score into an integer. With lists it was 1.5% to 2.6% slower. We then split the
+packed version into a sort and a visit to make it readable, which cost about 1% on ARM. Time every
+speed change on ARM too, because the bots run there.
 
 On 2026-12-28 we asked GCC for `-O3` in the network functions on ARM, as we already did on
 x86-64. Before that, the arm64 image used no vector instructions there. On one core of a
@@ -257,3 +286,13 @@ Repeat the wider conversion test after changing search or these weights.
   2026-12-28 we searched 20 positions to depth 18 with one thread and the December network
   (median 6.5 million nodes). Compared with the default 24 MB, 256 MB changed the node count
   by +2% [-4%, +9%] and took 18% longer. We did not test reuse between moves or a match.
+- **Three threads suit a four-core ARM machine that also runs other programs.** On 2026-12-28 we
+  searched 12 positions to depth 15 with `v0.1.31` on a Neoverse N2 with four cores. The table gives
+  the median time of three runs. Runs with several threads vary by up to 30%. The bots moved from
+  two threads to three. We did not play a match.
+
+  | Cores busy with other work | 1 thread | 2 threads | 3 threads | 4 threads |
+  | --- | ---: | ---: | ---: | ---: |
+  | 0 | 24.9 s | 17.8 s | 16.5 s | 12.3 s |
+  | 1 | 24.9 s | 17.3 s | 13.3 s | 15.0 s |
+  | 2 | 25.1 s | 17.5 s | 20.0 s | 23.2 s |
