@@ -112,6 +112,17 @@ external copy : buffer -> int -> int -> unit = "ox_nnue_copy" [@@noalloc]
 external edit_row : buffer -> int -> buffer -> int -> int -> unit = "ox_nnue_edit_row"
 [@@noalloc]
 
+external replace_row
+  :  buffer
+  -> (int[@untagged])
+  -> buffer
+  -> removed:(int[@untagged])
+  -> added:(int[@untagged])
+  -> (int[@untagged])
+  -> unit
+  = "ox_nnue_replace_row_bc" "ox_nnue_replace_row"
+[@@noalloc]
+
 external screlu_dot : buffer -> int -> buffer -> int -> int = "ox_nnue_screlu_dot"
 [@@noalloc]
 
@@ -124,15 +135,34 @@ type stack =
 
 let feature pc sq = (T.piece_to_enum pc * 64) + T.square_to_enum sq
 
+let piece_rows width pc sq =
+  let white_row = feature pc sq * width in
+  let black_row = feature (T.flip_piece_colour pc) (T.flip_sq_rank sq) * width in
+  white_row, black_row
+;;
+
 let edit { network = { width; weights; _ }; acc; _ } pos base sign sq =
   match P.piece_on pos sq with
   | None -> ()
   | Some pc ->
-    let white_feature = feature pc sq in
-    let black_feature = feature (T.flip_piece_colour pc) (T.flip_sq_rank sq) in
+    let white_row, black_row = piece_rows width pc sq in
     let signed_width = sign * width in
-    edit_row acc base weights (white_feature * width) signed_width;
-    edit_row acc (base + width) weights (black_feature * width) signed_width
+    edit_row acc base weights white_row signed_width;
+    edit_row acc (base + width) weights black_row signed_width
+;;
+
+let replace_piece
+      { network = { width; weights; _ }; acc; _ }
+      base
+      ~parent
+      ~child
+      ~src
+      ~dst
+  =
+  let white_removed, black_removed = piece_rows width (P.piece_on_exn parent src) src in
+  let white_added, black_added = piece_rows width (P.piece_on_exn child dst) dst in
+  replace_row acc base weights ~removed:white_removed ~added:white_added width;
+  replace_row acc (base + width) weights ~removed:black_removed ~added:black_added width
 ;;
 
 let create network root =
@@ -154,7 +184,7 @@ let enter stack ply pos =
   if stack.positions.(ply) != pos
   then (
     stack.positions.(ply) <- pos;
-    stack.ready <- min stack.ready (ply - 1))
+    stack.ready <- Int.min stack.ready (ply - 1))
 ;;
 
 let changed_squares parent child =
@@ -178,9 +208,25 @@ let update stack ply =
       edit stack pos base sign (B.bb_to_square bit);
       apply pos sign remaining)
   in
-  copy stack.acc base count;
-  apply parent (-1) squares;
-  apply child 1 squares
+  let removed = B.bb_and squares (P.pieces parent) in
+  let added = B.bb_and squares (P.pieces child) in
+  if B.bb_is_empty removed || B.bb_is_empty added
+  then (
+    copy stack.acc base count;
+    apply parent (-1) removed;
+    apply child 1 added)
+  else (
+    let src, removed = B.pop_lsb removed in
+    let dst, added = B.pop_lsb added in
+    replace_piece
+      stack
+      base
+      ~parent
+      ~child
+      ~src:(B.bb_to_square src)
+      ~dst:(B.bb_to_square dst);
+    apply parent (-1) removed;
+    apply child 1 added)
 ;;
 
 let to_cp scale total =
@@ -195,7 +241,7 @@ let select_output network pos =
   then network.outputs.(0)
   else (
     let pieces = B.popcount (P.pieces pos) in
-    network.outputs.(max 0 ((pieces - 6) * buckets / 27)))
+    network.outputs.(Int.max 0 ((pieces - 6) * buckets / 27)))
 ;;
 
 let ensure_ready stack ply =
@@ -226,7 +272,7 @@ let centipawns stack ply =
 
 let to_internal_score ~white_to_move cp =
   let score =
-    min (T.value_tb_win_in_max_ply - 1) (((abs cp * T.pawn_value) + 50) / 100)
+    Int.min (T.value_tb_win_in_max_ply - 1) (((abs cp * T.pawn_value) + 50) / 100)
   in
   if white_to_move = (cp >= 0) then score else -score
 ;;
@@ -266,7 +312,7 @@ module For_testing = struct
       let neuron = i mod width in
       let sum = refresh_neuron stack.network pos ~white_perspective neuron in
       if sum <> stack.acc.{(ply * 2 * width) + i} then failwith "NNUE sum mismatch";
-      let a = min scale (max 0 sum) in
+      let a = Int.min scale (Int.max 0 sum) in
       let row =
         if P.is_white_to_move pos = white_perspective then output.us else output.them
       in
