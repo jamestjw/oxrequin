@@ -1,14 +1,40 @@
 name: Docker Build and Push to GHCR
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
+
+concurrency:
+  group: release
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  check-tag:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - name: Check that the tag is greater than every other release
+        run: |
+          git ls-remote --tags --refs origin > refs.txt
+          sed 's#.*refs/tags/##' refs.txt | .github/check-release-tag.sh "$GITHUB_REF_NAME"
+      - name: Check that the version is not published yet
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}"
+          if docker manifest inspect "$image" > /dev/null 2>&1; then
+            echo "::error::$image already exists. Release a new version instead of moving the tag."
+            exit 1
+          fi
+
   build:
+    needs: check-tag
     strategy:
       matrix:
         include:
@@ -75,9 +101,8 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest,enable={{is_default_branch}}
+          flavor: latest=true
+          tags: type=semver,pattern={{version}}
       - name: Publish multi-platform manifest
         env:
           IMAGE_NAME: ghcr.io/${{ github.repository }}
