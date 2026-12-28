@@ -8,6 +8,8 @@ The September model (`OXNNUE03`) beat classical at [5+0.05](file-reflection.md#s
 | --- | ---: | ---: | ---: |
 | September | 1,271,265 | 8 | 24,983 |
 | October | 1,695,298 | 27 | 29,497 |
+| November | 3,009,026 | 27 | 30,164 |
+| [December](december.md) | 5,126,662 | 27 | 22,429 |
 
 ## From training to search
 
@@ -17,7 +19,7 @@ flowchart TB
     aug --> fit["Train shared features and eight phase outputs"]
     fit --> quant["Quantize weights and biases"]
     quant --> step["September export<br/>8 piece-count ranges"]
-    quant --> convert["October export<br/>Interpolate between range centers"]
+    quant --> convert["October through December<br/>Interpolate between range centers"]
     convert --> table["27 precomputed outputs<br/>6 through 32 pieces"]
 ```
 
@@ -32,7 +34,7 @@ flowchart TB
     black --> shared
     shared --> wa["White accumulator<br/>128 signed 16-bit sums"]
     shared --> ba["Black accumulator<br/>128 signed 16-bit sums"]
-    wa --> act["SCReLU on each sum<br/>Clip to 0…1024, then square"]
+    wa --> act["SCReLU on each sum<br/>Clip to 0…F, then square"]
     ba --> act
     act --> order["256 activations<br/>Side to move first, opponent second"]
     order --> dot["One linear output<br/>Two 128-term dot products + bias"]
@@ -61,7 +63,7 @@ The example shows `e2e4`. The pair in each box gives the White and Black views o
 
 September's eight piece-count ranges are **2–9, 10–12, 13–16, 17–19, 20–22, 23–26, 27–29 and 30–32**. October indexes its [precomputed table](interpolation.md) with `max(0, pieces - 6)`. For example, a capture from eleven to ten pieces leaves September in the same range and changes October's output. Neither model needs to rebuild its hidden sums. Positions below six pieces share the first output; training began at six.
 
-For hidden scale `F = 1024`, let `a(x) = clamp(x, 0, F)²`. The engine computes the following with wide integer arithmetic:
+The network header supplies the hidden scale `F` (512 for December, 1024 for October and November). Let `a(x) = clamp(x, 0, F)²`. The engine computes the following with wide integer arithmetic:
 
 ```text
 raw = F × output_bias + dot(a(us), weights_us) + dot(a(them), weights_them)

@@ -33,8 +33,8 @@ the gain.
 
 ## Changes that worked
 
-These changes are in `main`, except for the November network. Each match used one
-thread unless the row says otherwise.
+Each match used one thread unless the row says otherwise. November was
+an intermediate network. The bundled network went from October to December.
 
 | Date | Change | Time control | Games | Elo (95%) | Ptnml(0-2) | PR |
 | --- | --- | --- | ---: | ---: | --- | --- |
@@ -48,10 +48,20 @@ thread unless the row says otherwise.
 | 2026-12-27 | Futility pruning, with four threads | 3+0.03 | 400 | +66 [+41, +91] | [5, 34, 68, 67, 26] | #39 |
 | 2026-12-28 | Search equal captures before killers and quiet moves, instead of after them | 10+0.1 | 648 | +40 [+23, +57] | [8, 54, 142, 96, 24] | #44 |
 | 2026-12-28 | Search equal captures earlier, with four threads | 3+0.03 | 400 | +45 [+21, +68] | [5, 41, 70, 66, 18] | #44 |
-| 2026-12-27 | November network `fcc078b9b596` instead of October, not in `main` yet | 30+0.3 | 734 | +74 ± 17 | [6, 52, 139, 123, 47] | None |
+| 2026-12-27 | November `fcc078b9b596` vs October on `v0.1.27` | 5+0.05 | 812 | +74 [+56, +93] | [17, 56, 141, 124, 68] | None |
+| 2026-12-27 | November vs October on `v0.1.27` | 30+0.3 | 734 | +74 [+56, +92] | [6, 52, 139, 123, 47] | None |
+| 2026-12-28 | [December](training/december.md) `7fdd6a4285b5` vs November on `v0.1.27` | 5+0.05 | 1354 | +45 [+30, +60] | [46, 120, 224, 188, 99] | [Weights](networks/oxrequin.nnue) |
+| 2026-12-28 | December vs November on `v0.1.27`, fresh openings | 30+0.3 | 914 | +55 [+40, +71] | [9, 71, 181, 159, 37] | [Weights](networks/oxrequin.nnue) |
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).
+
+## Training changes that showed no gain
+
+| Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
+| --- | --- | ---: | ---: | --- | --- |
+| 2026-12-27 | November, 120 vs 60 epochs on `v0.1.27` at 5+0.05 | 2000 | +0.17 [−10.95, +11.30] | [71, 237, 381, 242, 69] | Not known. Test loss fell 1.65%. Retry if the best checkpoint still comes at the end of a longer run on more data. |
+| 2026-12-28 | Replace 450,000 November training positions with quiet positions from two-ply continuations | 0 | — | — | The upper bounds for the increase in ordinary validation loss were 1.69% and 1.50% at seeds 126 and 127, above the 1% limit. Revisit with positions sampled from search. |
 
 ## Search changes that showed no gain
 

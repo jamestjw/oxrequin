@@ -2,7 +2,7 @@
 
 The [September network](architecture.md) switches between eight outputs at fixed piece counts. With ten pieces it uses the second output; after a capture down to nine it uses the first. We tested whether gradually changing the output weights reduces prediction error. On 38,025 new October positions this reduced loss by **0.64%** for the same network. Training on more data and applying interpolation reduced loss by **5.18%** against the same baseline. The larger interpolated model also [won a direct match](#head-to-head-match).
 
-The bundled [networks/oxrequin.nnue](../networks/oxrequin.nnue) is the larger interpolated 60-epoch model from this experiment. The Docker build verifies its SHA-256 against the value below.
+The October model from this experiment shipped in `v0.1.27`. The bundled [December network](december.md) uses the same interpolation method.
 
 ## Convert an existing network
 

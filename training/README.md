@@ -1,6 +1,6 @@
 # OxRequin NNUE training and strength tests
 
-Start with the [architecture diagrams](architecture.md) and [EvalFile instructions](../UCI.md#evaluation). The Docker image and sample bot config use the [October network](../networks/oxrequin.nnue) by default. It uses 27 outputs precomputed from eight trained heads. It beat both [September](interpolation.md#head-to-head-match) and [classical](interpolation.md#direct-comparison-with-classical) at 5+0.05 and passed the [30+0.3 confirmation against classical](interpolation.md#long-time-control-confirmation).
+Start with the [architecture diagrams](architecture.md) and [EvalFile instructions](../UCI.md#evaluation). The Docker image loads the [December network](../networks/oxrequin.nnue) by default. It uses 27 outputs precomputed from eight trained heads. [December beat November](december.md) at 5+0.05 and 30+0.3. November had beaten [October](interpolation.md) at both time controls.
 
 The match reports identify the exact engine revisions and weights tested. Search has since changed on `main`, so the reported Elo estimates apply only to those builds.
 

@@ -204,7 +204,7 @@ building either one, extracts each into a temporary directory and builds
 are excluded. The candidate is always the first engine in the results.
 
 For a classical versus NNUE match, add `--candidate-net networks/oxrequin.nnue`
-to `run` or `start` for the bundled October network. The launcher ignores
+to `run` or `start` for the bundled December network. The launcher ignores
 `OXREQUIN_EVAL_FILE` so the baseline stays classical. It copies the network
 into the run directory, records its SHA-256 and checks both UCI engine names.
 Only the candidate
