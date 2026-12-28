@@ -82,8 +82,32 @@ otherwise, the matches used the November network and one thread at 3+0.03.
 | 2026-12-27 | Return scores outside the alpha-beta window instead of clipping them. Opponent: `727bc5d`, before futility pruning | 1400 | -1 [-14, +13] | [45, 184, 248, 174, 49] | We think few search rules use the more precise hash table scores. |
 | 2026-12-27 | Search one ply less when there is no hash move, from depth 4. Opponent: `727bc5d` | 800 | +5 [-12, +22] | [21, 103, 143, 109, 24] | Not known. |
 | 2026-12-28 | Null move reduction of 3 + depth / 3, instead of 3 | 800 | +7 [-9, +24] | [19, 93, 161, 106, 21] | Not known. Retry at a longer time control, where the reduction applies at greater depths. |
+| 2026-12-28 | Null move reduction of 3 + depth / 3 + (eval - beta) / 200, with the last term capped at 3, instead of 3 | 800 | 0 [-16, +17] | [22, 104, 151, 97, 26] | Not known. |
+| 2026-12-28 | Late move pruning up to 6 plies from the leaves after 3 + depth² moves, instead of only at 2 plies after 4 moves | 800 | +1 [-16, +17] | [22, 100, 154, 102, 22] | We think futility pruning already skips most of these moves. |
+| 2026-12-28 | Keep the PV flag when a later move is searched again with the full window | 800 | -15 [-32, +2] | [32, 100, 152, 102, 14] | We think the larger tree costs more than the PV search gains. An earlier match scored +12, so the two disagree. |
+| 2026-12-28 | Extend checked nodes only when the remaining depth is 0, instead of always | 800 | -19 [-37, -2] | [34, 111, 141, 93, 21] | Weaker. The engine needs check extensions at every depth. |
+| 2026-12-28 | Raise the first factor in `Time_control.soft_scale` from 0.86 to 1.0, which spends more time on each move | 800 | +9 [-7, +24] | [17, 88, 169, 110, 16] | Not known. A second match at 10+0.1 did not show a gain. See the next group. |
+| 2026-12-28 | One more ply of late move reduction at expected cut nodes | 800 | +14 [-3, +31] | [20, 92, 157, 97, 34] | Not known. A second match on top of #44 did not repeat the gain. See the next group. |
+| 2026-12-28 | ProbCut from depth 5, margin 220 | 800 | +1 [-16, +18] | [26, 96, 155, 95, 28] | Not known. The classical version did not show a gain either. |
+| 2026-12-28 | Razoring to depth 4, margin 300 + 200 × depth² | 756 | -31 [-49, -13] | [35, 107, 144, 74, 18] | Weaker. The SPRT rejected it. We think it misses quiet moves that recover the score, because it also solved one tactics position fewer. |
 | 2026-12-28 | When the static evaluation is above its value two plies earlier, prune earlier with a 170 smaller reverse futility margin. Otherwise, reduce late quiet moves by one more ply | 800 | -17 [-33, 0] | [25, 118, 148, 88, 21] | We think the extra reduction is too large, because the depth 12 tree shrank by 36%. The classical version also scored below 0. Retry the two parts separately. |
 | 2026-12-28 | Search one ply less when there is no hash move, from depth 4 | 800 | +7 [-9, +23] | [22, 87, 163, 109, 19] | Not known. Both matches scored slightly above 0. Retry with more games. |
+
+Each change in this group played a match against `5d8fdb6`, which also searches equal captures
+early (#44). The matches used the November network and one thread at 3+0.03.
+
+| Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
+| --- | --- | ---: | ---: | --- | --- |
+| 2026-12-28 | Null move reduction of 3 + depth / 3, together with one ply less when there is no hash move from depth 4 | 800 | +7 [-9, +23] | [13, 98, 173, 92, 24] | Not known. The depth 11 tree shrank by 35%. Retry at a longer time control. |
+| 2026-12-28 | One more ply of late move reduction at expected cut nodes, second match | 800 | -2 [-17, +14] | [17, 96, 179, 90, 18] | We think the +14 in the first match was luck. |
+| 2026-12-28 | Skip quiet moves that lose more than 90 per ply, instead of 129 | 800 | +4 [-12, +20] | [17, 98, 167, 94, 24] | Not known. |
+| 2026-12-28 | Search quiet checks on one quiescence ply, instead of two | 800 | -10 [-26, +6] | [21, 109, 163, 86, 21] | Not known. |
+| 2026-12-28 | Skip captures that lose more than 25 × depth², instead of 40 × depth² | 800 | -9 [-25, +7] | [24, 97, 168, 97, 14] | Not known. |
+| 2026-12-28 | Raise the first factor in `Time_control.soft_scale` from 0.86 to 1.0, at 10+0.1 | 600 | +1 [-16, +18] | [11, 65, 144, 71, 9] | We think the current clock use is close to right. |
+| 2026-12-28 | Reverse futility margin of 210 per ply, instead of 170 | 1600 | +11 [-1, +22] | [40, 171, 335, 208, 46] | Two matches together. The next row did not confirm the gain. |
+| 2026-12-28 | Reverse futility margin of 210 per ply, at 10+0.1 with the October network | 1964 | +6 [-4, +15] | [35, 214, 446, 258, 29] | Not confirmed. The SPRT was undecided (LLR 0.70) when we stopped it 18 pairs before the cap. We think any gain is about 5 Elo, too small for a match of this size to show. |
+| 2026-12-28 | Reverse futility margin of 250 per ply, instead of 170 | 800 | -7 [-23, +10] | [32, 88, 164, 95, 21] | We think it prunes too little. |
+| 2026-12-28 | Reverse futility margin of 130 per ply up to depth 8, instead of 170 up to depth 6 | 800 | -21 [-37, -5] | [25, 117, 156, 85, 17] | Weaker. We think it cuts positions where the lead is too small. |
 
 Each change below played a match against `v0.1.27`, which has no futility pruning. Unless the row says
 otherwise, the matches used the October network and one thread at 5+0.05.
@@ -160,6 +184,13 @@ after every change.
 
 ## Speed changes that worked
 
+On 2026-12-28 we asked GCC for `-O3` in the network functions on ARM, as we already did on
+x86-64. Before that, the arm64 image used no vector instructions there. On one core of a
+Neoverse N2, five searches with 7.36 million nodes in total took 4.17 s instead of 6.27 s
+(medians of five runs), which is 50% more nodes per second. The searches were identical.
+Hand-written NEON code took 4.01 s, about 4% less. We left it out because it needs separate
+code for ARM.
+
 On 2026-12-16, computing piece counts and slider masks from bitboards, assembling check
 information once per move, and inlining the per-piece evaluation loop reduced
 median search CPU time compared with `simplify-engine` at `e2c9cd5`.
@@ -222,3 +253,7 @@ Repeat the wider conversion test after changing search or these weights.
   search ran for 3 seconds with one thread and the November network.
 - **The bot does not lose because it runs out of time.** In its lost games, it had about
   a quarter of its clock left at the end.
+- **A larger hash table does not reduce the search at the bots' usual node counts.** On
+  2026-12-28 we searched 20 positions to depth 18 with one thread and the December network
+  (median 6.5 million nodes). Compared with the default 24 MB, 256 MB changed the node count
+  by +2% [-4%, +9%] and took 18% longer. We did not test reuse between moves or a match.

@@ -5,6 +5,8 @@
 
 #if defined(__x86_64__) && defined(__GLIBC__) && defined(__GNUC__) && !defined(__clang__)
 #define NNUE_KERNEL __attribute__((target_clones("avx2", "default"), optimize("O3")))
+#elif defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
+#define NNUE_KERNEL __attribute__((optimize("O3")))
 #else
 #define NNUE_KERNEL
 #endif
