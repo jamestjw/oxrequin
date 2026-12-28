@@ -1,56 +1,75 @@
 ---
 name: lichess-blunder-analysis
-description: Analyze OxRequin's Lichess bot games for candidate blunders, compare positions with Stockfish, and investigate likely engine shortcomings. Use whenever asked to fetch or review the bot's recent games, identify mistakes, compare engine evaluations, or continue a previous game-analysis session.
+description: Analyze OxRequin's Lichess bot games for blunders on both bot accounts, replay them on the current release, close the ones that no longer matter, and turn the rest into experiment ideas. Use whenever asked to fetch or review the bots' recent games, look for blunders or mistakes, explain why the bots lose, find engine weaknesses or new experiment ideas from real games, recheck old blunder positions, or continue a previous game analysis.
 ---
 
 # Lichess blunder analysis
 
-Work from the OxRequin repository root. The bot account is `babysharkdoodoodoo`.
+Run every command from the root of an OxRequin worktree. The bots play as `babysharkdoodoodoo` and `RequinIsBack`.
 
-## Persistent local progress
+One script does the fetching, scoring, replaying, and bookkeeping. Your work is to explain the results and suggest experiments. Don't write your own code for a step the script covers. Earlier one-off code reported no games for an account that had 49, and errors like that look like valid results.
 
-Store fetched games, reports, and progress under the git-ignored `analysis/` directory. Never store API tokens there. Read `LICHESS_TOKEN` from the environment. Never print it, copy it into a command transcript, or write it to disk.
+## 1. Run the analysis
 
-Maintain `analysis/state.json` with:
+```sh
+uv run --no-project .claude/skills/lichess-blunder-analysis/scripts/blunders.py analyze
+```
 
-- `last_successful_search_date`: local calendar date through which games were completely fetched and analyzed, formatted `YYYY-MM-DD`
-- `account`: Lichess username
-- `analyzed_game_ids`: game IDs already included in reports
-- `reports`: relative paths to completed reports
-- `hypotheses`: hypotheses investigated, evidence, experiment status, and outcomes
+To see the last search dates, the open positions, and any unfinished run without starting anything, use `status` in place of `analyze`.
 
-Write progress atomically. Advance the date only after fetching and analysis both succeed. Deduplicate by Lichess game ID so retries do not repeat findings.
+Run it in the background. About 100 games take 20 to 30 minutes on four cores. It needs `docker`, `stockfish`, and `LICHESS_TOKEN`. If the token is missing, request it with the private secret prompt, then pass it to the command through the environment. Never ask for it in chat, print it, or write it to disk.
 
-On the first run, analyze games played on the current local date. On later runs, fetch from the last successful search date through today, including both dates. Deduplication makes the repeated boundary safe. Ask for the user's timezone only when the environment does not provide it. Query `UTCDate` and `UTCTime`, or pass explicit `since` and `until` timestamps, to select games from the correct local dates.
+The script does these steps in order:
 
-## Fetch games
+1. Finds the newest `analysis/state.json` in any worktree and copies it here. This file is the tracker of analyzed games and known positions.
+2. Fetches both accounts, starting one day before the last search so that games in progress at that time are not missed. It also fetches the games behind positions that are still open.
+3. Pulls the latest release image, which is the engine the bots run. It checks that the network loads, that every tablebase file is correct, and that both engines probe the tables.
+4. Scores each bot move with Stockfish at depth 14, then rechecks suspects at depth 20.
+5. Replays confirmed mistakes and open positions on the release, with the bots' thread count. It plays each one three times with the clocks from the game and three times with a quarter of the time, because the bots' hardware may be slower than this machine. Stockfish judges each choice, and a position closes only if all six are fine.
+6. Writes `analysis/reports/<run>.md`.
 
-Send a `GET` request to `https://lichess.org/api/games/user/babysharkdoodoodoo` with PGN output and date bounds. The endpoint requires OAuth authentication. A personal access token with no optional scopes is sufficient. If `LICHESS_TOKEN` is absent, request it with the private secret prompt. Never ask the user to paste it in chat. Send the token only in the HTTP `Authorization` header.
+You don't need to wait for a running engine match, because the script uses only the cores that no match has claimed. If every core is taken, it stops with an error.
 
-Save the response under `analysis/games/`. Confirm the HTTP status, date range, and returned game count before proceeding. Keep raw fetched data so analysis can be reproduced.
+If the script stops, read the error and fix the cause. Then run the same command again, and it resumes after the last finished step. Never edit a file under `analysis/runs/` or `analysis/state.json` to get past an error, because the checks exist to keep wrong results out of the tracker. If a check itself is wrong, fix the script and its tests.
 
-## Find candidate blunders
+Three errors need a decision:
 
-Use Stockfish as the reference engine and OxRequin from the current checkout. Confirm both executable paths. Record each engine's version or build identity. When the `5.4.0+ox` switch is available, build OxRequin with `opam exec --switch=5.4.0+ox -- dune build --profile release`. Replay each standard-chess PGN from its initial position. Skip unsupported variants and report them.
+- **No games returned for an account:** open its Lichess page. Pass `--allow-empty <account>` only if it really played no games.
+- **Trackers diverged:** two worktrees each hold results that the other lacks. Show the user which ones before you merge them.
+- **Tracker changed since the run started:** find out what changed it. If another run finished, that's fine. If it was an accident, restore the tracker first. Then delete the run folder and its report, and start again. Save any notes you want to reuse.
 
-Use the bundled `scripts/analyze_pgn.py` to replay games and obtain paired UCI evaluations. Run it through `uv run --no-project --with python-chess python .claude/skills/lichess-blunder-analysis/scripts/analyze_pgn.py analysis/games/<date>.pgn --stockfish "$(command -v stockfish)" --engine _build/default/bin/main.exe --depth 8 --threshold-cp 150` so Python dependencies stay out of the repository and system Python. Save its JSON output under `analysis/reports/`. Analyze the position immediately before and after each bot move with Stockfish at the same recorded search limit. Convert both scores to the bot player's perspective, accounting for side to move and mate scores. A candidate is a drop of at least 150 centipawns by default; accept a user-specified threshold instead. Do not call a candidate a confirmed blunder based on a single shallow evaluation.
+## 2. Explain the results
 
-For every candidate, record game URL and ID, local date, ply and SAN move, pre- and post-move FEN, Stockfish scores and search limit, and the OxRequin score on the same post-move FEN and limit. When useful, also record the engines' pre-move scores. Keep score perspective consistent and state how mate scores are represented. On current `main`, OxRequin converts internal values to UCI centipawns with `score * 100 / pawn_value`; verify the checked-out code and binary before comparing because older revisions may emit raw internal values. Do not apply that conversion twice. Avoid treating differing search depths, score perspectives, or forced mates as comparable centipawn values.
+Read the report. It lists the results, the error rates, and the positions that the release still gets wrong. Replace its two `TODO` lines.
 
-If an engine is unavailable or cannot evaluate a position, report the gap. Do not invent scores or omit the position without noting it.
+**What the mistakes have in common.** Look for patterns across positions, because one position rarely justifies a change. Read the search and evaluation code before you name a cause. Say whether each claim is measured, inferred, or a guess. Check a suspected cause with a small test where you can. For example, search the position deeper to separate a search problem from an evaluation problem.
 
-## Investigate and report
+**Experiment ideas.** For each idea, give the change, the evidence from this report, and the result that would prove it wrong. Before you list one:
 
-Save a dated Markdown report under `analysis/reports/`. Separate observations from hypotheses. For each candidate:
+- Search `EXPERIMENTS.md` and the open pull requests. Drop the idea if someone already tried it, unless you can say what is different now.
+- Ask whether another thread owns that part of the engine.
+- Check how a strong open-source engine, such as Stockfish, handles the same thing.
 
-1. Summarize the position, played move, reference best line, and evaluation swing.
-2. Compare OxRequin and Stockfish on the same position using recorded limits.
-3. Inspect the relevant search and evaluation code before proposing a cause. Distinguish likely evaluation weakness from search horizon, move ordering, pruning, time-control, or tactical oversight.
-4. State a falsifiable hypothesis, supporting and contrary evidence, and one small next experiment. Do not present a causal explanation as proven until an experiment supports it.
-5. Update the persistent hypothesis record with the finding and experiment status.
+It's fine to report no new ideas. Don't change the engine during this analysis unless the user asks.
 
-Summarize games fetched, candidates, skipped/failed analyses, engine settings, and the next step. A run with no candidates is still a successful run and should advance progress after the report is saved.
+## 3. Save the progress
 
-## First-run validation
+```sh
+uv run --no-project .claude/skills/lichess-blunder-analysis/scripts/blunders.py finish
+```
 
-Before considering the workflow established, verify that the date filter selects only the requested local-day games, duplicate IDs are excluded on rerun, scores are from the bot's perspective, and progress advances only after a successful report. Do not modify engine evaluation or search code as part of game triage without a separate request.
+This is the only step that updates the tracker. It refuses to run if a step is incomplete, the report still has a `TODO`, or the tracker changed since the run started. It keeps a copy of the old tracker in the run folder.
+
+Closed positions stay closed. Never replay or report them again.
+
+Then tell the user, in this order: the experiment ideas, the results for each account, how many positions were closed and how many remain open, and anything skipped. Link the report.
+
+## Changing the scripts
+
+The scripts read all JSON through strict types. Keep it that way, and run both checks after every change:
+
+```sh
+cd .claude/skills/lichess-blunder-analysis/scripts
+uv run --no-project --with 'pydantic==2.*' --with 'chess==1.*' --with pytest --with pyright pyright
+uv run --no-project --with 'pydantic==2.*' --with 'chess==1.*' --with pytest pytest -q
+```
