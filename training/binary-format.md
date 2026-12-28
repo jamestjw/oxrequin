@@ -12,12 +12,12 @@ padding or trailer.
 | 0 | 8 ASCII bytes | Format version | See below | `OXNNUE04` |
 | 8 | uint32 | Input features | 768 | 768 |
 | 12 | uint32 | Hidden width per perspective `W` | 128, 256 or 512 | 128 |
-| 16 | uint32 | Accumulator scale `S` | Power of two from 1 to 8192 | 1024 |
+| 16 | uint32 | Accumulator scale `S` | Power of two from 1 to 8192 | 512 |
 | 20 | uint32 | Output weight scale | 4096 | 4096 |
 | 24 | uint32 | Centipawns per network unit | 200 | 200 |
 
-For example, `read_field 16` reads bytes 16–19. In the bundled file these
-are `00 04 00 00` in hexadecimal, so the scale is `4 × 256 = 1024`.
+For example, `read_field 16` reads four bytes at offset 16.
+The December network stores `00 02 00 00` there, so the scale is `2 × 256 = 512`.
 The [Python reader](network.py) uses `struct.Struct("<8s5I")`. The OCaml
 loader uses `read_int32_le` for both header fields and signed output biases;
 all valid header values fit in a signed 32-bit integer.
@@ -67,7 +67,7 @@ The loader requires this exact file size. For each hidden neuron, the absolute
 bias plus the 32 largest absolute input weights must be at most 32,767 so
 the accumulator fits in a signed 16-bit integer.
 
-## Worked example: October network
+## Worked example: December network
 
 With `W = 128` and `B = 27`, each row takes 256 bytes.
 
@@ -82,7 +82,7 @@ With `W = 128` and `B = 27`, each row takes 256 bytes.
 
 The starting position has 32 pieces, so it uses output 26. Its `us` and
 `them` rows start at bytes 210,204 and 210,460. Its bias starts at byte
-210,820 and decodes to 174,100.
+210,820 and decodes to 42,692.
 
 The [scoring path](architecture.md) clips each accumulator to `[0, S]`
 and squares it before multiplying by the output weights. The resulting

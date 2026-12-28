@@ -25,7 +25,7 @@ The image has these files under `/app`:
 | Path | Contents |
 | --- | --- |
 | `engines/requin` | The engine binary. |
-| `networks/oxrequin.nnue` | The [October NNUE network](networks/oxrequin.nnue). |
+| `networks/oxrequin.nnue` | The [December NNUE network](networks/oxrequin.nnue). |
 | `syzygy/` | The [Syzygy tablebases](#use-syzygy-tablebases). |
 | `books/` | The [opening books](#opening-books). |
 
