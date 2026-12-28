@@ -339,72 +339,7 @@ from each position are related. Fixed depth gives a slower evaluation
 more time. Confirm promising changes in a new directory with
 `--preset ltc --holdout --pairs 500` to give both engines equal clocks.
 
-## Earlier experiments worth remembering
+## Earlier experiments
 
-Computing piece counts and slider masks from bitboards, assembling check
-information once per move, and inlining the per-piece evaluation loop reduced
-median search CPU time compared with `simplify-engine` at `e2c9cd5`.
-Six pairs of release runs on one Linux x86-64 core produced these results:
-
-| Suite | Baseline, ms (range) | Optimized, ms (range) |
-| --- | ---: | ---: |
-| Main | 250.9 (249.3 to 253.4) | 210.9 (210.3 to 212.1) |
-| Rule 50 | 181.9 (181.0 to 182.8) | 156.8 (156.0 to 157.2) |
-
-All 38 positions kept the same move, score, depth, and node count.
-The post-change CPU profile still showed piece evaluation, move execution,
-and garbage collection as major costs.
-
-The original Requin experiments reported regressions from stopping the root
-scout loop on the first aspiration fail-high and from depth-one late-move
-pruning. History-aware reductions and continuation history also failed to
-improve the suite. Revisit them only with a specific hypothesis and a fresh
-baseline.
-
-### Speed changes that showed no gain
-
-These changes kept the search identical on eight positions at depth 12. The
-table gives the change in instructions per node, which repeats exactly between
-runs. We measured them on 2026-12-26 with an interim NNUE network and with the
-classical evaluation.
-
-| Change | NNUE | Classical |
-| --- | ---: | ---: |
-| Pick the best remaining move on demand instead of sorting the list | +1.0% | +0.9% |
-| Run static exchange evaluation only when a capture's turn comes | +0.8% | +1.0% |
-| Store the board as eight words instead of a string | +0.7% | +0.3% |
-| Sort moves as integers that hold the score and the move | +0.2% | +0.1% |
-| Reuse the position when a move is searched again | +0.2% | +0.1% |
-| Skip slider lookups when no slider shares a line with the square | +0.1% | +0.1% |
-| Read late move reductions from a table | -0.4% | -0.3% |
-| Unbox the keys in the position state | -0.4% | -0.3% |
-| Update each bitboard once per piece instead of once per square | -0.4% | -0.3% |
-
-The last three save a little, but not enough to justify the extra code.
-
-Different minor heap sizes and compiler settings for inlining did not help
-either. Small edits can change what the compiler inlines, so count instructions
-after every change.
-
-### Search changes that showed no gain
-
-Each change below played the build that already reduces late quiet moves at the
-root and at PV nodes. The matches ran on 2026-12-26 with one thread, at
-3 seconds plus 30 ms per move. We stopped them by hand before the SPRT reached
-a decision, so the results do not prove a loss. Retry these changes once the
-NNUE network is final, because their margins depend on the evaluation.
-
-| Change | Games | Elo (95%) | Ptnml(0-2) |
-| --- | ---: | ---: | --- |
-| Quiescence probes and stores the transposition table | 922 | +7 [-8, +23] | [29, 100, 189, 108, 35] |
-| The same, with an interim NNUE network in both engines | 1196 | +1 [-13, +15] | [38, 151, 207, 173, 29] |
-| Razoring to depth 3, margin 500 + 300 × depth² | 304 | +2 [-28, +33] | [12, 40, 48, 38, 14] |
-| ProbCut from depth 5, margin 230 | 1282 | -1 [-15, +14] | [55, 146, 230, 166, 44] |
-| Two more plies of reduction at expected cut nodes | 1138 | -2 [-17, +13] | [45, 145, 201, 128, 50] |
-| Quiescence skips captures that stay 340 below alpha | 660 | -3 [-22, +17] | [27, 74, 127, 81, 21] |
-| Singular extensions from depth 8, margin 4 × depth | 1032 | -4 [-19, +12] | [39, 129, 187, 126, 35] |
-| Reduce captures that lose material | 1034 | -13 [-29, +3] | [42, 140, 186, 113, 36] |
-| Prune earlier when the evaluation is improving, reduce more when it is not | 152 | -25 [-68, +17] | [10, 16, 30, 15, 5] |
-
-In the cut-node match, 14 games ended in a loss on time when the machine ran out
-of memory.
+Before you start an experiment, search the [experiment log](EXPERIMENTS.md) for the
+idea. The log lists what we tried and how it went.
