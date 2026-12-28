@@ -1,8 +1,12 @@
 # OxRequin NNUE training and strength tests
 
-Start with the [architecture diagrams](architecture.md) and [EvalFile instructions](../UCI.md#evaluation). The Docker image loads the [December network](../networks/oxrequin.nnue) by default. It uses 27 outputs precomputed from eight trained heads. [December beat November](december.md) at 5+0.05 and 30+0.3. November had beaten [October](interpolation.md) at both time controls.
+The Docker image loads the [December network](../networks/oxrequin.nnue) by default.
+For a local build, [set `EvalFile`](../UCI.md#evaluation).
+The [architecture diagrams](architecture.md) show how the engine selects one of 27 outputs based on the number of pieces.
 
-The match reports identify the exact engine revisions and weights tested. Search has since changed on `main`, so the reported Elo estimates apply only to those builds.
+In [matches on `v0.1.27`](december.md#match-results), December beat November at both time controls.
+November also beat [October](interpolation.md) at both time controls.
+The Elo estimates apply to the search code in `v0.1.27`.
 
 ## Pilot
 

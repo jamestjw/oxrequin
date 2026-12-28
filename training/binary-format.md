@@ -16,8 +16,8 @@ padding or trailer.
 | 20 | uint32 | Output weight scale | 4096 | 4096 |
 | 24 | uint32 | Centipawns per network unit | 200 | 200 |
 
-For example, `read_field 16` reads bytes 16–19. In the bundled file these
-are `00 02 00 00` in hexadecimal, so the scale is `2 × 256 = 512`.
+For example, `read_field 16` reads four bytes at offset 16.
+The December network stores `00 02 00 00` there, so the scale is `2 × 256 = 512`.
 The [Python reader](network.py) uses `struct.Struct("<8s5I")`. The OCaml
 loader uses `read_int32_le` for both header fields and signed output biases;
 all valid header values fit in a signed 32-bit integer.

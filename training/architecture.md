@@ -63,7 +63,10 @@ The example shows `e2e4`. The pair in each box gives the White and Black views o
 
 September's eight piece-count ranges are **2–9, 10–12, 13–16, 17–19, 20–22, 23–26, 27–29 and 30–32**. October indexes its [precomputed table](interpolation.md) with `max(0, pieces - 6)`. For example, a capture from eleven to ten pieces leaves September in the same range and changes October's output. Neither model needs to rebuild its hidden sums. Positions below six pieces share the first output; training began at six.
 
-The network header supplies the hidden scale `F` (512 for December, 1024 for October and November). Let `a(x) = clamp(x, 0, F)²`. The engine computes the following with wide integer arithmetic:
+The [network header](binary-format.md#header) gives the accumulator scale `F`.
+December uses 512. October and November use 1024.
+For each sum `x`, the engine computes `a(x) = clamp(x, 0, F)²`.
+The engine uses wide integers to compute the score:
 
 ```text
 raw = F × output_bias + dot(a(us), weights_us) + dot(a(them), weights_them)
