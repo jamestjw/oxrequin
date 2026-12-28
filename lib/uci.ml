@@ -4,6 +4,7 @@ module T = Types.Types
 module S = Search
 module TT = Transposition_table
 module Atomic = Stdlib.Atomic
+module Semaphore = Stdlib.Semaphore.Binary
 
 let max_threads =
   Int.min Stdlib.Domain.max_domain_count (Stdlib.Domain.recommended_domain_count ())
@@ -11,12 +12,13 @@ let max_threads =
 
 type running =
   { cancel : bool Atomic.t
+  ; endless : bool
+  ; bestmove_gate : Semaphore.t
   ; thread : Thread.t
   }
 
 type t =
   { pos : P.t
-  ; max_depth : int
   ; move_overhead : int
   ; hash_megabytes : int
   ; tt : TT.t
@@ -27,7 +29,6 @@ type t =
 
 let initial_state =
   { pos = P.from_start_pos
-  ; max_depth = 5
   ; move_overhead = 30
   ; hash_megabytes = TT.default_megabytes
   ; tt = TT.mk ()
@@ -126,7 +127,13 @@ let format_info
     (String.concat ~sep:" " (List.map pv ~f:T.show_move))
 ;;
 
-let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; network; pool; _ } args =
+type limits =
+  { budget : Time_control.budget option
+  ; max_depth : int
+  ; endless : bool
+  }
+
+let limits { pos; move_overhead; _ } args =
   let { clock; depth } = parse_go args in
   let budget =
     Time_control.budget
@@ -134,12 +141,19 @@ let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; network; pool; 
       ~white_to_move:(P.is_white_to_move pos)
       ~move_overhead_ms:move_overhead
   in
-  let max_depth =
-    match depth, budget with
-    | Some depth, _ -> depth
-    | None, Some _ -> T.max_ply
-    | None, None -> max_depth
-  in
+  { budget
+  ; max_depth = Option.value depth ~default:T.max_ply
+  ; endless = Option.is_none depth && Option.is_none budget
+  }
+;;
+
+let handle_go
+      ~send
+      ~cancel
+      ~bestmove_gate
+      { pos; tt; network; pool; _ }
+      { budget; max_depth; _ }
+  =
   let last_move = ref None in
   let on_info (info : S.info) =
     last_move := List.hd info.pv;
@@ -155,6 +169,9 @@ let handle_go ~send ~cancel { pos; max_depth; move_overhead; tt; network; pool; 
        | None ->
          List.hd (Movegen.MoveGen.generate_legal pos) |> Option.value ~default:T.none_move)
   in
+  (* UCI forbids a move from an endless search before [stop], even after the last
+     depth. *)
+  Semaphore.acquire bestmove_gate;
   send ("bestmove " ^ format_move best_move)
 ;;
 
@@ -236,8 +253,9 @@ let handle_setoption ~send ~line state args =
 let finish ?(stop = false) state =
   match state.running with
   | None -> state
-  | Some { cancel; thread } ->
-    if stop then Atomic.set cancel true;
+  | Some { cancel; endless; bestmove_gate; thread } ->
+    if stop || endless then Atomic.set cancel true;
+    Semaphore.release bestmove_gate;
     Thread.join thread;
     { state with running = None }
 ;;
@@ -287,9 +305,12 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
   | "setoption" :: args -> Some (handle_setoption ~send ~line (finish state) args)
   | "go" :: args ->
     let state = finish state in
+    let limits = limits state args in
+    let endless = limits.endless in
     let cancel = Atomic.make false in
-    let thread = Thread.create (handle_go ~send ~cancel state) args in
-    Some { state with running = Some { cancel; thread } }
+    let bestmove_gate = Semaphore.make (not endless) in
+    let thread = Thread.create (handle_go ~send ~cancel ~bestmove_gate state) limits in
+    Some { state with running = Some { cancel; endless; bestmove_gate; thread } }
   | "quit" :: _ ->
     Search_pool.close (finish state).pool;
     None

@@ -85,6 +85,57 @@ let%test_unit "UCI changes the pool size between searches and keeps it across ga
     [ "bestmove h1g2"; "bestmove 0000" ]
 ;;
 
+let with_session f =
+  let replies = ref [] in
+  let send line = replies := line :: !replies in
+  let command state line = Uci.dispatch ~send state line |> Option.value_exn in
+  let moves () = List.count !replies ~f:(String.is_prefix ~prefix:"bestmove") in
+  f ~replies ~send ~command ~moves
+;;
+
+let%test_unit "an endless search goes past depth 5 and moves only after stop" =
+  with_session (fun ~replies ~send:_ ~command ~moves ->
+    List.iter
+      [ "go infinite"; "go"; "go nodes 1000"; "go depth 0"; "go wtime abc" ]
+      ~f:(fun go ->
+        let state = command (command Uci.initial_state "ucinewgame") go in
+        let deadline = Unix.gettimeofday () +. 60. in
+        while not (List.exists !replies ~f:(String.is_prefix ~prefix:"info depth 7 ")) do
+          assert (Float.(Unix.gettimeofday () < deadline));
+          Thread.delay 0.001
+        done;
+        [%test_eq: int] (moves ()) 0;
+        ignore (command state "stop" : Uci.t);
+        [%test_eq: int] (moves ()) 1;
+        replies := []))
+;;
+
+let%test_unit "an endless search with nothing left to search waits for stop" =
+  with_session (fun ~replies ~send:_ ~command ~moves ->
+    List.iter
+      [ "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", "bestmove 0000"
+      ; "7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "bestmove g6g7"
+      ]
+      ~f:(fun (fen, best) ->
+        let state = command Uci.initial_state ("position fen " ^ fen) in
+        let state = command state "go infinite" in
+        Thread.delay 0.1;
+        [%test_eq: int] (moves ()) 0;
+        ignore (command state "stop" : Uci.t);
+        [%test_eq: string] (List.hd_exn !replies) best;
+        replies := []))
+;;
+
+let%test_unit "a command that waits for the search ends an endless one" =
+  List.iter
+    [ "position startpos"; "ucinewgame"; "setoption name Hash value 8"; "quit" ]
+    ~f:(fun line ->
+      with_session (fun ~replies:_ ~send ~command ~moves ->
+        let state = command Uci.initial_state "go infinite" in
+        ignore (Uci.dispatch ~send state line : Uci.t option);
+        [%test_eq: int] (moves ()) 1))
+;;
+
 let%test_unit "Hash sets the table size and keeps it across games" =
   let module TT = Transposition_table in
   let command state line = Uci.handle_line ~send:ignore state line |> Option.value_exn in
