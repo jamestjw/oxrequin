@@ -27,7 +27,8 @@ RUN curl -fsSL --retry 3 "https://codeload.github.com/jdart1/Fathom/tar.gz/${FAT
 
 COPY --chown=opam:opam . .
 
-RUN OXREQUIN_FATHOM=1 C_INCLUDE_PATH=/tmp/fathom/src LIBRARY_PATH=/tmp/fathom \
+ARG VERSION=
+RUN OXREQUIN_VERSION="$VERSION" OXREQUIN_FATHOM=1 C_INCLUDE_PATH=/tmp/fathom/src LIBRARY_PATH=/tmp/fathom \
     opam exec --switch=5.4.0+ox -- dune build @install --profile=release
 
 FROM debian:bookworm-slim

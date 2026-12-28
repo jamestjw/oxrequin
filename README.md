@@ -171,3 +171,6 @@ GitHub Actions builds the Docker image for amd64 and arm64, and then publishes
 it as `1.2.3` and `latest`. The workflow fails without publishing if the tag
 doesn't have the form `v1.2.3`, isn't greater than the other tags, or already
 has an image.
+
+A released engine reports its version in the UCI name, such as
+`id name requin v1.2.3`. Other builds report `id name requin`.

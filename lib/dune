@@ -26,6 +26,13 @@
     "case \"$1\" in 0) echo '()';; 1) echo '(-lfathom)';; *) echo 'OXREQUIN_FATHOM must be 0 or 1' >&2; exit 1;; esac"
     sh %{env:OXREQUIN_FATHOM=0}))))
 
+(rule
+ (target version.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (echo "let release = \"%{env:OXREQUIN_VERSION=}\"\n"))))
+
 (env
  (release
   (ocamlopt_flags

@@ -242,6 +242,12 @@ let finish ?(stop = false) state =
     { state with running = None }
 ;;
 
+let name ~release =
+  match release with
+  | "" -> "requin"
+  | release -> "requin " ^ release
+;;
+
 let dispatch ?(default_eval_file = "<empty>") ~send state line =
   match Utils.words line with
   | "isready" :: _ ->
@@ -249,9 +255,10 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
     Some state
   | "stop" :: _ -> Some (finish ~stop:true state)
   | "uci" :: _ ->
+    let name = name ~release:Version.release in
     (match state.network with
-     | None -> send "id name requin"
-     | Some network -> send ("id name requin NNUE " ^ Nnue.fingerprint network));
+     | None -> send ("id name " ^ name)
+     | Some network -> send ("id name " ^ name ^ " NNUE " ^ Nnue.fingerprint network));
     send "id author James Tan";
     send "option name Move Overhead type spin default 30 min 0 max 5000";
     send
