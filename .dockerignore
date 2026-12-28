@@ -3,5 +3,3 @@ _opam
 .git
 analysis
 data
-deploy/.env
-deploy/config/config.yml

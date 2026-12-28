@@ -30,16 +30,7 @@ COPY --chown=opam:opam . .
 RUN OXREQUIN_FATHOM=1 C_INCLUDE_PATH=/tmp/fathom/src LIBRARY_PATH=/tmp/fathom \
     opam exec --switch=5.4.0+ox -- dune build @install --profile=release
 
-FROM golang:1.25-bookworm AS bot-builder
-
-ARG GOLICHESS_REF=1e39eeb66b4c72762aa4830278f8ae8c57783277
-RUN CGO_ENABLED=0 go install "github.com/jamestjw/golichess@${GOLICHESS_REF}"
-
 FROM debian:bookworm-slim
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
@@ -48,14 +39,9 @@ ENV OXREQUIN_SYZYGY_PATH=/app/syzygy
 COPY --from=ocaml-builder /tmp/fathom/LICENSE /usr/share/doc/fathom/LICENSE
 RUN mkdir -p /app/engines
 COPY --from=ocaml-builder /work/_build/default/bin/main.exe /app/engines/requin
-COPY --from=bot-builder /go/bin/golichess /usr/local/bin/golichess
 COPY books /app/books
 COPY networks/oxrequin.nnue /app/networks/oxrequin.nnue
 ENV OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue
 RUN echo "94f515a5f3afe8667322838e525b76772c8e170208a62e853db90a3a1036a8ac  $OXREQUIN_EVAL_FILE" | sha256sum -c -
 
-ARG RELEASE=dev
-ARG BUILD_DATE=unknown
-ENV BOT_RELEASE="OxRequin ${RELEASE} (built ${BUILD_DATE})"
-
-CMD ["golichess", "-config", "/config/config.yml"]
+CMD ["/app/engines/requin"]
