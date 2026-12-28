@@ -157,3 +157,17 @@ opam exec -- python3 bin/experiment.py start analysis/experiments/smoke \
 
 The match excludes uncommitted changes. See [Fastchess matches](SEARCH_PERF.md#fastchess-matches)
 for longer runs, holdout positions, and how to resume a match.
+
+## Release a new version
+
+Push a version tag that is greater than every earlier one:
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+GitHub Actions builds the Docker image for amd64 and arm64, and then publishes
+it as `1.2.3` and `latest`. The workflow fails without publishing if the tag
+doesn't have the form `v1.2.3`, isn't greater than the other tags, or already
+has an image.
