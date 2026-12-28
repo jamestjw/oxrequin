@@ -72,6 +72,7 @@ jobs:
         uses: docker/build-push-action@v4
         with:
           context: .
+          build-args: VERSION=${{ github.ref_name }}
           platforms: ${{ matrix.platform }}
           push: true
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }}-${{ matrix.architecture }}
