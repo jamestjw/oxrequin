@@ -19,7 +19,9 @@ They cover the search, the evaluation, the networks, and time control.
 3. When the experiment ends, add the result to `EXPERIMENTS.md`. Include experiments
    that failed, were inconclusive, or stopped early.
 4. If you open a pull request for the change, put the log entry in the same pull request.
-   If you drop the change, propose the log entry in a pull request of its own.
+   Only open one for a change that gave a positive result. Never open a pull request
+   that only holds failed experiments. Keep those log entries in your worktree and add
+   them to the next pull request for a change that worked.
 
 An experiment is finished when its result is in the log. Notes under `analysis/` do not
 count, because Git ignores that folder.
