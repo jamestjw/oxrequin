@@ -53,6 +53,14 @@ The Docker image switched directly from October to December.
 | 2026-12-27 | November vs October on `v0.1.27` | 30+0.3 | 734 | +74 [+56, +92] | [6, 52, 139, 123, 47] | None |
 | 2026-12-28 | December `7fdd6a4285b5` vs November on `v0.1.27` | 5+0.05 | 1354 | +45 [+30, +60] | [46, 120, 224, 188, 99] | #45 |
 | 2026-12-28 | December vs November on `v0.1.27`, fresh openings | 30+0.3 | 914 | +55 [+40, +71] | [9, 71, 181, 159, 37] | #45 |
+| 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
+
+The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
+December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
+and sent the same commands as golichess. Each engine had its own core. The engine predicted 65% of
+its opponent's replies and never lost on time. Expect a smaller gain on Lichess: with a one-second
+search, the engine predicted 54% [49%, 59%] of 400 replies from real bot games, and opponents there
+may ponder too.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).
@@ -286,6 +294,12 @@ Repeat the wider conversion test after changing search or these weights.
   2026-12-28 we searched 20 positions to depth 18 with one thread and the December network
   (median 6.5 million nodes). Compared with the default 24 MB, 256 MB changed the node count
   by +2% [-4%, +9%] and took 18% longer. We did not test reuse between moves or a match.
+- **Protecting deep hash table entries does not clearly shrink the search.** On 2026-12-29 we kept an
+  entry when a search at least 4 plies shallower reached the same position, unless the new score was
+  exact, and advanced the age once per search instead of once per depth. Stockfish does both. On
+  `c82b9c9` with one thread and the 24 MB default, the node count changed by -3.5% [-9.7%, +3.1%] on
+  100 positions at depth 15. The age change alone changed it by +0.1% [-0.2%, +0.4%]. We did not play
+  a match or test several threads. Retry with several threads or long searches.
 - **Three threads suit a four-core ARM machine that also runs other programs.** On 2026-12-28 we
   searched 12 positions to depth 15 with `v0.1.31` on a Neoverse N2 with four cores. The table gives
   the median time of three runs. Runs with several threads vary by up to 30%. The bots moved from
