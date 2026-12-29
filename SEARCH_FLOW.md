@@ -122,3 +122,7 @@ applies the [soft time limit](UCI.md#search-limits). During deeper searches,
 [`Stop.tick`](lib/search.ml) checks cancellation and the hard deadline
 every 2,048 ticks. An interruption returns `best_so_far` from the last
 completed depth, even if it happens during a retry.
+
+After `go ponder`, both time limits wait for `ponderhit`. If the soft limit passes
+first, the main worker moves its deadline into the past, so the next check after
+`ponderhit` stops the search.

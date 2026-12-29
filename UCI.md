@@ -75,7 +75,7 @@ step-by-step example of iterative deepening.
 
 An `infinite` search also stops when the engine reads a command that waits for
 the search, such as `position` or `quit`, and at the end of the input. The
-engine ignores `nodes`, `mate`, `ponder` and `searchmoves`, so `go nodes 1000`
+engine ignores `nodes`, `mate` and `searchmoves`, so `go nodes 1000`
 also searches until `stop`.
 
 `setoption name Move Overhead value N` reserves time for network and GUI
@@ -102,6 +102,25 @@ after each depth from depth 5:
 - It stops sooner when the best move stays the same from depth to depth, or
   when that move took most of the search effort.
 - It searches longer when the score falls.
+
+### Pondering
+
+The engine can think during the opponent's turn. `bestmove e2e4 ponder e7e5`
+names the reply that the engine expects. It omits `ponder` when it has none.
+
+1. The GUI plays `e2e4`, sends the position after `e7e5`, then sends
+   `go ponder` with the usual clock arguments.
+2. If the opponent plays `e7e5`, the GUI sends `ponderhit`. The search
+   continues as a normal one.
+3. If the opponent plays another move, the GUI sends `stop`, ignores the
+   `bestmove`, and starts a new search.
+
+The engine sends no `bestmove` before `ponderhit` or `stop`. The time limits
+count from `go ponder`, so the engine can move at once after `ponderhit` if it
+has already used its budget. The time saved stays on the clock for later moves.
+
+The `Ponder` option tells the GUI that the engine supports pondering. Its value
+does not change the search.
 
 ## Hash table
 
