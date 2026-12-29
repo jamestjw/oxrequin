@@ -12,7 +12,7 @@ let%test_unit "format_uci_score leaves mate scores unscaled" =
 ;;
 
 let%test_unit "parse_go reads lichess-bot clock fields" =
-  let { Uci.clock; depth } =
+  let { Uci.clock; depth; ponder } =
     Uci.parse_go
       [ "wtime"
       ; "60000"
@@ -32,11 +32,12 @@ let%test_unit "parse_go reads lichess-bot clock fields" =
   [%test_eq: int] clock.binc 1000;
   [%test_eq: int option] clock.movestogo (Some 20);
   [%test_eq: int option] clock.movetime None;
-  [%test_eq: int option] depth None
+  [%test_eq: int option] depth None;
+  assert (not ponder)
 ;;
 
 let%test_unit "parse_go skips unknown tokens and defaults bad values" =
-  let { Uci.clock; depth } =
+  let { Uci.clock; depth; ponder } =
     Uci.parse_go
       [ "ponder"; "depth"; "4"; "wtime"; "abc"; "winc"; "x"; "movetime"; "250" ]
   in
@@ -46,6 +47,8 @@ let%test_unit "parse_go skips unknown tokens and defaults bad values" =
   [%test_eq: int] clock.binc 0;
   [%test_eq: int option] clock.movetime (Some 250);
   [%test_eq: int option] depth (Some 4);
+  assert ponder;
+  assert (Uci.parse_go [ "wtime"; "100"; "ponder" ]).ponder;
   [%test_eq: int option] (Uci.parse_go [ "wtime" ]).clock.wtime None
 ;;
 
@@ -134,6 +137,82 @@ let%test_unit "a command that waits for the search ends an endless one" =
         let state = command Uci.initial_state "go infinite" in
         ignore (Uci.dispatch ~send state line : Uci.t option);
         [%test_eq: int] (moves ()) 1))
+;;
+
+let mate_in_one = "position fen 7k/8/5KQ1/8/8/8/8/8 w - - 0 1"
+
+let%test_unit "a pondering search ignores its limits until ponderhit" =
+  with_session (fun ~replies:_ ~send:_ ~command ~moves ->
+    List.iter
+      [ "position startpos", "go ponder movetime 40"
+      ; "position startpos", "go ponder wtime 200 btime 200"
+      ; "position startpos", "go ponder depth 2"
+      ; mate_in_one, "go ponder wtime 60000 btime 60000"
+      ]
+      ~f:(fun (position, go) ->
+        let before = moves () in
+        let state = command (command Uci.initial_state position) go in
+        Thread.delay 0.3;
+        [%test_eq: int] (moves ()) before;
+        let state = command state "ponderhit" in
+        let hit = Unix.gettimeofday () in
+        while moves () = before do
+          assert (Float.(Unix.gettimeofday () -. hit < 10.));
+          Thread.delay 0.001
+        done;
+        let state = command (command state "ponderhit") "stop" in
+        [%test_eq: int] (moves ()) (before + 1);
+        ignore (command state "ponderhit" : Uci.t)))
+;;
+
+let%test_unit "ponderhit keeps the rest of the time budget" =
+  with_session (fun ~replies:_ ~send:_ ~command ~moves ->
+    let state = command Uci.initial_state "go ponder movetime 800" in
+    let state = command state "ponderhit" in
+    Thread.delay 0.1;
+    [%test_eq: int] (moves ()) 0;
+    ignore (command state "position startpos" : Uci.t);
+    [%test_eq: int] (moves ()) 1)
+;;
+
+let%test_unit "ponderhit without limits keeps searching until stop" =
+  with_session (fun ~replies:_ ~send:_ ~command ~moves ->
+    let state = command Uci.initial_state "go ponder" in
+    let state = command state "ponderhit" in
+    Thread.delay 0.1;
+    [%test_eq: int] (moves ()) 0;
+    ignore (command state "stop" : Uci.t);
+    [%test_eq: int] (moves ()) 1)
+;;
+
+let%test_unit "a wrong guess ends the pondering search with one move" =
+  List.iter
+    [ "stop"; "position startpos"; "ucinewgame"; "go depth 1"; "quit" ]
+    ~f:(fun line ->
+      with_session (fun ~replies:_ ~send ~command ~moves ->
+        let state = command Uci.initial_state "setoption name Threads value 2" in
+        let state = command state "go ponder wtime 600000 btime 600000" in
+        match Uci.dispatch ~send state line with
+        | None -> [%test_eq: int] (moves ()) 1
+        | Some state ->
+          let expected = if String.is_prefix line ~prefix:"go" then 2 else 1 in
+          ignore (Uci.dispatch ~send state "quit" : Uci.t option);
+          [%test_eq: int] (moves ()) expected))
+;;
+
+let%test_unit "bestmove names a legal expected reply" =
+  with_session (fun ~replies ~send ~command ~moves:_ ->
+    let reply go position =
+      let state = Uci.handle_line ~send (command Uci.initial_state position) go in
+      ignore (state : Uci.t option);
+      Utils.words (List.hd_exn !replies)
+    in
+    (match reply "go depth 6" "position startpos" with
+     | [ "bestmove"; move; "ponder"; answer ] ->
+       assert (
+         Result.is_ok (Uci.parse_position [ "startpos"; "moves"; move; answer ]))
+     | words -> failwith ("no expected reply: " ^ String.concat ~sep:" " words));
+    [%test_eq: string list] (reply "go depth 6" mate_in_one) [ "bestmove"; "g6g7" ])
 ;;
 
 let%test_unit "Hash sets the table size and keeps it across games" =

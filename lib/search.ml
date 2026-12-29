@@ -90,14 +90,20 @@ module Stop = struct
   exception Out_of_time
 
   type t =
-    { deadline : float
+    { mutable deadline : float
     ; cancel : bool Atomic.t
+    ; pondering : bool Atomic.t
     ; publish : unit -> unit
     ; mutable ticks : int
     }
 
   let unlimited () =
-    { deadline = Float.infinity; cancel = Atomic.make false; publish = ignore; ticks = 0 }
+    { deadline = Float.infinity
+    ; cancel = Atomic.make false
+    ; pondering = Atomic.make false
+    ; publish = ignore
+    ; ticks = 0
+    }
   ;;
 
   let tick t =
@@ -105,7 +111,9 @@ module Stop = struct
     if t.ticks land 2047 = 0
     then (
       t.publish ();
-      if Atomic.get t.cancel || Float.(Unix.gettimeofday () >= t.deadline)
+      if
+        Atomic.get t.cancel
+        || ((not (Atomic.get t.pondering)) && Float.(Unix.gettimeofday () >= t.deadline))
       then raise Out_of_time)
   ;;
 end
@@ -744,6 +752,7 @@ type search =
   ; soft_s : float
   ; deadline : float
   ; cancel : bool Atomic.t
+  ; pondering : bool Atomic.t
   ; helper_progress : counts Atomic.t array
   }
 
@@ -935,11 +944,10 @@ let soft_limit_reached worker ~factor =
     Float.(2. *. (Unix.gettimeofday () -. start) >= factor *. soft_s)
 ;;
 
-let should_stop worker ~depth ~score ~soft_factor =
+let should_stop worker ~depth ~score =
   depth >= worker.search.max_depth
   || score_is_resolved_mate score depth
   || Atomic.get worker.search.cancel
-  || soft_limit_reached worker ~factor:soft_factor
 ;;
 
 let order_root_moves move_scores =
@@ -964,6 +972,7 @@ let run_worker search role =
   let stop =
     { Stop.deadline = search.deadline
     ; cancel = search.cancel
+    ; pondering = search.pondering
     ; publish = (fun () -> publish_progress worker)
     ; ticks = 0
     }
@@ -982,14 +991,19 @@ let run_worker search role =
     let soft_factor =
       soft_limit_factor search ~depth ~stability ~previous_scores result
     in
-    if should_stop worker ~depth ~score:result.best_score ~soft_factor
+    let pondering = Atomic.get search.pondering in
+    let out_of_time = soft_limit_reached worker ~factor:soft_factor in
+    if
+      should_stop worker ~depth ~score:result.best_score
+      || (out_of_time && not pondering)
     then result.best_move
-    else
+    else (
+      if out_of_time then stop.deadline <- Float.neg_infinity;
       iterative_deepening
         ~depth:(depth + 1)
         ~stability
         ~previous_scores:(result.best_score :: previous_scores)
-        (order_root_moves result.move_scores)
+        (order_root_moves result.move_scores))
   in
   match
     iterative_deepening ~depth:1 ~stability:0 ~previous_scores:[] search.root_moves
@@ -1002,6 +1016,7 @@ let get_best_move
       ?network
       ?(pool = Search_pool.single)
       ?(cancel = Atomic.make false)
+      ?(pondering = Atomic.make false)
       ?(on_info : info -> unit = ignore)
       ?(budget : Time_control.budget option)
       ?(tt = TT.mk ())
@@ -1037,6 +1052,7 @@ let get_best_move
       ; soft_s
       ; deadline
       ; cancel
+      ; pondering
       ; helper_progress
       }
     in

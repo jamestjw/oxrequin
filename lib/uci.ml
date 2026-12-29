@@ -12,6 +12,7 @@ let max_threads =
 
 type running =
   { cancel : bool Atomic.t
+  ; pondering : bool Atomic.t
   ; endless : bool
   ; bestmove_gate : Semaphore.t
   ; thread : Thread.t
@@ -85,9 +86,11 @@ let format_uci_score score =
 type go_args =
   { clock : Time_control.clock
   ; depth : int option
+  ; ponder : bool
   }
 
 let parse_go args =
+  let ponder = List.mem args "ponder" ~equal:String.equal in
   let rec scan (clock : Time_control.clock) depth = function
     | key :: (value :: rest as tail) ->
       let n = Int.of_string_opt value in
@@ -102,7 +105,7 @@ let parse_go args =
        | "depth" ->
          scan clock (Option.filter n ~f:(fun n -> n > 0 && n <= T.max_ply)) rest
        | _ -> scan clock depth tail)
-    | [] | [ _ ] -> { clock; depth }
+    | [] | [ _ ] -> { clock; depth; ponder }
   in
   scan
     { wtime = None; btime = None; winc = 0; binc = 0; movestogo = None; movetime = None }
@@ -131,10 +134,11 @@ type limits =
   { budget : Time_control.budget option
   ; max_depth : int
   ; endless : bool
+  ; ponder : bool
   }
 
 let limits { pos; move_overhead; _ } args =
-  let { clock; depth } = parse_go args in
+  let { clock; depth; ponder } = parse_go args in
   let budget =
     Time_control.budget
       clock
@@ -144,35 +148,54 @@ let limits { pos; move_overhead; _ } args =
   { budget
   ; max_depth = Option.value depth ~default:T.max_ply
   ; endless = Option.is_none depth && Option.is_none budget
+  ; ponder
   }
 ;;
 
 let handle_go
       ~send
       ~cancel
+      ~pondering
       ~bestmove_gate
       { pos; tt; network; pool; _ }
       { budget; max_depth; _ }
   =
-  let last_move = ref None in
+  let last_pv = ref [] in
   let on_info (info : S.info) =
-    last_move := List.hd info.pv;
+    last_pv := info.pv;
     send (format_info info)
   in
   let best_move =
-    match S.get_best_move ?network ~tt ~pool ~cancel ~on_info ?budget pos max_depth with
+    match
+      S.get_best_move
+        ?network
+        ~tt
+        ~pool
+        ~cancel
+        ~pondering
+        ~on_info
+        ?budget
+        pos
+        max_depth
+    with
     | move -> move
     | exception exn ->
       send ("info string Search failed: " ^ Exn.to_string exn);
-      (match !last_move with
-       | Some move -> move
-       | None ->
+      (match !last_pv with
+       | move :: _ -> move
+       | [] ->
          List.hd (Movegen.MoveGen.generate_legal pos) |> Option.value ~default:T.none_move)
   in
-  (* UCI forbids a move from an endless search before [stop], even after the last
-     depth. *)
+  let ponder =
+    match !last_pv with
+    | move :: reply :: _ when T.equal_move move best_move ->
+      " ponder " ^ format_move reply
+    | _ -> ""
+  in
+  (* UCI forbids a move from an endless search before [stop], or from a pondering
+     one before [ponderhit] or [stop], even after the last depth. *)
   Semaphore.acquire bestmove_gate;
-  send ("bestmove " ^ format_move best_move)
+  send ("bestmove " ^ format_move best_move ^ ponder)
 ;;
 
 let handle_setoption ~send ~line state args =
@@ -253,11 +276,16 @@ let handle_setoption ~send ~line state args =
 let finish ?(stop = false) state =
   match state.running with
   | None -> state
-  | Some { cancel; endless; bestmove_gate; thread } ->
-    if stop || endless then Atomic.set cancel true;
+  | Some { cancel; pondering; endless; bestmove_gate; thread } ->
+    if stop || endless || Atomic.get pondering then Atomic.set cancel true;
     Semaphore.release bestmove_gate;
     Thread.join thread;
     { state with running = None }
+;;
+
+let ponderhit state =
+  Option.iter state.running ~f:(fun { pondering; endless; bestmove_gate; _ } ->
+    if Atomic.exchange pondering false && not endless then Semaphore.release bestmove_gate)
 ;;
 
 let name ~release =
@@ -272,6 +300,9 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
     send "readyok";
     Some state
   | "stop" :: _ -> Some (finish ~stop:true state)
+  | "ponderhit" :: _ ->
+    ponderhit state;
+    Some state
   | "uci" :: _ ->
     let name = name ~release:Version.release in
     (match state.network with
@@ -286,6 +317,7 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
          "option name Hash type spin default %d min 1 max %d"
          TT.default_megabytes
          TT.max_megabytes);
+    send "option name Ponder type check default false";
     send ("option name EvalFile type string default " ^ default_eval_file);
     send ("option name SyzygyPath type string default " ^ syzygy_path);
     send "option name UCI_ShowWDL type check default false";
@@ -306,11 +338,15 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
   | "go" :: args ->
     let state = finish state in
     let limits = limits state args in
-    let endless = limits.endless in
+    let { endless; ponder; _ } = limits in
     let cancel = Atomic.make false in
-    let bestmove_gate = Semaphore.make (not endless) in
-    let thread = Thread.create (handle_go ~send ~cancel ~bestmove_gate state) limits in
-    Some { state with running = Some { cancel; endless; bestmove_gate; thread } }
+    let pondering = Atomic.make ponder in
+    let bestmove_gate = Semaphore.make (not (endless || ponder)) in
+    let thread =
+      Thread.create (handle_go ~send ~cancel ~pondering ~bestmove_gate state) limits
+    in
+    let running = Some { cancel; pondering; endless; bestmove_gate; thread } in
+    Some { state with running }
   | "quit" :: _ ->
     Search_pool.close (finish state).pool;
     None
