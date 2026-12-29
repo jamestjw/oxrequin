@@ -17,25 +17,28 @@ let lmr_depth_threshold = 3
 let lmr_move_threshold = 3
 let root_search_ply = 1
 let reverse_futility_max_depth = 6
-let reverse_futility_margin depth = 170 * depth
+let reverse_futility_margin depth = 174 * depth
 
 let see_pruning_max_depth = 8
 
 let see_threshold ~is_quiet depth =
-  if is_quiet then -129 * depth else -40 * depth * depth
+  if is_quiet then -122 * depth else -52 * depth * depth
 ;;
 
 let see_check_threshold depth = -173 * depth
 let futility_max_depth = 8
 let futility_max_reduced_depth = 5
-let futility_margin reduced_depth = 160 + (110 * reduced_depth)
+
+let futility_margin reduced_depth history_score =
+  29 + (93 * reduced_depth) + (history_score * 21 / 1000)
+;;
 
 let logs = Array.init 256 ~f:(fun n -> Float.log (Float.of_int n))
 let log n = logs.(Int.min n 255)
 
 let lmr_reduction remaining_depth move_index =
   let reduction =
-    0.75 +. (log remaining_depth *. log move_index /. 2.25)
+    0.82 +. (log remaining_depth *. log move_index /. 2.4)
     |> Stdlib.int_of_float
     |> Int.max 1
     |> Int.min 8
@@ -52,8 +55,8 @@ let depth_after_reduction remaining_depth idx =
   Int.max 0 (remaining_depth - 1 - reduction)
 ;;
 
-let history_lmr_divisor = 6000
-let max_history_lmr_adjustment = 2
+let history_lmr_divisor = 5400
+let max_history_lmr_adjustment = 3
 
 let history_lmr_adjustment history_score =
   Int.clamp_exn
@@ -87,7 +90,7 @@ let lmp_move_threshold = function
 ;;
 
 (* TODO: Tune aspiration window size based on fail rate. *)
-let aspiration_window = 100
+let aspiration_window = 120
 let initial_alpha = -T.value_mate - 1
 let initial_beta = T.value_mate + 1
 
@@ -438,6 +441,7 @@ type node_progress =
   ; best_move : T.move option
   ; idx : int
   ; quiet_moves : T.move list
+  ; captures : T.move list
   }
 
 let rec pv_search
@@ -532,7 +536,7 @@ let rec pv_search
               ~is_null_window:true
               ~is_pv:false
               ~history_tbl
-              ~previous:History.no_previous_move
+              ~previous:(History.after_null_move previous)
         in
         if score >= beta then Some score else None)
       else None
@@ -554,7 +558,7 @@ let rec pv_search
           ~is_null_window
           ~is_pv
           ~history_tbl
-          ~previous:(History.previous_move move (P.moved_piece_exn pos move))
+          ~previous:(History.after_move previous move (P.moved_piece_exn pos move))
     in
     let[@inline] search_late_move move ~idx ~alpha ~beta =
       let search_null_window extra_ply =
@@ -604,7 +608,11 @@ let rec pv_search
     let is_futile move ~idx ~alpha =
       let reduced_depth = depth_after_reduction remaining_depth idx in
       reduced_depth <= futility_max_reduced_depth
-      && eval_value + futility_margin reduced_depth <= alpha
+      && eval_value
+         + futility_margin
+             reduced_depth
+             (History.get history_tbl ~previous move (P.moved_piece_exn pos move))
+         <= alpha
       && not (P.gives_check pos move)
     in
     let store_in_tt move value bound =
@@ -617,7 +625,7 @@ let rec pv_search
         ~value:(value_to_tt value ply)
         ~bound
     in
-    let do_move ({ alpha; best_move; idx; quiet_moves } as progress) stage move =
+    let do_move ({ alpha; best_move; idx; quiet_moves; captures } as progress) stage move =
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
       let can_skip =
         (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
@@ -655,6 +663,17 @@ let rec pv_search
                 quiet_move
                 remaining_depth
                 (P.moved_piece_exn pos quiet_move)));
+          let adjust_capture adjust move =
+            adjust
+              history_tbl
+              move
+              remaining_depth
+              (P.moved_piece_exn pos move)
+              ~victim:(P.piece_on pos (T.move_dst move))
+          in
+          if T.move_is_ok move && not is_quiet
+          then adjust_capture History.update_capture move;
+          List.iter captures ~f:(adjust_capture History.penalize_capture);
           store_in_tt move score TT.BOUND_LOWER;
           Continue_or_stop.Stop beta)
         else
@@ -663,6 +682,7 @@ let rec pv_search
             ; best_move = (if score > alpha then Some move else best_move)
             ; idx = idx + 1
             ; quiet_moves = (if is_quiet then move :: quiet_moves else quiet_moves)
+            ; captures = (if is_quiet then captures else move :: captures)
             })
     in
     if Option.is_some tt_entry then stats.tt_hits <- stats.tt_hits + 1;
@@ -723,7 +743,7 @@ let rec pv_search
             ~previous
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
-            ~init:{ alpha; best_move = None; idx = 0; quiet_moves = [] }
+            ~init:{ alpha; best_move = None; idx = 0; quiet_moves = []; captures = [] }
             ~f:do_move
             ~finish)
 ;;
@@ -811,7 +831,11 @@ let search_root worker ~depth ~alpha ~beta moves =
        ~killers
        ~is_null_window:(not is_pv)
        ~history_tbl
-       ~previous:(History.previous_move move (P.moved_piece_exn search.root move))
+       ~previous:
+         (History.after_move
+            History.no_previous_move
+            move
+            (P.moved_piece_exn search.root move))
        ~is_pv
   in
   let nodes () = stats.nodes + stats.qnodes in
