@@ -16,6 +16,7 @@ import chess.engine
 import chess.pgn
 from pydantic import ValidationError
 
+import endgames
 import engines
 import lichess
 import report
@@ -51,7 +52,6 @@ CONFIRM_DEPTH = 20
 JUDGE = chess.engine.Limit(depth=24, time=15)
 SUSPECT = 100
 SUSPECT_DECIDED = 550
-TABLE_PIECES = 5
 REPLAYS_PER_SPEED = 3
 SPEEDS = (1.0, 0.25)
 STAGES = ("run", "environment", "scan", "confirm", "replay")
@@ -72,7 +72,7 @@ def start(since: datetime.date | None, allow_empty: list[str]) -> Path:
     raw: dict[str, str] = {}
     games: dict[str, list[Game]] = {}
     for account in ACCOUNTS:
-        last = state.accounts[account].last_successful_search_date
+        last = state.account(account).last_successful_search_date
         starts[account] = since or last - datetime.timedelta(days=1)
         raw[account] = lichess.fetch_account(account, starts[account])
         games[account] = lichess.parse_account(raw[account], account, starts[account])
@@ -111,7 +111,7 @@ def positions(games: list[Game]) -> list[tuple[Game, chess.pgn.ChildNode]]:
         for game in games
         if game.skip_reason() is None
         for node in game.nodes()
-        if node.parent.turn() in game.bots() and len(node.parent.board().piece_map()) > TABLE_PIECES
+        if node.parent.turn() in game.bots() and len(node.parent.board().piece_map()) > endgames.TABLE_PIECES
     ]
 
 
@@ -302,7 +302,14 @@ def analyze(args: "Arguments") -> None:
     print("replay: " + (", ".join(f"{count} {name}" for name, count in outcomes.most_common()) or "nothing to replay"))
     if not results.report().exists():
         text = report.render(
-            results.run, environment, results.games, results.old, results.scan(), results.confirmed(), results.replays()
+            results.run,
+            environment,
+            results.games,
+            results.old,
+            results.scan(),
+            results.confirmed(),
+            results.replays(),
+            endgames.missed_wins(results.games, engines.TABLES),
         )
         write(results.report(), text)
     print(f"report: {results.report()}")
@@ -312,7 +319,7 @@ def analyze(args: "Arguments") -> None:
 def updated_state(results: Results, environment: Environment) -> State:
     data = results.state.model_copy(deep=True)
     games = {game.id: game for game in [*results.games, *results.old]}
-    build = f"{environment.image} ({environment.engine}), {environment.tables} five-piece WDL tables"
+    build = f"{environment.image} ({environment.engine}), {environment.tables} Syzygy tables"
     today = results.run.date.isoformat()
     path = str(results.report())
     entries: dict[Key, list[Hypothesis]] = {}
@@ -355,7 +362,8 @@ def updated_state(results: Results, environment: Environment) -> State:
                 setattr(entry, name, content)
     data.closed_positions = sorted(set(data.closed_positions))
     for account, ids in results.run.new.items():
-        progress = data.accounts[account]
+        progress = data.account(account)
+        data.accounts[account] = progress
         progress.analyzed_game_ids = list(dict.fromkeys([*progress.analyzed_game_ids, *ids]))
         progress.last_successful_search_date = results.run.date
         progress.reports = [*progress.reports, path]

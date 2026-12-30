@@ -139,6 +139,7 @@ type stats =
   ; mutable tt_probes : int
   ; mutable tt_hits : int
   ; mutable tbhits : int
+  ; probe_tables : bool
   ; pawn_table : Pawns.table
   ; nnue_stack : Nnue.stack option
   ; mutable lmr_attempts : int
@@ -264,14 +265,21 @@ let record_search_fail_high stats stage idx remaining_depth =
   <- stats.search_fail_high_depth.(depth_bucket) + 1
 ;;
 
-let mk_stats ?nnue_stack ?(stop = Stop.unlimited ()) () =
+let mk_stats
+      ?nnue_stack
+      ?(stop = Stop.unlimited ())
+      ?(probe_tables = true)
+      ?(tbhits = 0)
+      ()
+  =
   { nodes = 0
   ; qnodes = 0
   ; seldepth = 0
   ; cutoffs = 0
   ; tt_probes = 0
   ; tt_hits = 0
-  ; tbhits = 0
+  ; tbhits
+  ; probe_tables
   ; pawn_table = Pawns.create ()
   ; nnue_stack
   ; lmr_attempts = 0
@@ -466,7 +474,9 @@ let rec pv_search
   Stop.tick stats.stop;
   let is_draw = P.is_draw pos ply in
   let at_ply_limit = ply >= T.max_ply || curr_ply >= T.max_ply in
-  let wdl = if is_draw || at_ply_limit then None else Syzygy.probe pos in
+  let wdl =
+    if is_draw || at_ply_limit || not stats.probe_tables then None else Syzygy.probe pos
+  in
   match wdl with
   | Some wdl ->
     stats.tbhits <- stats.tbhits + 1;
@@ -783,6 +793,8 @@ type search =
   { root : P.t
   ; network : Nnue.t option
   ; root_moves : T.move list
+  ; root_tbhits : int
+  ; probe_tables : bool
   ; max_depth : int
   ; tt : TT.t
   ; start : float
@@ -1005,7 +1017,15 @@ let run_worker search ~history_tbl role =
   let worker =
     { search
     ; role
-    ; stats = mk_stats ?nnue_stack ()
+    ; stats =
+        mk_stats
+          ?nnue_stack
+          ~probe_tables:search.probe_tables
+          ~tbhits:
+            (match role with
+             | Main _ -> search.root_tbhits
+             | Helper _ -> 0)
+          ()
     ; killers = K.mk ()
     ; history_tbl
     ; aspiration_retries = 0
@@ -1082,6 +1102,11 @@ let get_best_move
       | Some { soft_ms; hard_ms } ->
         Float.of_int soft_ms /. 1000., start +. (Float.of_int hard_ms /. 1000.)
     in
+    let root_moves, root_tbhits, probe_tables =
+      match Syzygy.best_root_moves pos moves with
+      | Some best -> best, List.length moves, false
+      | None -> moves, 0, true
+    in
     let size = Search_pool.size pool in
     let helper_progress =
       Array.init (size - 1) ~f:(fun _ ->
@@ -1090,7 +1115,9 @@ let get_best_move
     let search =
       { root = pos
       ; network
-      ; root_moves = moves
+      ; root_moves
+      ; root_tbhits
+      ; probe_tables
       ; max_depth
       ; tt
       ; start
