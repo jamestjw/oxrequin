@@ -9,7 +9,7 @@ import chess
 import chess.pgn
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
-ACCOUNTS = ("babysharkdoodoodoo", "RequinIsBack")
+ACCOUNTS = ("babysharkdoodoodoo", "RequinIsBack", "LeaMoreau")
 STATE = Path("analysis/state.json")
 RUNS = Path("analysis/runs")
 REPORTS = Path("analysis/reports")
@@ -136,6 +136,11 @@ class State(Loose):
                 if (label(key) in closed) != bool(entry.closed):
                     raise ValueError(f"{label(key)}: closed flag and closed_positions disagree")
         return self
+
+    def account(self, name: str) -> AccountState:
+        return self.accounts.get(name) or AccountState(
+            last_successful_search_date=self.last_successful_search_date, analyzed_game_ids=[], reports=[]
+        )
 
     def open_keys(self) -> list[Key]:
         return sorted({key for entry in self.hypotheses if not entry.closed and (key := entry.key())})

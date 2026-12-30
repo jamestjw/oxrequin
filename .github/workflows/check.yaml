@@ -42,6 +42,12 @@ jobs:
           printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' |
             docker run --rm -i --network none oxrequin:check |
             grep -E 'tbhits [1-9]'
+      - name: Check that the engine ranks root moves with the bundled distance tables
+        shell: bash
+        run: |
+          printf 'position fen 7k/8/8/8/8/8/R7/K7 w - - 10 1\ngo depth 1\nquit\n' |
+            docker run --rm -i --network none oxrequin:check |
+            grep -E 'tbhits [1-9]'
 
   ci:
     runs-on: ubuntu-latest

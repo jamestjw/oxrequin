@@ -400,6 +400,45 @@ seven, where `2270d08` still misses 26 of 400 random mates, so an unrelated sear
 change could break them.
 Repeat the wider conversion test after changing search or these weights.
 
+## Distance tables for won endings
+
+The WDL tables score every win the same, so the search had no reason to prefer a quick win. On
+2026-12-30 LeaMoreau drew [a won game](https://lichess.org/AfRmV8jj) by the fifty-move rule. It
+promoted to a rook twice, because a rook and a queen scored the same. With `v0.1.35` and no tables,
+the engine chose a queen both times.
+
+Of 1,391 bot games since 2026-12-10, 87 reached a WDL win and 85 were won. The two draws were queen
+against rook, and two rooks against rook. A won ending ran past 40 of the 100 halfmoves only in those
+two, bishop and knight against king, and rook and pawn against rook.
+
+We added DTZ tables for all endings with three or four pieces, for rook and pawn against rook, and for
+the endings that these can turn into: 40 tables, 29 MB. All 145 take 588 MB. When the root has a DTZ
+table, the engine searches only the moves that Fathom ranks best and does not probe below the root.
+Stockfish does the same.
+
+We compared the same build with and without the DTZ tables, on random won positions from nine covered
+endings and on positions from the two drawn games with their full history. The engine had one thread
+and 20 ms per move. Half of the defenders were Stockfish 18 with tables, and half always played the
+longest resistance. A third of the random positions started close to the fifty-move limit.
+
+| Date | Tables | Games | Mates | Draws |
+| --- | --- | ---: | ---: | ---: |
+| 2026-12-30 | WDL only | 122 | 29 | 93 |
+| 2026-12-30 | WDL and DTZ | 122 | 120 | 2 |
+| 2026-12-30 | WDL and DTZ, new positions | 290 | 290 | 0 |
+
+On 63 random drawn positions, the build with DTZ tables lost none against Stockfish at 10 ms per move. At
+depth 13, it searched 23 middlegame and endgame positions exactly like `main`.
+
+The two draws came from one position that needed 112 of the 100 allowed halfmoves, so it was already
+drawn. We did not play an Elo match, because only roots with five pieces or fewer change. We expect
+about one point in 1,400 games.
+
+Using the WDL tables only to reject moves that spoil the win did not help. It won 44 of 48 endings, the
+same as `v0.1.35`.
+
+The endings without a DTZ table behave as before. In the 1,391 games, none of them passed 31 halfmoves.
+
 ## Other findings
 
 - **No single pruning rule explains the remaining blunders.** On 2026-12-27 we took 31

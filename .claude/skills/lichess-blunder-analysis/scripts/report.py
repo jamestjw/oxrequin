@@ -2,6 +2,7 @@ from collections import Counter
 
 import chess
 
+from endgames import MissedWin
 from models import ACCOUNTS, DECIDED, Environment, Game, Judged, Key, Line, Replay, Run, is_mistake, label
 
 TODO = "TODO"
@@ -81,6 +82,20 @@ def link(game: Game, key: Key) -> str:
     return f"[{key[0]} {(key[1] + 1) // 2}{dots}{node.san()}](https://lichess.org/{key[0]}#{key[1]})"
 
 
+def missed_table(missed: list[MissedWin]) -> list[str]:
+    if not missed:
+        return ["None."]
+    return [
+        "| Won from | Bot | Ending, bot first | What happened |",
+        "|---|---|---|---|",
+        *(
+            f"| [{row.game} move {(row.ply + 1) // 2}](https://lichess.org/{row.game}#{row.ply}) "
+            f"| {row.account} | {row.ending} | {row.reason} |"
+            for row in missed
+        ),
+    ]
+
+
 def summary(choices: list[Line]) -> str:
     counts = Counter((line.san, line.value) for line in choices)
     return ", ".join(f"{count}x {san} ({value:+})" for (san, value), count in counts.most_common())
@@ -94,6 +109,7 @@ def render(
     scan: list[Judged],
     confirmed: list[Judged],
     replays: list[Replay],
+    missed: list[MissedWin],
 ) -> str:
     games = {game.id: game for game in [*old, *new]}
     still_open = [row for row in replays if row.closed_reason() is None]
@@ -111,6 +127,10 @@ def render(
         *rate_table(scan),
         "",
         drift(games, scan) + "\n",
+        f"## Tablebase wins that were not won ({len(missed)})\n",
+        "New games where the bot had a win with five pieces or fewer, but did not win.\n",
+        *missed_table(missed),
+        "",
         f"## Still open ({len(still_open)})\n",
         "Scores are centipawns from the bot's side. Mates count as 10,000 minus the distance.\n",
         "| Move | New | Best | Played | Current build chose | With a quarter of the time | Bad choices |",
@@ -143,7 +163,7 @@ def render(
         f"- **Reference:** {environment.stockfish}.",
         f"- **Tables:** all {environment.tables} files match `deploy/syzygy.sha256`. A test position gave "
         f"{environment.engine_table_hits} hits in OxRequin and {environment.stockfish_table_hits} in Stockfish. "
-        "Positions with five pieces or fewer are left out.",
+        "Moves with five pieces or fewer are not scored, only checked for missed wins.",
         f"- **Steps:** depth 14 on {len(scan):,} moves, depth 20 on {len(confirmed)} suspects, {mistakes} mistakes. "
         f"Each mistake and each open position was replayed with two threads, three times with the clocks from "
         "the game and three times with a quarter of the time, then judged by Stockfish at depth 24 or 15 s.",

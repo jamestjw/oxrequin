@@ -449,6 +449,22 @@ let%test_unit "checkmate on halfmove 100 keeps its mate score and PV" =
   assert (P.is_in_check mate && List.is_empty (M.generate_legal mate))
 ;;
 
+let%test_unit "has_repeated remembers a repetition until a capture or pawn move" =
+  let start = P.from_fen "4k3/8/8/8/8/8/P7/K6R w - - 0 1" |> Stdlib.Result.get_ok in
+  let shuffle = [ "h1h2"; "e8e7"; "h2h1"; "e7e8" ] in
+  List.iter
+    [ [], false
+    ; List.take shuffle 3, false
+    ; shuffle, true
+    ; shuffle @ [ "h1g1" ], true
+    ; shuffle @ [ "h1g1"; "e8d7"; "g1g5"; "d7d6" ], true
+    ; shuffle @ [ "a2a3" ], false
+    ; shuffle @ [ "a2a3"; "e8e7"; "h1h2"; "e7e6"; "h2h3" ], false
+    ]
+    ~f:(fun (moves, expect) ->
+      [%test_result: bool] (P.has_repeated (play_uci_moves start moves)) ~expect)
+;;
+
 let%test_unit "reported PV ends with the move that reaches threefold repetition" =
   let pos =
     play_uci_moves

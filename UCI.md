@@ -146,7 +146,7 @@ the path for the current session.
 
 | Command | Effect |
 | --- | --- |
-| `setoption name SyzygyPath value /path/to/tables` | Loads WDL files with the `.rtbw` extension. |
+| `setoption name SyzygyPath value /path/to/tables` | Loads WDL files (`.rtbw`) and distance files (`.rtbz`). |
 | `setoption name SyzygyPath value <empty>` | Disables probes. |
 
 Unix paths use `:` between directories. Windows paths use `;`.
@@ -154,18 +154,33 @@ The `tbhits` field counts successful probes and appears only when the count is p
 
 ### Probe conditions
 
-OxRequin probes positions below the root when the halfmove clock is zero
-and neither side has castling rights. If a table is missing, the search continues.
+Before a search, OxRequin looks up every legal move if the root has five pieces
+or fewer, no castling rights, and a distance-to-zero (DTZ) table. It searches only
+the moves that keep the best result. All safe wins count as equal until a position
+repeats or the fifty-move limit is close. Then it searches only the moves that
+reach a capture, pawn move or mate soonest. The search below that root does not
+probe, so it can tell a short mate from a long one.
+
+Without the DTZ table, the search chooses the root move. It probes the WDL tables
+below the root when the halfmove clock is zero and neither side has castling rights.
+If a table is missing, the search continues.
 
 The engine scores cursed wins and blessed losses as draws under the
 fifty-move rule. It assigns wins and losses scores distinct from checkmate.
-The search chooses the root move. OxRequin does not use distance-to-zero
-tables, so a winning score does not guarantee progress toward a win.
+Without the DTZ table, a winning score does not guarantee progress toward a win.
 
 ### Docker image contents
 
 The [Dockerfile](Dockerfile) links [Fathom](https://github.com/jdart1/Fathom/blob/c9c6fef0dddc05d2e242c183acf5833149ab676d/LICENSE)
 statically under the MIT license. OxRequin uses GPL-3.0-only.
 The build downloads about 378 MiB of [WDL tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/)
-and verifies each file against [the SHA-256 manifest](deploy/syzygy.sha256).
+and 27 MiB of [DTZ tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/).
+It verifies each file against [the SHA-256 manifest](deploy/syzygy.sha256).
+
+The 40 DTZ tables cover every ending with three or four pieces, and rook and pawn
+against rook with the endings that it can turn into. The full set of 145 takes
+561 MiB. To add the rest, mount them as another directory in the path. When you add
+tables to the manifest, include every ending that a capture or promotion can reach.
+Otherwise the engine can enter a won ending and not finish it.
+
 `wc -l < deploy/syzygy.sha256` reports the number of tables in the image.

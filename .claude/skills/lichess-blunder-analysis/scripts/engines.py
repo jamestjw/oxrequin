@@ -11,7 +11,7 @@ from models import Environment, Line, command, digest
 
 IMAGE = "ghcr.io/jamestjw/oxrequin"
 TABLES = Path("analysis/syzygy")
-SUMS = Path("deploy/syzygy.sha256")
+SUMS = "deploy/syzygy.sha256"
 PROBE = "8/8/8/4k3/8/8/4P3/4K2R w - - 0 1"
 BOT_THREADS = 2
 BOT_OVERHEAD = 100
@@ -121,14 +121,15 @@ def table_hits(engine: chess.engine.SimpleEngine) -> int:
     return info.get("tbhits", 0)
 
 
-def verify_tables(image: str) -> int:
-    if not TABLES.exists():
+def verify_tables(image: str, tag: str) -> int:
+    sums = [line.split() for line in command("git", "show", f"{tag}:{SUMS}").splitlines() if line.strip()]
+    if any(not (TABLES / name).exists() for _, name in sums):
+        TABLES.mkdir(parents=True, exist_ok=True)
         container = command("docker", "create", image)
         try:
-            command("docker", "cp", f"{container}:/app/syzygy", str(TABLES))
+            command("docker", "cp", f"{container}:/app/syzygy/.", str(TABLES))
         finally:
             command("docker", "rm", container)
-    sums = [line.split() for line in SUMS.read_text().splitlines() if line.strip()]
     wrong = [name for sha, name in sums if not (TABLES / name).exists() or digest(TABLES / name) != sha]
     if wrong or not sums:
         raise ValueError(f"{len(wrong)} tablebase files in {TABLES} are missing or wrong: {wrong[:3]}")
@@ -140,7 +141,7 @@ def check(tag: str | None) -> Environment:
     tag = tag or command("git", "tag", "--list", "v*", "--sort=-v:refname").splitlines()[0]
     image = f"{IMAGE}:{tag.removeprefix('v')}"
     command("docker", "pull", "--quiet", image)
-    tables = verify_tables(image)
+    tables = verify_tables(image, tag)
     engine = oxrequin(image, free_cores())
     try:
         name = engine.id["name"]

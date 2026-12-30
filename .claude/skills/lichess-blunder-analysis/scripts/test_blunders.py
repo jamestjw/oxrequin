@@ -4,14 +4,34 @@ from pathlib import Path
 
 import chess
 import chess.engine
+import chess.syzygy
 import pytest
 from pydantic import ValidationError
 
 import blunders
+import endgames
 import engines
 import lichess
 import report
-from models import Game, Judged, Line, Replay, State, adopt_newest_state, dump_state, is_mistake
+from models import (
+    ACCOUNTS,
+    GAMES,
+    RUNS,
+    STATE,
+    Environment,
+    Game,
+    Judged,
+    Line,
+    Replay,
+    Run,
+    State,
+    adopt_newest_state,
+    digest,
+    dump_state,
+    is_mistake,
+    load_state,
+    write,
+)
 
 SINCE = datetime.date(2026, 12, 27)
 CREATED = lichess.milliseconds(datetime.date(2026, 12, 28))
@@ -121,6 +141,44 @@ def test_inconsistent_state_is_rejected(text: str) -> None:
         State.model_validate_json(text)
 
 
+def test_an_account_new_to_the_tracker_is_added(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    write(STATE, state(["efgh5678"], [], []))
+    assert load_state().account("LeaMoreau").last_successful_search_date == SINCE
+    players = {"white": {"user": {"id": "leamoreau", "name": "LeaMoreau"}}, "black": {"user": {"id": "other", "name": "Other"}}}
+    game = Game.model_validate(row(variant="chess960", players=players))
+    new = {account: [game.id] if account == "LeaMoreau" else [] for account in ACCOUNTS}
+    run = Run(
+        id="run",
+        date=datetime.date(2026, 12, 30),
+        state_sha256=digest(STATE),
+        since={account: SINCE for account in ACCOUNTS},
+        fetched=new,
+        new=new,
+    )
+    path = RUNS / run.id
+    write(path / "run.json", run.model_dump_json())
+    write(path / "games.json", GAMES.dump_json([game]).decode())
+    write(path / "open-positions.ndjson", "")
+    for stage in ("scan", "confirm", "replay"):
+        write(path / f"{stage}.json", "[]")
+    environment = Environment(
+        image="image",
+        image_id="id",
+        engine="engine",
+        commits_after_release=0,
+        stockfish="stockfish",
+        tables=145,
+        engine_table_hits=1,
+        stockfish_table_hits=1,
+    )
+    after = blunders.updated_state(blunders.Results(path), environment)
+    assert set(after.accounts) == set(ACCOUNTS)
+    assert after.account("LeaMoreau").analyzed_game_ids == [game.id]
+    assert after.account("LeaMoreau").last_successful_search_date == run.date
+    assert after.account("RequinIsBack").analyzed_game_ids == ["efgh5678"]
+
+
 def test_the_newest_tracker_is_adopted_and_the_old_one_kept(tmp_path: Path) -> None:
     here, other = tmp_path / "here/state.json", tmp_path / "other/state.json"
     for path, text in ((here, state(["abcd1234"], [], [], "2026-12-20")), (other, state(["abcd1234", "efgh5678"], [], []))):
@@ -178,3 +236,34 @@ def test_drift_counts_only_losses() -> None:
     ]
     assert "Of 1 losses" in report.drift({game.id: game}, scan)
     assert "1 had a move" in report.drift({game.id: game}, scan)
+
+
+class FakeTables(chess.syzygy.Tablebase):
+    def __init__(self, won_until: int) -> None:
+        super().__init__()
+        self.won_until = won_until
+
+    def probe_wdl(self, board: chess.Board) -> int:
+        if board.ply() > self.won_until:
+            return 0
+        return 2 if board.turn == chess.WHITE else -2
+
+
+@pytest.mark.parametrize(
+    ("won_until", "winner", "expected"),
+    [
+        (99, None, "repetition"),
+        (4, None, "3.Ka2 gave the win away"),
+        (0, None, None),
+        (99, "white", None),
+    ],
+)
+def test_a_tablebase_win_that_was_not_won_is_reported(won_until: int, winner: str | None, expected: str | None) -> None:
+    moves = "Kxa2 Kd7 Kb2 Ke8 Ka2 Kd7 Kb2 Ke8 Ka2"
+    pgn = f'[GameId "abcd1234"]\n[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/r7/K6R w - - 5 1"]\n\n{moves} *'
+    game = Game.model_validate(row(moves=moves, pgn=pgn, winner=winner, status="draw"))
+    found = endgames.missed_win(game, chess.WHITE, FakeTables(won_until))
+    assert (found.reason if found else None) == expected
+    if found:
+        assert (found.account, found.ply, found.ending) == ("RequinIsBack", 1, "KR v K")
+        assert "KR v K" in "\n".join(report.missed_table([found]))
