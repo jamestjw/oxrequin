@@ -68,6 +68,7 @@ module Position = struct
     { (* These fields are copied when making a move *)
       material_key : key
     ; pawn_key : key
+    ; non_pawn_keys : int
     ; psq_score : Score.t
     ; white_non_pawn_material : Types.value
     ; black_non_pawn_material : Types.value
@@ -212,6 +213,8 @@ module Position = struct
 
   let key ({ st = { key; _ }; _ } as pos) = adjust_key50 pos false @@ key
   let pawn_key { st = { pawn_key; _ }; _ } = pawn_key
+  let non_pawn_shift colour = 16 * Types.colour_to_enum colour
+  let non_pawn_key { st; _ } colour = (st.non_pawn_keys lsr non_pawn_shift colour) land 0xffff
   let material_key { st = { material_key; _ }; _ } = material_key
   let psq_score { st = { psq_score; _ }; _ } = psq_score
 
@@ -587,6 +590,14 @@ module Position = struct
     if is_pawn piece then toggle_piece_key key piece sq else key
   ;;
 
+  let toggle_non_pawn_keys keys piece sq =
+    if is_pawn piece
+    then keys
+    else (
+      let key = UInt64.to_int (get_zobrist_psq piece sq) land 0xffff in
+      keys lxor (key lsl non_pawn_shift (Types.color_of_piece piece)))
+  ;;
+
   let non_pawn_value colour piece =
     if Types.equal_colour colour (Types.color_of_piece piece) && not (is_pawn piece)
     then Types.piece_value piece
@@ -617,6 +628,7 @@ module Position = struct
         { st with
           key
         ; pawn_key = fold_pieces ~init:zobrist_data.no_pawns ~f:toggle_pawn_key
+        ; non_pawn_keys = fold_pieces ~init:0 ~f:toggle_non_pawn_keys
         ; material_key
         ; psq_score =
             fold_pieces ~init:Score.zero ~f:(fun score piece sq ->
@@ -846,6 +858,7 @@ module Position = struct
   let new_st () =
     { material_key = UInt64.zero
     ; pawn_key = UInt64.zero
+    ; non_pawn_keys = 0
     ; psq_score = Score.zero
     ; white_non_pawn_material = 0
     ; black_non_pawn_material = 0
@@ -1066,6 +1079,8 @@ module Position = struct
                 change
                 ~count_after:(count_by_piece new_pos)
           ; pawn_key = toggle_change change ~init:st.pawn_key ~f:toggle_pawn_key
+          ; non_pawn_keys =
+              toggle_change change ~init:st.non_pawn_keys ~f:toggle_non_pawn_keys
           ; psq_score = psq_score_after st.psq_score change
           ; white_non_pawn_material =
               non_pawn_material_after st.white_non_pawn_material change Types.WHITE

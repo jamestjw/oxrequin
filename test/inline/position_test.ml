@@ -77,6 +77,7 @@ let check_against_fresh_position ~chess960 pos =
   same_number "midgame score" (fun pos -> (P.psq_score pos).mg);
   same_number "endgame score" (fun pos -> (P.psq_score pos).eg);
   List.iter [ T.WHITE; BLACK ] ~f:(fun colour ->
+    same_number "non-pawn key" (fun pos -> P.non_pawn_key pos colour);
     same_number "material" (fun pos -> P.non_pawn_material_for_colour pos colour);
     same_squares "colour" (fun pos -> P.pieces_of_colour pos colour);
     same_squares "blockers" (fun pos -> P.blockers_for_king pos colour);

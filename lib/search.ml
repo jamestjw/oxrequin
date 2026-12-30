@@ -136,6 +136,7 @@ type stats =
   ; probe_tables : bool
   ; pawn_table : Pawns.table
   ; nnue_stack : Nnue.stack option
+  ; correction : Correction.t option
   ; mutable lmr_attempts : int
   ; mutable lmr_reruns : int
   ; search_fail_high_stage : int array
@@ -261,6 +262,7 @@ let record_search_fail_high stats stage idx remaining_depth =
 
 let mk_stats
       ?nnue_stack
+      ?correction
       ?(stop = Stop.unlimited ())
       ?(probe_tables = true)
       ?(tbhits = 0)
@@ -276,6 +278,7 @@ let mk_stats
   ; probe_tables
   ; pawn_table = Pawns.create ()
   ; nnue_stack
+  ; correction
   ; lmr_attempts = 0
   ; lmr_reruns = 0
   ; search_fail_high_stage = Array.create ~len:Move_picker.stage_count 0
@@ -357,7 +360,9 @@ let rec qsearch
     else if ply >= T.max_ply
     then static_eval ~ply stats pos is_white
     else (
-      let stand_pat = static_eval ~ply stats pos is_white in
+      let stand_pat =
+        Correction.apply stats.correction pos (static_eval ~ply stats pos is_white)
+      in
       let alpha = if stand_pat > alpha then stand_pat else alpha in
       if stand_pat >= beta
       then beta
@@ -499,12 +504,15 @@ let rec pv_search
     (* All consumers of the static eval (NMP, RFP, TT eval slot) are gated on
        not being in check, so don't pay for an eval here when in check. *)
     let eval_value = if is_in_check then T.value_none else get_eval_value tt_entry in
-    (* Only the pruning gates (RFP, NMP) use the refined value. The raw
-       [eval_value] is what gets stored in the TT eval slot. *)
+    let corrected_eval =
+      if is_in_check || remaining_depth <= 0
+      then eval_value
+      else Correction.apply stats.correction pos eval_value
+    in
     let pruning_eval =
       match tt_entry with
-      | Some entry when not is_in_check -> refine_eval eval_value entry ~ply
-      | _ -> eval_value
+      | Some entry when not is_in_check -> refine_eval corrected_eval entry ~ply
+      | _ -> corrected_eval
     in
     let has_non_pawn_material =
       P.non_pawn_material_for_colour pos (P.side_to_move pos) > 0
@@ -621,11 +629,24 @@ let rec pv_search
       in
       fun move ~history_score ->
         may_be_futile
-        && eval_value + futility_margin reduced_depth history_score <= alpha
+        && corrected_eval + futility_margin reduced_depth history_score <= alpha
         && (not (T.is_promotion move))
         && not (P.gives_check pos move)
     in
     let store_in_tt move value bound =
+      (match stats.correction with
+       | Some table
+         when (not is_in_check)
+              && (T.move_is_none move
+                  || not (P.is_capture pos move || T.is_promotion move)) ->
+         Correction.update
+           table
+           pos
+           ~depth:remaining_depth
+           ~raw:eval_value
+           ~score:value
+           ~bound
+       | _ -> ());
       TT.store
         tt
         ~key:(P.key pos)
@@ -1017,12 +1038,14 @@ let run_worker search ~history_tbl role =
   let nnue_stack =
     Option.map search.network ~f:(fun network -> Nnue.create network search.root)
   in
+  let correction = Option.map nnue_stack ~f:(fun _ -> History.correction history_tbl) in
   let worker =
     { search
     ; role
     ; stats =
         mk_stats
           ?nnue_stack
+          ?correction
           ~probe_tables:search.probe_tables
           ~tbhits:
             (match role with

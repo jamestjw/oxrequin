@@ -98,6 +98,7 @@ type t =
   ; by_reply : Continuation.t
   ; by_follow_up : Continuation.t
   ; by_capture : By_capture.t
+  ; correction : Correction.t
   }
 
 type previous_move = Previous.t
@@ -111,8 +112,11 @@ let mk () =
   ; by_reply = Continuation.mk ()
   ; by_follow_up = Continuation.mk ()
   ; by_capture = By_capture.mk ()
+  ; correction = Correction.create ()
   }
 ;;
+
+let correction t = t.correction
 
 let[@inline] get t ~previous =
   let reply_row = Continuation.row_of_slot (Previous.last previous) in

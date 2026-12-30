@@ -661,6 +661,39 @@ let%test_unit "pseudo_legal accepts kingside castling when available" =
   assert (P.pseudo_legal pos move)
 ;;
 
+let%test_unit "evaluation corrections affect pruning but stay out of the TT" =
+  let module TT = Transposition_table in
+  let pos = P.set_state P.from_start_pos in
+  P.set_static_eval pos 0;
+  let history_tbl = History.mk () in
+  let correction = History.correction history_tbl in
+  Correction.update correction pos ~depth:7 ~raw:0 ~score:128 ~bound:TT.BOUND_EXACT;
+  let tt = TT.mk ~megabytes:1 () in
+  let stats = S.mk_stats ~correction () in
+  let search ~is_pv alpha beta =
+    S.pv_search
+      pos
+      0
+      1
+      alpha
+      beta
+      true
+      1
+      ~stats
+      ~tt
+      ~killers:(Killer.mk ())
+      ~is_null_window:(not is_pv)
+      ~is_pv
+      ~history_tbl
+      ~previous:History.no_previous_move
+  in
+  let beta = 8 - S.reverse_futility_margin 1 in
+  [%test_eq: int] (search ~is_pv:false (beta - 1) beta) beta;
+  [%test_eq: int] stats.nodes 1;
+  ignore (search ~is_pv:true S.initial_alpha S.initial_beta : int);
+  [%test_eq: int] (TT.probe tt (P.key pos) |> Option.value_exn).eval_value 0
+;;
+
 let%test_unit "castling cutoffs earn history without creating a killer" =
   let module TT = Transposition_table in
   let pos = P.from_fen "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1" |> Stdlib.Result.get_ok in
