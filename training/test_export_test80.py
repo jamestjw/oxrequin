@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 from export_test80 import Checkpoint, fit_multiplier
-from network import BUCKETS, INPUTS, WIDTH, load
+from network import BUCKETS, INPUTS, WIDTH, WIDTHS, load
 from report import probability
 
 
@@ -22,6 +22,17 @@ class BulletExportTest(unittest.TestCase):
         with self.raw.open("wb") as stream:
             for array in (self.rows, self.output, self.bias):
                 array.tofile(stream)
+
+    def test_supported_widths(self):
+        for width in WIDTHS:
+            with self.subTest(width=width):
+                self.rows = np.zeros((INPUTS + 1, width), dtype="<f4")
+                self.output = np.zeros((2 * width, BUCKETS), dtype="<f4")
+                self.output[-1, -1] = 0.5
+                self.write()
+                model = Checkpoint.read(self.raw)
+                self.assertEqual(model.weights.shape, (INPUTS, width))
+                self.assertEqual(model.output[-1, -1], 0.5)
 
     def test_column_major_weights_and_scaled_bias(self):
         self.rows[3 * 64, 1] = 0.5

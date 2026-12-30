@@ -11,6 +11,7 @@ from network import (
     BUCKETS,
     CENTIPAWN_SCALE,
     INPUTS,
+    WIDTHS,
     accumulator_bound,
     export,
     features,
@@ -33,7 +34,7 @@ class Checkpoint:
     def read(cls, path: Path) -> "Checkpoint":
         rows = INPUTS + 1 + 2 * BUCKETS
         width, remainder = divmod(path.stat().st_size - 4 * BUCKETS, 4 * rows)
-        if remainder or width not in (128, 256):
+        if remainder or width not in WIDTHS:
             raise ValueError("wrong Bullet checkpoint length")
         raw = np.fromfile(path, dtype="<f4").astype(np.float64)
         if not np.isfinite(raw).all():

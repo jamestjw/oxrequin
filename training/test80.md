@@ -1,10 +1,10 @@
 # Test80 NNUE results
 
-We trained two networks on quiet positions from engine games. The
+We trained three networks on quiet positions from engine games. The
 128-unit network keeps [December's architecture](december.md). The
-256-unit network has twice as many hidden units per perspective.
-Both use SCReLU and 27 [interpolated outputs](interpolation.md).
-OxRequin `v0.1.35` loads both files without changes.
+other two have 256 and 512 hidden units per perspective. All three use
+SCReLU and 27 [interpolated outputs](interpolation.md).
+OxRequin `v0.1.35` loads all three files without changes.
 
 ## Match results
 
@@ -35,7 +35,7 @@ in different splits.
 ## Training settings
 
 We used [Bullet](https://github.com/jw1912/bullet/tree/70eebb8db94f873a35cfe9e6b617cece8a3ea2ec)
-with `sfbinpack` 0.6.4 on an RTX 4070 Ti. We initialized both networks
+with `sfbinpack` 0.6.4 on an RTX 4070 Ti. We initialized all three networks
 from scratch with seed 126. Training is not deterministic. Three threads
 decode chunks in parallel and the loader seeds its shuffle from the clock.
 We gave the loader a 192 MiB buffer and used one thread to prepare batches.
@@ -56,8 +56,11 @@ the last checkpoint for each width.
 | ---: | ---: | ---: | ---: |
 | 128 | 24 | 1,200,095,232 | 0.012564 |
 | 256 | 96 | 4,800,380,928 | 0.011381 |
+| 512 | 96 | 4,800,380,928 | 0.010451 |
 
-Width and training length changed together. We cannot separate their effects.
+We trained the 256-unit and 512-unit networks with the same data, seed
+and schedule. That comparison isolates width. From 128 to 256 units we
+also quadrupled the training length, so we cannot separate the two effects.
 
 ## Export and checks
 
@@ -70,7 +73,7 @@ pairs and their biases by that factor. We fitted no offset.
 The [exporter](export_test80.py) reads Bullet's column-major floats.
 It transposes the output matrix, [quantizes the network](network.py)
 and [interpolates](interpolate.py) the eight outputs to 27.
-Both [OXNNUE04 files](binary-format.md) use accumulator scale 512.
+All three [OXNNUE04 files](binary-format.md) use accumulator scale 512.
 The accumulator bounds include the bias and the 32 largest absolute
 input weights per neuron. They must fit within 32,767.
 
@@ -78,24 +81,26 @@ input weights per neuron. They must fit within 32,767.
 | ---: | ---: | ---: | ---: | ---: |
 | 128 | 1.4284474975938792 | 0.39243763 | 32,496 | 210,824 |
 | 256 | 1.3647286430714303 | 0.39243701 | 20,892 | 421,512 |
+| 512 | 1.2910921888033045 | 0.39243748 | 21,405 | 842,888 |
 
 We checked the first 2,048 December validation positions. These cover
 all 27 piece counts and include 995 positions with Black to move.
 Before scaling and interpolation, the largest difference between Bullet
-and NumPy was 0.00000154 network units at width 128 and 0.00000247 at
-width 256. After export, Python and `bin/eval_positions.exe` from
-`v0.1.35` agreed exactly on every integer score for both networks.
+and NumPy was 0.00000154 network units at width 128, 0.00000247 at
+width 256 and 0.00000228 at width 512. After export, Python and
+`bin/eval_positions.exe` from `v0.1.35` agreed exactly on every integer
+score for all three networks.
 
 ## Offline results
 
-Both new networks predict human games worse than December. Both predict
+All three new networks predict human games worse than December. They predict
 the held-out engine games better and reduce the bias toward the side to move.
 
-| Measure | Positions | December | Test80, 128 | Test80, 256 |
-| --- | ---: | ---: | ---: | ---: |
-| December test loss | 190,641 | 0.01027836 | 0.01244384 | 0.01122344 |
-| Test80 loss | 623,958 | 0.02373613 | 0.01489529 | 0.01326588 |
-| Mean error on quiet bot positions | 3,058 | +96.76 cp | +16.21 cp | +15.28 cp |
+| Measure | Positions | December | Test80, 128 | Test80, 256 | Test80, 512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| December test loss | 190,641 | 0.01027836 | 0.01244384 | 0.01122344 | 0.01031200 |
+| Test80 loss | 623,958 | 0.02373613 | 0.01489529 | 0.01326588 | 0.01173764 |
+| Mean error on quiet bot positions | 3,058 | +96.76 cp | +16.21 cp | +15.28 cp | +10.70 cp |
 
 For each network we measured mean squared error after `sigmoid(cp / 200)`.
 The human targets use Stockfish 19 scores in centipawns. The Test80 targets
@@ -166,11 +171,11 @@ sha256sum -c <<EOF
 EOF
 "$py" training/prepare_test80.py analysis/december.jsonl "$run" --bots analysis/bots.json
 "$ox" reserve "$run" "$data"
-for width in 128 256; do
+for width in 128 256 512; do
     "$ox" train "$run" "$data" "$width"
     case "$width" in
         128) last=24 ;;
-        256) last=96 ;;
+        256|512) last=96 ;;
     esac
     checkpoint="$run/checkpoints/test80-w$width-$last"
     "$ox" verify "$run" "$checkpoint" "$width"
@@ -188,6 +193,8 @@ Fit fresh multipliers after retraining.
     "$run/replay-128.nnue" --multiplier 1.4284474975938792
 "$py" training/export_test80.py "$run/checkpoints/test80-w256-96/raw.bin" \
     "$run/replay-256.nnue" --multiplier 1.3647286430714303
+"$py" training/export_test80.py "$run/checkpoints/test80-w512-96/raw.bin" \
+    "$run/replay-512.nnue" --multiplier 1.2910921888033045
 ```
 
 ## SHA-256 checksums
@@ -197,5 +204,7 @@ Fit fresh multipliers after retraining.
 | December | `7fdd6a4285b5ac8ad835c240f604170c104bd4ba6a25290d12cb6d66416efee8` |
 | Test80, 128 units | `60f967b5f3b5f1bd4189689c24ffbde9b67d41428a0deb0988da1faaa376d11d` |
 | Test80, 256 units | `3f3e403acec4122aa586c1ceeec77576a5a7b7541ea7ded4ef9f0449d3f7138e` |
+| Test80, 512 units | `442ca6baba7d7d1fe7457fc87961f080d5f16ac41dd23a4c465a53193e422f5b` |
 | Bullet raw, 128 units | `228bb246cb3a78e79036923f80493a94c850a3c12339521d57fcf25029c6c838` |
 | Bullet raw, 256 units | `76abb73027cfa5e29f3165eb09dc2e6cdb72e65060e6b9fea37ac6525e5c6ead` |
+| Bullet raw, 512 units | `d418fa2c43630d5b096896c3696e4636bf557577aac72ff19891eee5c23614e6` |

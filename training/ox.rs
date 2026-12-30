@@ -134,8 +134,8 @@ fn main() -> Result<()> {
     };
     let end_superbatch = match width {
         128 => 24,
-        256 => 96,
-        _ => return Err("expected width 128 or 256".into()),
+        256 | 512 => 96,
+        _ => return Err("expected width 128, 256 or 512".into()),
     };
     let mut trainer = ValueTrainerBuilder::default()
         .dual_perspective()
