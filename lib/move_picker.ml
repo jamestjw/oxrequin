@@ -77,8 +77,8 @@ module Scored_move = struct
   let move scored = T.Move (scored land ((1 lsl move_bits) - 1))
 end
 
-let insertion_sort_by_score moves ~score =
-  let sorted = Array.create ~len:(List.length moves) 0 in
+let insertion_sort_by_score scored_moves =
+  let sorted = Array.create ~len:(List.length scored_moves) 0 in
   let rec insert i scored =
     if i > 0 && Scored_move.has_lower_score sorted.(i - 1) ~than:scored
     then (
@@ -86,12 +86,21 @@ let insertion_sort_by_score moves ~score =
       insert (i - 1) scored)
     else sorted.(i) <- scored
   in
-  List.iteri moves ~f:(fun i move ->
-    insert i (Scored_move.create move ~score:(score move)));
+  List.iteri scored_moves ~f:insert;
   sorted
 ;;
 
-let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~finish =
+let fold_until
+      pos
+      ~history_tbl
+      ~previous
+      ~hash_move
+      ~killer_moves
+      ~init
+      ~should_drop_quiet
+      ~f
+      ~finish
+  =
   let history_score = History.get history_tbl ~previous in
   let history move = history_score move (P.moved_piece_exn pos move) in
   let visit ?(history_score = Fn.const 0) stage moves init ~finish =
@@ -163,7 +172,14 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
       visit Killers (List.filter killer_moves ~f:usable_killer) acc ~history_score:history
     in
     let quiets =
-      M.generate_legal_for M.QUIETS pos |> insertion_sort_by_score ~score:history
+      let should_drop = should_drop_quiet acc in
+      M.generate_legal_for M.QUIETS pos
+      |> List.filter_map ~f:(fun move ->
+        let score = history move in
+        if should_drop move ~history_score:score
+        then None
+        else Some (Scored_move.create move ~score))
+      |> insertion_sort_by_score
     in
     let* acc = visit_quiets quiets acc in
     visit Bad_captures (order_captures bad) acc ~finish)

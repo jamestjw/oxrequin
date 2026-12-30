@@ -4,6 +4,8 @@ module P = Position.Position
 module M = Movegen.MoveGen
 module T = Types.Types
 
+let keep_every_quiet _ _ ~history_score:_ = false
+
 let%test_unit "quiescence selects safe direct checks" =
   let checks fen =
     P.from_fen fen
@@ -30,6 +32,7 @@ let%test_unit "a hash move that is also a killer is searched first and only once
       ~hash_move:(Some hash)
       ~killer_moves:[ hash; killer ]
       ~init:[]
+      ~should_drop_quiet:keep_every_quiet
       ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
       ~finish:List.rev
   in
@@ -63,6 +66,7 @@ let%test_unit "quiet moves retain generation order on equal history scores" =
       ~hash_move:None
       ~killer_moves:[]
       ~init:[]
+      ~should_drop_quiet:keep_every_quiet
       ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
       ~finish:List.rev
   in
@@ -91,6 +95,7 @@ let%test_unit "every legal move is searched once" =
           ~hash_move:(List.last legal)
           ~killer_moves:(List.take legal 2)
           ~init:[]
+          ~should_drop_quiet:keep_every_quiet
           ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
           ~finish:Fn.id
       in
@@ -106,6 +111,7 @@ let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
       ~hash_move:None
       ~killer_moves:[ T.mk_move T.D4 T.D2 ]
       ~init:()
+      ~should_drop_quiet:keep_every_quiet
       ~f:(fun () _ move ~history_score:_ -> Stop (T.show_move move))
       ~finish:(fun () -> failwith "expected a cutoff")
   in
@@ -125,6 +131,7 @@ let%test_unit "history orders rewarded quiet moves first and penalized ones last
       ~hash_move:None
       ~killer_moves:[]
       ~init:[]
+      ~should_drop_quiet:keep_every_quiet
       ~f:(fun acc _ move ~history_score:_ -> Continue (T.show_move move :: acc))
       ~finish:List.rev
   in
@@ -152,6 +159,7 @@ let%test_unit "a rewarded reply is preferred only after the move it answered" =
       ~hash_move:None
       ~killer_moves:[]
       ~init:()
+      ~should_drop_quiet:keep_every_quiet
       ~f:(fun () _ move ~history_score:_ -> Stop (T.show_move move))
       ~finish:(fun () -> failwith "expected a move")
   in
@@ -186,6 +194,7 @@ let%test_unit "capture history orders captures of equal victims" =
       ~hash_move:None
       ~killer_moves:[]
       ~init:()
+      ~should_drop_quiet:keep_every_quiet
       ~f:(fun () _ move ~history_score:_ -> Stop (T.show_move move))
       ~finish:(fun () -> failwith "expected a capture")
   in
@@ -200,4 +209,28 @@ let%test_unit "capture history orders captures of equal victims" =
   prefer fxe5 bxc5;
   prefer fxe5 bxc5;
   [%test_result: string] (first_capture ()) ~expect:"f4e5"
+;;
+
+let%test_unit "a dropped quiet move is not visited but killers and captures are" =
+  let pos =
+    P.from_fen "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+    |> Stdlib.Result.get_ok
+  in
+  let killer = T.mk_move T.D4 T.D2 in
+  let moves =
+    Move_picker.fold_until
+      pos
+      ~history_tbl:(History.mk ())
+      ~previous:History.no_previous_move
+      ~hash_move:None
+      ~killer_moves:[ killer ]
+      ~init:[]
+      ~should_drop_quiet:(fun _ move ~history_score:_ ->
+        not (T.equal_square (T.move_dst move) T.A3))
+      ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
+      ~finish:List.rev
+  in
+  [%test_result: string list]
+    (List.map moves ~f:T.show_move |> List.sort ~compare:String.compare)
+    ~expect:(List.sort ~compare:String.compare [ "e4d5"; "d2d4"; "a2a3"; "b1a3" ])
 ;;

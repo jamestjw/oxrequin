@@ -612,11 +612,23 @@ let rec pv_search
     let may_skip_futile_quiets =
       (not is_pv) && (not is_in_check) && remaining_depth <= futility_max_depth
     in
-    let is_futile move ~history_score ~idx ~alpha =
+    let is_futile_quiet { alpha; idx; _ } =
       let reduced_depth = depth_after_reduction remaining_depth idx in
-      reduced_depth <= futility_max_reduced_depth
-      && eval_value + futility_margin reduced_depth history_score <= alpha
-      && not (P.gives_check pos move)
+      let may_be_futile =
+        may_skip_futile_quiets
+        && idx > 0
+        && alpha > T.value_tb_loss_in_max_ply
+        && reduced_depth <= futility_max_reduced_depth
+      in
+      fun move ~history_score ->
+        may_be_futile
+        && eval_value + futility_margin reduced_depth history_score <= alpha
+        && not (P.gives_check pos move)
+    in
+    let should_drop_quiet progress =
+      let is_futile = is_futile_quiet progress in
+      fun move ~history_score ->
+        is_futile move ~history_score && not (T.is_promotion move)
     in
     let store_in_tt move value bound =
       TT.store
@@ -637,12 +649,11 @@ let rec pv_search
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
       let can_skip =
         (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
+        || (is_quiet && is_futile_quiet progress move ~history_score)
         || (idx > 0
             && alpha > T.value_tb_loss_in_max_ply
-            && ((may_skip_futile_quiets
-                 && is_quiet
-                 && is_futile move ~history_score ~idx ~alpha)
-                || (may_skip_losing_moves && loses_material stage move ~is_quiet)))
+            && may_skip_losing_moves
+            && loses_material stage move ~is_quiet)
       in
       if can_skip
       then Continue_or_stop.Continue { progress with idx = idx + 1 }
@@ -754,6 +765,7 @@ let rec pv_search
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
             ~init:{ alpha; best_move = None; idx = 0; quiet_moves = []; captures = [] }
+            ~should_drop_quiet
             ~f:do_move
             ~finish)
 ;;
