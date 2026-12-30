@@ -54,6 +54,29 @@ jobs:
             docker run --rm -i --network none oxrequin:check |
             grep -E 'tbhits [1-9]'
 
+  python:
+    runs-on: ubuntu-latest
+    env:
+      SKILL: .claude/skills/lichess-blunder-analysis/scripts
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+      - name: Install the Python packages
+        run: |
+          uv venv --python 3.12
+          uv pip install -r training/requirements.txt "pytest==8.*" pyright==1.1.414
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Check the types
+        run: |
+          pyright --warnings
+          pyright --warnings -p "$SKILL"
+      - name: Test the experiment launcher
+        run: PYTHONPATH=bin python -B -m unittest discover -s test
+      - name: Test the training code
+        run: python -B -m unittest discover -s training
+      - name: Test the blunder analysis
+        run: pytest -q "$SKILL"
+
   ci:
     runs-on: ubuntu-latest
 
@@ -63,11 +86,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
-
-      - uses: astral-sh/setup-uv@v7
-
-      - name: Test experiment launcher
-        run: uv run --with chess==1.11.2 python -B -m unittest discover -s test -p 'test_*.py'
 
       - name: Cache the OxCaml bootstrap Menhir archive from opam
         run: |
