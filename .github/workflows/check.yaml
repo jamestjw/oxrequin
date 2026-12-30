@@ -36,6 +36,11 @@ jobs:
           grep -Fx "info string EvalFile $fingerprint" engine.log
           grep -E '^info depth 3 ' engine.log
           grep -Fx 'id name requin' engine.log
+      - name: Check that the bundled Syzygy tables match the manifest
+        run: |
+          docker run --rm --network none -v "$PWD/deploy/syzygy.sha256:/tmp/syzygy.sha256:ro" -w /app/syzygy \
+            oxrequin:check sha256sum --check --quiet /tmp/syzygy.sha256
+          test "$(docker run --rm --network none oxrequin:check ls /app/syzygy | wc -l)" = "$(wc -l < deploy/syzygy.sha256)"
       - name: Check that the engine probes the bundled Syzygy tables offline
         shell: bash
         run: |

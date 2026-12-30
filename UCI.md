@@ -173,9 +173,10 @@ Without the DTZ table, a winning score does not guarantee progress toward a win.
 
 The [Dockerfile](Dockerfile) links [Fathom](https://github.com/jdart1/Fathom/blob/c9c6fef0dddc05d2e242c183acf5833149ab676d/LICENSE)
 statically under the MIT license. OxRequin uses GPL-3.0-only.
-The build downloads about 378 MiB of [WDL tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/)
+The tables come from the image `ghcr.io/jamestjw/oxrequin-syzygy`, so an engine build does
+not download them from Lichess. They are 378 MiB of [WDL tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/)
 and 27 MiB of [DTZ tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/).
-It verifies each file against [the SHA-256 manifest](deploy/syzygy.sha256).
+CI checks each file against [the SHA-256 manifest](deploy/syzygy.sha256).
 
 The 40 DTZ tables cover every ending with three or four pieces. They also cover rook
 and pawn against rook, and the endings that it can turn into. The full set of 145
@@ -186,3 +187,11 @@ capture or a promotion can reach. Without those tables, the engine can enter a w
 ending and not finish it.
 
 `wc -l < deploy/syzygy.sha256` reports the number of tables in the image.
+
+To change the tables:
+
+1. Edit `deploy/syzygy.sha256` and push the branch. The
+   [table workflow](.github/workflows/syzygy-image.yml) downloads the files from Lichess,
+   verifies them, and publishes a new image.
+2. Copy the image name and digest from the summary of that workflow run into the first
+   line of the `Dockerfile`.
