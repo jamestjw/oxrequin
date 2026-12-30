@@ -91,9 +91,8 @@ let insertion_sort_by_score moves ~score =
 ;;
 
 let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~finish =
-  let history move =
-    History.get history_tbl ~previous move (P.moved_piece_exn pos move)
-  in
+  let history_score = History.get history_tbl ~previous in
+  let history move = history_score move (P.moved_piece_exn pos move) in
   let visit ?(history_score = Fn.const 0) stage moves init ~finish =
     List.fold_until moves ~init ~finish ~f:(fun acc move ->
       f acc stage move ~history_score:(history_score move))

@@ -55,20 +55,18 @@ module Continuation = struct
     Bytes.make (piece_destinations * piece_destinations * bytes_per_score) '\000'
   ;;
 
-  let offset slot move piece =
-    ((slot * piece_destinations) + piece_destination move piece) * bytes_per_score
-  ;;
+  let row_of_slot slot = slot * piece_destinations
+  let empty_row = row_of_slot Previous.empty_slot
+  let offset row destination = (row + destination) * bytes_per_score
 
-  let get (table : t) slot move piece =
-    if slot = Previous.empty_slot
-    then 0
-    else Bytes.get_int16_ne table (offset slot move piece)
+  let get (table : t) row destination =
+    if row = empty_row then 0 else Bytes.get_int16_ne table (offset row destination)
   ;;
 
   let adjust (table : t) slot move piece change =
     if slot <> Previous.empty_slot
     then (
-      let offset = offset slot move piece in
+      let offset = offset (row_of_slot slot) (piece_destination move piece) in
       Bytes.set_int16_ne
         table
         offset
@@ -116,10 +114,14 @@ let mk () =
   }
 ;;
 
-let get t ~previous move piece =
-  By_move.get t.by_move move piece
-  + (Continuation.get t.by_reply (Previous.last previous) move piece * 127 / 100)
-  + (Continuation.get t.by_follow_up (Previous.before_last previous) move piece * 65 / 100)
+let[@inline] get t ~previous =
+  let reply_row = Continuation.row_of_slot (Previous.last previous) in
+  let follow_up_row = Continuation.row_of_slot (Previous.before_last previous) in
+  fun move piece ->
+    let destination = piece_destination move piece in
+    By_move.get t.by_move move piece
+    + (Continuation.get t.by_reply reply_row destination * 127 / 100)
+    + (Continuation.get t.by_follow_up follow_up_row destination * 65 / 100)
 ;;
 
 let adjust t ~previous move piece change =
