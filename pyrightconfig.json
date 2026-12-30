@@ -1,0 +1,10 @@
+{
+  "include": ["bin", "test", "training"],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "strict",
+  "executionEnvironments": [
+    { "root": "bin" },
+    { "root": "test", "extraPaths": ["bin"] },
+    { "root": "training", "reportUnknownMemberType": false }
+  ]
+}

@@ -2,7 +2,7 @@ import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import chess
 import numpy as np
@@ -25,6 +25,15 @@ INTERPOLATED = b"OXNNUE04"
 BUCKETS = 8
 PIECE_COUNTS = 27
 OUTPUT_COUNTS = {CRELU: 1, SCRELU: 1, PHASED: BUCKETS, INTERPOLATED: PIECE_COUNTS}
+
+
+class Header(NamedTuple):
+    magic: bytes
+    inputs: int
+    width: int
+    accumulator_scale: int
+    output_scale: int
+    centipawn_scale: int
 
 
 def phase[T: (int, NDArray[np.int64], Tensor)](pieces: T, buckets: int = BUCKETS) -> T:
@@ -59,6 +68,26 @@ def accumulator_bound(
     magnitudes = np.abs(weights.astype(np.int32))
     largest = np.partition(magnitudes, -32, axis=0)[-32:]
     return int((np.abs(hidden_bias.astype(np.int32)) + largest.sum(axis=0)).max())
+
+
+def serialize(
+    magic: bytes,
+    accumulator_scale: int,
+    weights: NDArray[np.integer],
+    hidden_bias: NDArray[np.integer],
+    output_weights: NDArray[np.integer],
+    output_bias: NDArray[np.integer],
+) -> bytes:
+    header = Header(
+        magic=magic,
+        inputs=INPUTS,
+        width=len(hidden_bias),
+        accumulator_scale=accumulator_scale,
+        output_scale=OUTPUT_SCALE,
+        centipawn_scale=CENTIPAWN_SCALE,
+    )
+    arrays = (weights, hidden_bias, output_weights, output_bias)
+    return HEADER.pack(*header) + b"".join(array.tobytes() for array in arrays)
 
 
 def export(
@@ -99,16 +128,16 @@ def export(
     else:
         raise ValueError("no safe accumulator scale")
     magic = PHASED if phased else SCRELU if squared else CRELU
-    data = (
-        HEADER.pack(
-            magic, INPUTS, width, accumulator_scale, OUTPUT_SCALE, CENTIPAWN_SCALE
+    path.write_bytes(
+        serialize(
+            magic,
+            accumulator_scale,
+            rows,
+            quantized_bias,
+            quantize(output_weights, OUTPUT_SCALE, "<i2"),
+            quantize(output_bias, accumulator_scale * OUTPUT_SCALE, "<i4"),
         )
-        + rows.tobytes()
-        + quantized_bias.tobytes()
-        + quantize(output_weights, OUTPUT_SCALE, "<i2").tobytes()
-        + quantize(output_bias, accumulator_scale * OUTPUT_SCALE, "<i4").tobytes()
     )
-    path.write_bytes(data)
 
 
 def centipawns(
@@ -117,7 +146,7 @@ def centipawns(
     return np.sign(raw) * ((np.abs(raw) * CENTIPAWN_SCALE + divisor // 2) // divisor)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Network:
     weights: NDArray[np.int16]
     hidden_bias: NDArray[np.int16]
@@ -132,8 +161,11 @@ class Network:
         for fen in fens:
             us = np.array(features(fen), dtype=np.int32)
             indices = np.stack([us, reverse(us)])
-            sums = self.weights[indices].sum(axis=1, dtype=np.int32) + self.hidden_bias
-            active = sums.clip(0, self.accumulator_scale).ravel()
+            weights: NDArray[np.int32] = self.weights[indices].sum(
+                axis=1, dtype=np.int32
+            )
+            sums = weights + self.hidden_bias
+            active: NDArray[np.int32] = sums.clip(0, self.accumulator_scale).ravel()
             if self.squared:
                 active = active**2
             count = len(self.output_bias)
@@ -145,26 +177,32 @@ class Network:
         return centipawns(raw, self.accumulator_scale * OUTPUT_SCALE * factor)
 
 
-def load(path: Path) -> Network:
-    data = path.read_bytes()
+def read_header(data: bytes) -> Header:
     if len(data) < HEADER.size:
         raise ValueError("truncated NNUE header")
-    magic, inputs, width, accumulator_scale, output_scale, centipawn_scale = (
-        HEADER.unpack_from(data)
-    )
-    if magic not in OUTPUT_COUNTS or (inputs, output_scale, centipawn_scale) != (
-        INPUTS,
-        OUTPUT_SCALE,
-        CENTIPAWN_SCALE,
+    header = Header._make(HEADER.unpack_from(data))
+    if (
+        header.magic not in OUTPUT_COUNTS
+        or header.inputs != INPUTS
+        or header.output_scale != OUTPUT_SCALE
+        or header.centipawn_scale != CENTIPAWN_SCALE
     ):
         raise ValueError("unsupported NNUE header")
+    scale = header.accumulator_scale
     if (
-        not 0 < accumulator_scale <= MAX_ACCUMULATOR_SCALE
-        or accumulator_scale & (accumulator_scale - 1)
-        or (magic == CRELU and accumulator_scale != MAX_ACCUMULATOR_SCALE)
+        not 0 < scale <= MAX_ACCUMULATOR_SCALE
+        or scale & (scale - 1)
+        or (header.magic == CRELU and scale != MAX_ACCUMULATOR_SCALE)
     ):
         raise ValueError("unsupported accumulator scale")
-    buckets = OUTPUT_COUNTS[magic]
+    return header
+
+
+def load(path: Path) -> Network:
+    data = path.read_bytes()
+    header = read_header(data)
+    width = header.width
+    buckets = OUTPUT_COUNTS[header.magic]
     count = (INPUTS + 1 + 2 * buckets) * width
     length = HEADER.size + 2 * count + 4 * buckets
     if width not in WIDTHS or len(data) != length:
@@ -172,7 +210,7 @@ def load(path: Path) -> Network:
     rows = np.frombuffer(data, "<i2", offset=HEADER.size, count=count).reshape(
         -1, width
     )
-    if magic != CRELU and accumulator_bound(rows[:INPUTS], rows[INPUTS]) > 32767:
+    if header.magic != CRELU and accumulator_bound(rows[:INPUTS], rows[INPUTS]) > 32767:
         raise ValueError("unsafe SCReLU accumulator range")
     return Network(
         weights=rows[:INPUTS],
@@ -181,6 +219,6 @@ def load(path: Path) -> Network:
         output_bias=np.frombuffer(data, "<i4", offset=length - 4 * buckets).astype(
             np.int64
         ),
-        squared=magic != CRELU,
-        accumulator_scale=accumulator_scale,
+        squared=header.magic != CRELU,
+        accumulator_scale=header.accumulator_scale,
     )

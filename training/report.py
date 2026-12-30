@@ -2,31 +2,55 @@ import argparse
 import json
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import Protocol
 
 import chess
 import numpy as np
-from label import Row, digest
-from network import CENTIPAWN_SCALE, Network, load
+from network import CENTIPAWN_SCALE, load
 from numpy.typing import ArrayLike, NDArray
+from records import Record, Row, digest, read_rows
+
+type Interval = tuple[float, float]
 
 
-class Group(TypedDict):
+class Predictor(Protocol):
+    def predict(self, fens: Sequence[str]) -> NDArray[np.int64]: ...
+
+
+class Options(Record):
+    data: Path
+    network: Path
+    reference: Path | None
+    validation_only: bool
+
+
+class Group(Record):
     positions: int
     classical: float
     calibrated: float
     integer: float
-    difference_95: list[float]
-    reference: NotRequired[float]
+    difference_95: Interval
+    reference: float | None
 
 
-class Evaluation(TypedDict):
+class Evaluation(Record):
     games: int
     groups: dict[str, Group]
     difference: float
-    difference_vs_calibrated_95: list[float]
+    difference_vs_calibrated_95: Interval
     passed: bool
-    difference_vs_reference_95: NotRequired[list[float]]
+    difference_vs_reference_95: Interval | None
+
+
+class Report(Record):
+    report_script_sha256: str
+    network_sha256: str
+    data_sha256: str
+    scale_cp: int
+    classical_multiplier: float
+    reference_sha256: str | None
+    validation: Evaluation
+    test: Evaluation | None
 
 
 def probability(cp: ArrayLike) -> NDArray[np.float64]:
@@ -34,57 +58,38 @@ def probability(cp: ArrayLike) -> NDArray[np.float64]:
 
 
 def fit_scale(rows: Sequence[Row]) -> float:
-    training = [r for r in rows if r["split"] == "train"]
+    training = [row for row in rows if row.split == "train"]
     if not training:
         raise ValueError("empty training split")
-    classical = np.array([row["classical_cp"] for row in training])
-    teacher = probability([row["cp"] for row in training])
-    return min(
-        (step / 40 for step in range(4, 161)),
-        key=lambda scale: np.mean((probability(scale * classical) - teacher) ** 2),
-    )
+    classical = np.array([row.classical_cp for row in training])
+    teacher = probability([row.cp for row in training])
+
+    def error(scale: float) -> float:
+        return float(np.mean((probability(scale * classical) - teacher) ** 2))
+
+    return min((step / 40 for step in range(4, 161)), key=error)
 
 
-def interval(games: ArrayLike, differences: ArrayLike) -> list[float]:
+def interval(games: Sequence[str], differences: NDArray[np.float64]) -> Interval:
     _, ids = np.unique(games, return_inverse=True)
     sizes = np.bincount(ids)
     sums = np.bincount(ids, weights=differences)
     rng = np.random.default_rng(126)
-    samples: list[float] = []
+    samples: list[NDArray[np.float64]] = []
     for _ in range(50):
         indices = rng.integers(len(sizes), size=(100, len(sizes)))
-        samples.extend(sums[indices].sum(axis=1) / sizes[indices].sum(axis=1))
-    return np.quantile(samples, [0.025, 0.975]).tolist()
+        samples.append(sums[indices].sum(axis=1) / sizes[indices].sum(axis=1))
+    means = np.concatenate(samples)
+    return float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))
 
 
-def evaluate(
-    rows: Sequence[Row],
-    network: Network,
-    scale: float,
-    reference: Network | None = None,
-) -> Evaluation:
-    if not rows:
-        raise ValueError("empty evaluation split")
-    fens = [row["fen"] for row in rows]
-    games = [row["game"] for row in rows]
-    teacher = np.array([row["cp"] for row in rows])
-    target = probability(teacher)
-    classical = np.array([row["classical_cp"] for row in rows])
-    prediction = probability(network.predict(fens))
-    if prediction.shape != target.shape or not np.isfinite(prediction).all():
-        raise ValueError("invalid network predictions")
-    baseline = (probability(classical) - target) ** 2
-    calibrated = (probability(scale * classical) - target) ** 2
-    integer = (prediction - target) ** 2
-    previous = None
-    if reference is not None:
-        previous = (probability(reference.predict(fens)) - target) ** 2
-    delta = integer - baseline
-    games = np.asarray(games)
+def position_groups(
+    fens: Sequence[str], teacher: NDArray[np.int64]
+) -> dict[str, NDArray[np.bool]]:
     white = np.array([fen.split()[1] == "w" for fen in fens])
     pieces = np.array([chess.popcount(chess.Board(fen).occupied) for fen in fens])
-    groups = {
-        "all": np.ones(len(rows), dtype=bool),
+    return {
+        "all": np.ones(len(fens), dtype=np.bool),
         "white": white,
         "black": ~white,
         "teacher within 100 cp": np.abs(teacher) <= 100,
@@ -92,35 +97,65 @@ def evaluate(
         "13-24 pieces": (pieces > 12) & (pieces <= 24),
         "25-32 pieces": pieces > 24,
     }
-    results: dict[str, Group] = {
-        name: {
-            "positions": int(mask.sum()),
-            "classical": float(baseline[mask].mean()),
-            "calibrated": float(calibrated[mask].mean()),
-            "integer": float(integer[mask].mean()),
-            "difference_95": interval(games[mask], delta[mask]),
-        }
-        for name, mask in groups.items()
+
+
+def evaluate(
+    rows: Sequence[Row],
+    network: Predictor,
+    scale: float,
+    reference: Predictor | None = None,
+) -> Evaluation:
+    if not rows:
+        raise ValueError("empty evaluation split")
+    fens = [row.fen for row in rows]
+    games = np.array([row.game for row in rows])
+    teacher = np.array([row.cp for row in rows], dtype=np.int64)
+    classical = np.array([row.classical_cp for row in rows], dtype=np.float64)
+    target = probability(teacher)
+
+    def errors(cp: NDArray[np.int64] | NDArray[np.float64]) -> NDArray[np.float64]:
+        if cp.shape != target.shape or not np.isfinite(cp).all():
+            raise ValueError("invalid predictions")
+        return (probability(cp) - target) ** 2
+
+    baseline = errors(classical)
+    calibrated = errors(scale * classical)
+    integer = errors(network.predict(fens))
+    previous = errors(reference.predict(fens)) if reference else None
+
+    def mean(values: NDArray[np.float64], mask: NDArray[np.bool]) -> float:
+        return float(values[mask].mean())
+
+    def difference(
+        other: NDArray[np.float64], mask: NDArray[np.bool] | slice = slice(None)
+    ) -> Interval:
+        return interval(games[mask].tolist(), (integer - other)[mask])
+
+    groups = {
+        name: Group(
+            positions=int(mask.sum()),
+            classical=mean(baseline, mask),
+            calibrated=mean(calibrated, mask),
+            integer=mean(integer, mask),
+            difference_95=difference(baseline, mask),
+            reference=None if previous is None else mean(previous, mask),
+        )
+        for name, mask in position_groups(fens, teacher).items()
         if mask.any()
     }
-    report: Evaluation = {
-        "games": len(set(games)),
-        "groups": results,
-        "difference": float(delta.mean()),
-        "difference_vs_calibrated_95": interval(games, integer - calibrated),
-        "passed": results["all"]["difference_95"][1] < 0,
-    }
-    if previous is not None:
-        for name, group in results.items():
-            group["reference"] = float(previous[groups[name]].mean())
-        against_reference = interval(games, integer - previous)
-        report["difference_vs_reference_95"] = against_reference
-        report["passed"] = (
-            report["passed"]
-            and report["difference_vs_calibrated_95"][1] < 0
-            and against_reference[1] < 0
-        )
-    return report
+    against_calibrated = difference(calibrated)
+    against_reference = None if previous is None else difference(previous)
+    required = [groups["all"].difference_95]
+    if against_reference:
+        required += [against_calibrated, against_reference]
+    return Evaluation(
+        games=len(set(games.tolist())),
+        groups=groups,
+        difference=float((integer - baseline).mean()),
+        difference_vs_calibrated_95=against_calibrated,
+        passed=all(high < 0 for _, high in required),
+        difference_vs_reference_95=against_reference,
+    )
 
 
 def main() -> None:
@@ -133,30 +168,31 @@ def main() -> None:
         help="require gains over this network and calibrated classical too",
     )
     parser.add_argument("--validation-only", action="store_true")
-    args = parser.parse_args()
-    network = load(args.network)
-    reference = load(args.reference) if args.reference else None
-    with args.data.open() as stream:
-        rows = [
-            row
-            for row in map(json.loads, stream)
-            if not args.validation_only or row["split"] != "test"
-        ]
+    options = Options.model_validate(vars(parser.parse_args()))
+    network = load(options.network)
+    reference = load(options.reference) if options.reference else None
+    rows = [
+        row
+        for row in read_rows(options.data)
+        if not options.validation_only or row.split != "test"
+    ]
     scale = fit_scale(rows)
-    report: dict[str, object] = {
-        "report_script_sha256": digest(Path(__file__)),
-        "network_sha256": digest(args.network),
-        "data_sha256": digest(args.data),
-        "scale_cp": CENTIPAWN_SCALE,
-        "classical_multiplier": scale,
-    }
-    if args.reference:
-        report["reference_sha256"] = digest(args.reference)
-    for split in ["validation"] if args.validation_only else ["validation", "test"]:
-        report[split] = evaluate(
-            [r for r in rows if r["split"] == split], network, scale, reference
-        )
-    print(json.dumps(report, indent=2, allow_nan=False))
+    validation = [row for row in rows if row.split == "validation"]
+    test = [row for row in rows if row.split == "test"]
+    report = Report(
+        report_script_sha256=digest(Path(__file__)),
+        network_sha256=digest(options.network),
+        data_sha256=digest(options.data),
+        scale_cp=CENTIPAWN_SCALE,
+        classical_multiplier=scale,
+        reference_sha256=digest(options.reference) if options.reference else None,
+        validation=evaluate(validation, network, scale, reference),
+        test=None
+        if options.validation_only
+        else evaluate(test, network, scale, reference),
+    )
+    content = report.model_dump(exclude_none=True)
+    print(json.dumps(content, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

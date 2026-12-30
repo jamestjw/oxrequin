@@ -1,5 +1,5 @@
+from collections.abc import Callable
 from pathlib import Path
-from typing import cast
 
 import numpy as np
 import torch
@@ -25,10 +25,12 @@ def dense(pieces: Tensor) -> Tensor:
 
 
 def array(parameter: Tensor) -> NDArray[np.float32]:
-    return cast(NDArray[np.float32], parameter.detach().cpu().numpy())
+    return np.asarray(parameter.detach().cpu().numpy(), dtype=np.float32)
 
 
 class Model(nn.Module):
+    __call__: Callable[[Tensor], Tensor]
+
     def __init__(
         self, width: int = WIDTH, *, squared: bool = False, phased: bool = False
     ) -> None:
@@ -57,10 +59,11 @@ class Model(nn.Module):
                 self.output.bias.copy_(shared.bias)
 
     def forward(self, x: Tensor) -> Tensor:
-        sums = self.hidden(x.float()).clamp(0, 1)
+        hidden: Tensor = self.hidden(x.float())
+        sums = hidden.clamp(0, 1)
         if self.squared:
             sums = sums.square()
-        scores = self.output(sums.flatten(1))
+        scores: Tensor = self.output(sums.flatten(1))
         if self.phased:
             bucket = phase(x[:, 0].sum(dim=1, dtype=torch.long)).clamp(0, BUCKETS - 1)
             scores = scores.gather(1, bucket[:, None])

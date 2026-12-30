@@ -1,5 +1,5 @@
 from collections.abc import Callable, Iterable
-from typing import cast
+from typing import Protocol, cast
 
 import numpy as np
 from numba import njit
@@ -13,6 +13,15 @@ BISHOP_RAYS = (2, 3, 6, 7)
 KNIGHT_JUMPS = ((2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1))
 WHITE_CAPTURES = ((1, -1), (1, 1))
 BLACK_CAPTURES = ((-1, -1), (-1, 1))
+
+
+class Integers[Index](Protocol):
+    def __getitem__(self, index: Index, /) -> int: ...
+    def __setitem__(self, index: Index | slice, value: int, /) -> None: ...
+
+
+type Vector = Integers[int]
+type Grid = Integers[tuple[int, int]]
 
 
 def kernel[F: Callable[..., object]](function: F) -> F:
@@ -34,10 +43,10 @@ def table(steps: Iterable[Step], distance: int = 1) -> NDArray[np.int64]:
     return np.array(bits, dtype=np.uint64).view(np.int64)
 
 
-KNIGHT_ATTACKS = table(KNIGHT_JUMPS)
-KING_ATTACKS = table(DIRECTIONS)
-PAWN_ATTACKS = np.stack([table(WHITE_CAPTURES), table(BLACK_CAPTURES)])
-RAYS = np.stack([table((step,), distance=7) for step in DIRECTIONS])
+KNIGHT_ATTACKS: Vector = table(KNIGHT_JUMPS)
+KING_ATTACKS: Vector = table(DIRECTIONS)
+PAWN_ATTACKS: Grid = np.stack([table(WHITE_CAPTURES), table(BLACK_CAPTURES)])
+RAYS: Grid = np.stack([table((step,), distance=7) for step in DIRECTIONS])
 
 
 @kernel

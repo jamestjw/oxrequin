@@ -1,49 +1,96 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pydantic==2.*"]
+# ///
 import argparse
 import statistics
 import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
-FIELDS = ("depth", "requested_depth", "rule50", "best", "score", "nodes")
+from records import Record
 
 
-def run(binary, args, output, *, env=None):
-    text = subprocess.check_output([binary, *args], text=True, env=env)
-    output.write_text(text)
-    cases = []
-    elapsed = None
-    for line in text.splitlines():
-        if " requested_depth=" in line:
-            name, *fields = line.split()
-            values = dict(field.split("=", 1) for field in fields)
-            cases.append((name, {key: values[key] for key in FIELDS}))
-        elif line.startswith("total nodes="):
-            elapsed = float(line.split("total_time=")[1])
-    if not cases or elapsed is None or elapsed <= 0:
-        raise ValueError(f"Incomplete benchmark in {output}")
-    return cases, elapsed
+class Options(Record):
+    before: str
+    after: str
+    output: Path
+    rule50: bool
 
 
-def main():
+@dataclass(frozen=True, kw_only=True)
+class Case:
+    name: str
+    depth: int
+    requested_depth: int
+    rule50: int
+    best: str
+    score: int
+    nodes: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class Bench:
+    cases: list[Case]
+    seconds: float
+
+
+def read_case(line: str) -> Case:
+    name, *fields = line.split()
+    values = dict(field.split("=", 1) for field in fields)
+    return Case(
+        name=name,
+        depth=int(values["depth"]),
+        requested_depth=int(values["requested_depth"]),
+        rule50=int(values["rule50"]),
+        best=values["best"],
+        score=int(values["score"]),
+        nodes=int(values["nodes"]),
+    )
+
+
+def read_bench(path: Path) -> Bench:
+    lines = path.read_text().splitlines()
+    cases = [read_case(line) for line in lines if " requested_depth=" in line]
+    totals = [line for line in lines if line.startswith("total nodes=")]
+    seconds = float(totals[-1].split("total_time=")[1]) if totals else 0
+    if not cases or seconds <= 0:
+        raise ValueError(f"Incomplete benchmark in {path}")
+    return Bench(cases=cases, seconds=seconds)
+
+
+def run(
+    binary: str | Path,
+    args: Sequence[str],
+    output: Path,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> Bench:
+    output.write_text(subprocess.check_output([binary, *args], text=True, env=env))
+    return read_bench(output)
+
+
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("before")
     parser.add_argument("after")
     parser.add_argument("output", type=Path)
     parser.add_argument("--rule50", action="store_true")
-    args = parser.parse_args()
-    args.output.mkdir(parents=True)
-    bench_args = ["rule50"] if args.rule50 else []
-    builds = [("before", args.before), ("after", args.after)]
-    times = {"before": [], "after": []}
-    reference = None
+    options = Options.model_validate(vars(parser.parse_args()))
+    options.output.mkdir(parents=True)
+    args = ["rule50"] if options.rule50 else []
+    builds = [("before", options.before), ("after", options.after)]
+    times: dict[str, list[float]] = {"before": [], "after": []}
+    reference: list[Case] = []
     for i in range(6):
         for label, binary in builds:
-            path = args.output / f"{label}-{i + 1}.txt"
-            cases, elapsed = run(binary, bench_args, path)
-            if reference is None:
-                reference = cases
-            if cases != reference:
+            path = options.output / f"{label}-{i + 1}.txt"
+            bench = run(binary, args, path)
+            reference = reference or bench.cases
+            if bench.cases != reference:
                 raise SystemExit(f"Search mismatch: compare {path} with before-1.txt")
-            times[label].append(elapsed)
+            times[label].append(bench.seconds)
         builds.reverse()
     print(f"All {len(reference)} cases matched in every run.")
     for label, samples in times.items():

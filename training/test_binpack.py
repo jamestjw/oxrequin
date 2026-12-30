@@ -18,7 +18,7 @@ MOVE_TYPES = {"normal": 0, "promotion": 1, "castling": 2, "en passant": 3}
 type Position = tuple[list[int], int]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Entry:
     board: chess.Board
     move: chess.Move
@@ -213,7 +213,7 @@ class BinpackTest(unittest.TestCase):
         self.assertEqual(rows, expected(entries, ply))
         return rows
 
-    def test_random_games_round_trip(self):
+    def test_random_games_round_trip(self) -> None:
         rng = random.Random(126)
         seen: Counter[tuple[str, bool, int]] = Counter()
         chunk = b""
@@ -244,7 +244,7 @@ class BinpackTest(unittest.TestCase):
             samples.keys.tolist(), [int(zobrist_key(pieces)) for pieces, _ in rows]
         )
 
-    def test_en_passant_that_exposes_the_king_is_not_encoded(self):
+    def test_en_passant_that_exposes_the_king_is_not_encoded(self) -> None:
         for fen in (
             "8/6pp/8/8/k2p3Q/8/4P2P/4K3 w - - 0 1",
             "8/6pp/8/8/R2p3k/8/4P2P/4K3 w - - 0 1",
@@ -255,7 +255,7 @@ class BinpackTest(unittest.TestCase):
                 with self.subTest(fen=fen, double_push=name):
                     self.assertEqual(len(self.assert_round_trip(chain)), 4)
 
-    def test_legal_en_passant_from_the_stem_and_the_movetext(self):
+    def test_legal_en_passant_from_the_stem_and_the_movetext(self) -> None:
         board = chess.Board("4k3/6pp/8/8/3p4/8/4P1P1/4K3 w - - 0 1")
         entries = play(board, ["e2e4", "d4e3", "g2g3", "h7h6"], [1, 2, 3, 4])
         self.assertEqual(
@@ -263,7 +263,7 @@ class BinpackTest(unittest.TestCase):
         )
         self.assert_round_trip(entries[1:])
 
-    def test_stem_moves_of_every_kind(self):
+    def test_stem_moves_of_every_kind(self) -> None:
         for fen, move in (
             ("r3k2r/p7/8/8/8/8/P7/R3K2R w KQkq - 0 1", "e1c1"),
             ("r3k2r/p7/8/8/8/8/P7/R3K2R b KQkq - 0 1", "e8g8"),
@@ -276,21 +276,21 @@ class BinpackTest(unittest.TestCase):
             with self.subTest(move=move):
                 self.assert_round_trip(play(board, [move, reply], [5, 6]))
 
-    def test_scores_wrap_around_16_bits(self):
+    def test_scores_wrap_around_16_bits(self) -> None:
         board = chess.Board()
         moves = ["g1f3", "g8f6", "f3g1", "f6g8", "b1c3"]
         scores = [32_000, 32_767, 5, -32_768, -7]
         rows = self.assert_round_trip(play(board, moves, scores))
         self.assertEqual([score for _, score in rows], [5, -7])
 
-    def test_drop_early_and_extreme_positions(self):
+    def test_drop_early_and_extreme_positions(self) -> None:
         moves = ["g1f3", "g8f6", "f3g1", "f6g8"]
         entries = play(chess.Board(), moves, [10_000, 10_001, -10_000, -10_001])
         rows = self.assert_round_trip(entries, ply=16)
         self.assertEqual([score for _, score in rows], [10_000, -10_000])
         self.assertEqual(len(self.assert_round_trip(entries, ply=14)), 1)
 
-    def test_malformed_chains(self):
+    def test_malformed_chains(self) -> None:
         game = play(chess.Board(), ["e2e4", "e7e5", "g1f3"], [30, -30, 30])
         good = encode_chain(game, 20)
         rook = stem("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", "e1e2")
@@ -322,7 +322,7 @@ class BinpackTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 decode(chunk)
 
-    def test_corrupted_bytes_never_escape_the_format(self):
+    def test_corrupted_bytes_never_escape_the_format(self) -> None:
         rng = random.Random(126)
         good = b"".join(encode_chain(random_game(rng), 0) for _ in range(5))
         rejected = 0
@@ -340,19 +340,19 @@ class BinpackTest(unittest.TestCase):
 
 
 class ChunkIndexTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "test.binpack"
 
-    def test_chunks_in_file_order(self):
+    def test_chunks_in_file_order(self) -> None:
         self.path.write_bytes(encode_file([b"abc", b"", b"defg"]))
         chunks = chunk_index(self.path)
         self.assertEqual(
             [read_chunk(self.path, chunk) for chunk in chunks], [b"abc", b"", b"defg"]
         )
 
-    def test_malformed_files(self):
+    def test_malformed_files(self) -> None:
         good = encode_file([b"abc", b"defg"])
         for name, data in {
             "magic": good.replace(b"BINP", b"BINQ"),
