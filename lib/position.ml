@@ -1220,6 +1220,19 @@ module Position = struct
   ;;
 
   let is_threefold_repetition { st = { repetition; _ }; _ } = repetition < 0
+
+  let has_repeated { st; _ } =
+    let rec helper plies st =
+      plies >= 4
+      && (st.repetition <> 0
+          ||
+          match st.previous with
+          | Some previous -> helper (plies - 1) previous
+          | None -> false)
+    in
+    helper (Int.min st.rule50 st.plies_from_null) st
+  ;;
+
   let dark_squares = BB.box (UInt64.unbox (UInt64.of_int64 0xaa55aa55aa55aa55L))
   let light_squares = BB.bb_not dark_squares
 

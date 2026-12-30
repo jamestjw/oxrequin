@@ -89,8 +89,9 @@ with classical evaluation.
 ## Use Syzygy tablebases
 
 The Docker image includes Fathom and the three-, four-, and five-piece
-win, draw, and loss (WDL) tables. The engine loads them from `/app/syzygy`
-at startup. You can use the bundled tables offline.
+win, draw, and loss (WDL) tables. It also has distance-to-zero (DTZ) tables for
+[some endings](UCI.md#docker-image-contents). The engine loads all of them from
+`/app/syzygy` at startup. You can use the bundled tables offline.
 
 ### Check the Docker image
 
@@ -118,7 +119,7 @@ The default local build skips Fathom. To enable probes on Linux:
    directory with `tbprobe.h` and `tbconfig.h`. Set `LIBRARY_PATH` to the
    directory with `libfathom`. For a shared library, add that directory to
    `LD_LIBRARY_PATH` too.
-3. Build the engine and start it with the directory that contains your `.rtbw` files.
+3. Build the engine and start it with the directory that contains your table files.
 
    ```sh
    OXREQUIN_FATHOM=1 opam exec -- dune build --profile release

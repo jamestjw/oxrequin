@@ -1,11 +1,11 @@
 ---
 name: lichess-blunder-analysis
-description: Analyze OxRequin's Lichess bot games for blunders on both bot accounts, replay them on the current release, close the ones that no longer matter, and turn the rest into experiment ideas. Use whenever asked to fetch or review the bots' recent games, look for blunders or mistakes, explain why the bots lose, find engine weaknesses or new experiment ideas from real games, recheck old blunder positions, or continue a previous game analysis.
+description: Analyze OxRequin's Lichess bot games for blunders on all three bot accounts, replay them on the current release, close the ones that no longer matter, and turn the rest into experiment ideas. Use whenever asked to fetch or review the bots' recent games, look for blunders or mistakes, explain why the bots lose, find engine weaknesses or new experiment ideas from real games, recheck old blunder positions, or continue a previous game analysis.
 ---
 
 # Lichess blunder analysis
 
-Run every command from the root of an OxRequin worktree. The bots play as `babysharkdoodoodoo` and `RequinIsBack`.
+Run every command from the root of an OxRequin worktree. The bots play as `babysharkdoodoodoo`, `RequinIsBack`, and `LeaMoreau`.
 
 One script does the fetching, scoring, replaying, and bookkeeping. Your work is to explain the results and suggest experiments. Don't write your own code for a step the script covers. Earlier one-off code reported no games for an account that had 49, and errors like that look like valid results.
 
@@ -22,11 +22,12 @@ Run it in the background. About 100 games take 20 to 30 minutes on four cores. I
 The script does these steps in order:
 
 1. Finds the newest `analysis/state.json` in any worktree and copies it here. This file is the tracker of analyzed games and known positions.
-2. Fetches both accounts, starting one day before the last search so that games in progress at that time are not missed. It also fetches the games behind positions that are still open.
+2. Fetches every account, starting one day before its last search so that games in progress at that time are not missed. An account that is new to the tracker starts one day before the tracker's last search. Pass `--since` to go back further. It also fetches the games behind positions that are still open.
 3. Pulls the latest release image, which is the engine the bots run. It checks that the network loads, that every tablebase file is correct, and that both engines probe the tables.
 4. Scores each bot move with Stockfish at depth 14, then rechecks suspects at depth 20.
 5. Replays confirmed mistakes and open positions on the release, with the bots' thread count. It plays each one three times with the clocks from the game and three times with a quarter of the time, because the bots' hardware may be slower than this machine. Stockfish judges each choice, and a position closes only if all six are fine.
-6. Writes `analysis/reports/<run>.md`.
+6. Lists the new games where a bot had a tablebase win but did not win it. The other steps skip positions with five pieces or fewer, so this is the only check of those endings.
+7. Writes `analysis/reports/<run>.md`.
 
 You don't need to wait for a running engine match, because the script uses only the cores that no match has claimed. If every core is taken, it stops with an error.
 
@@ -40,7 +41,7 @@ Three errors need a decision:
 
 ## 2. Explain the results
 
-Read the report. It lists the results, the error rates, and the positions that the release still gets wrong. Replace its two `TODO` lines.
+Read the report. It lists the results, the error rates, the tablebase wins that were not won, and the positions that the release still gets wrong. Replace its two `TODO` lines.
 
 **What the mistakes have in common.** Look for patterns across positions, because one position rarely justifies a change. Read the search and evaluation code before you name a cause. Say whether each claim is measured, inferred, or a guess. Check a suspected cause with a small test where you can. For example, search the position deeper to separate a search problem from an evaluation problem.
 
@@ -62,7 +63,7 @@ This is the only step that updates the tracker. It refuses to run if a step is i
 
 Closed positions stay closed. Never replay or report them again.
 
-Then tell the user, in this order: the experiment ideas, the results for each account, how many positions were closed and how many remain open, and anything skipped. Link the report.
+Then tell the user, in this order: the experiment ideas, the results for each account, any tablebase wins that were not won, how many positions were closed and how many remain open, and anything skipped. Link the report.
 
 ## Changing the scripts
 

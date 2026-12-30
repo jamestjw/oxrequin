@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: plans-every-account
+expected_outcome: |
+  Plans the bundled analyze and finish commands for every account, without custom fetching or scoring code.
