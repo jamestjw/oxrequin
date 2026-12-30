@@ -16,14 +16,17 @@ at `10+0.1`. The estimated gain was **+228 ± 31 Elo**.
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
 | Test80 512 vs December | 10+0.1 | Held out | 344 | 45 | 131 | +228 ± 31 | [2, 20, 37, 79, 122] |
 | Test80 512 vs December, four threads | 3+0.03 | Held out | 183 | 39 | 78 | +182 ± 32 | [1, 4, 45, 50, 50] |
+| Test80 512 vs December, with tablebases | 5+0.05 | Held out | 262 | 29 | 109 | +231 ± 29 | [0, 7, 29, 88, 76] |
 | Test80 256 vs December | 10+0.1 | Held out | 449 | 68 | 283 | +180 ± 20 | [4, 22, 92, 153, 129] |
 | Test80 512 vs Test80 256 | 5+0.05 | Development | 302 | 159 | 523 | +51 ± 14 | [9, 86, 189, 169, 39] |
 | Test80 256 vs Test80 128 | 5+0.05 | Development | 239 | 59 | 248 | +119 ± 21 | [5, 20, 86, 114, 48] |
 | Test80 128 vs December | 5+0.05 | Development | 354 | 163 | 189 | +96 ± 23 | [19, 49, 101, 90, 94] |
 
-Both sides ran identical `v0.1.35` executables with a 32 MB hash table and
-all 145 bundled Syzygy files. They used one thread unless the table
-says otherwise. We played each opening twice with colors reversed. No game ended by a time loss, a crash or an illegal move.
+Both sides ran identical `v0.1.35` executables with a 32 MB hash table. They used
+one thread unless the table says otherwise. We played each opening twice with
+colors reversed. Only the match marked with tablebases used the Syzygy files,
+with the engine from the released Docker image. We built the engine for the
+other matches without tablebase support. No game ended by a time loss, a crash or an illegal move.
 
 The three matches at `5+0.05` used the first 1,500
 [development openings](../bin/balanced-2000.epd) with seeds 403, 402 and 401.
@@ -31,8 +34,8 @@ Each stopped when a sequential probability ratio test accepted a gain of
 5 normalized Elo against zero, with both error rates at 5%. Stopping early
 can inflate the estimates.
 
-The three matches on held-out openings used the last 500 openings of the same
-file with seeds 503, 504 and 502. We fixed their lengths before the first game
+The four matches on held-out openings used the last 500 openings of the same
+file with seeds 503, 504, 505 and 502. We fixed their lengths before the first game
 and did not stop them early. We chose 260 pairs instead of 400 for the 512-unit
 network because of the time available. The interval had to stay above zero.
 
@@ -48,6 +51,11 @@ three times for one second each with one thread on an otherwise busy machine.
 | December | 2,071,000 | 15.5 |
 | Test80, 256 units | 1,826,000 | 15.2 |
 | Test80, 512 units | 1,605,000 | 14.9 |
+
+At depth 12 without tablebases, December solves all 14
+[tactical positions](../test/fixtures/tactics.epd) and Test80 512 solves 13. It
+finds the rook promotion in the Saavedra study at depth 13. December finds it
+at depth 2.
 
 ## Training data
 
