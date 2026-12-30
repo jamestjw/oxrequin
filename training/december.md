@@ -6,12 +6,14 @@ in the Docker image. Both use 128 hidden units, SCReLU activation, and
 
 ## Match results
 
-December beat November at both time controls. November beat October in
-separate matches. We used `v0.1.27` for all four matches. None measured
-December against October directly.
+December scored **64.10%** against October in 592 games at `5+0.05`.
+The estimated gain was **+100.74 Elo** on `ea2ac0d`. This build predates
+the changes to capture ordering in #44 and bishop and knight endings in
+#46. The four matches involving November used `v0.1.27`.
 
 | Candidate vs control | Clock | Wins | Losses | Draws | Conventional Elo (95%) |
 | --- | --- | ---: | ---: | ---: | ---: |
+| December vs October | 5+0.05 | 255 | 88 | 249 | +100.74 [+80.65, +122.18] |
 | November vs October | 5+0.05 | 331 | 161 | 320 | +73.83 [+55.67, +92.86] |
 | November vs October | 30+0.3 | 270 | 117 | 347 | +73.50 [+56.34, +91.52] |
 | December vs November | 5+0.05 | 521 | 347 | 486 | +44.90 [+30.10, +59.86] |
@@ -21,13 +23,20 @@ Both sides ran identical executables with one thread, a 24 MB hash table,
 and all 145 bundled Syzygy files. We played each opening twice with
 colors reversed. Only complete pairs counted.
 
-All four matches passed a sequential probability ratio test for a gain
+All five matches passed a sequential probability ratio test for a gain
 of 5 normalized Elo against a baseline of zero. We set both error rates
 to 5%. The table reports conventional Elo. We estimated the 95% intervals
 by resampling opening pairs 5,000 times with seed 126. Stopping early
 can inflate the estimates.
 
-For December's `30+0.3` match, we sampled 500 fresh openings from
+For December against October we shuffled the first 1,500
+[development openings](../bin/balanced-2000.epd) with seed 155.
+The test stopped after 296 complete pairs. We replayed all 592 games
+and excluded three unfinished games. Use the direct result to compare
+the two networks. Adding the gains against November would mix results
+from different matches.
+
+For December against November at `30+0.3`, we sampled 500 fresh openings from
 [Stockfish's opening book](https://github.com/official-stockfish/books/blob/37751b08db745aa02babfa74056dd1168b9da803/8moves_v3.pgn.zip)
 with seed 136. We took 100 openings from each ECO group, A through E.
 No opening shared a pawn structure with the original 2,000 openings.
@@ -95,6 +104,33 @@ score, then measured the mean squared difference.
 We compared both networks on the same positions and resampled whole
 games 5,000 times with seed 126. The last row is an exploratory result.
 
+## Testing 256 hidden units
+
+In the [earlier width test](generation-two.md#full-validation-results),
+256 units increased validation loss at all three seeds. We repeated the
+comparison with December's 5,126,662 training positions, file reflection
+and interpolated outputs. We changed only the width. All four fits
+selected epoch 60. The 128-unit control at seed 126 reproduced the
+released network byte for byte.
+
+| Split | Seed | Loss at 128 | Loss at 256 | Reduction | Paired 95% interval for 256 minus 128 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Validation | 126 | 0.01025414 | 0.00968217 | 5.58% | [−0.0006494, −0.0004934] |
+| Validation | 127 | 0.01027887 | 0.00970637 | 5.57% | [−0.0006507, −0.0004952] |
+| Test | 126 | 0.01027836 | 0.00970818 | 5.55% | [−0.0006483, −0.0004916] |
+
+After both validation runs passed, we compared the seed-126 networks
+on the same 190,641 December test positions used above. Loss fell by
+2.95% with 6–12 pieces, 4.37% with 13–24 and 7.55% with 25–32.
+The engine and Python agreed on the first 10,000 scores for each
+network on each split we evaluated.
+
+Both widths solved all 14 tactics by depth seven on `v0.1.27`.
+Both scored White's repetition as a draw at depth seven. Black's score
+reached zero at depth six with 256 units and depth eight with 128.
+The image still uses 128 units. We need timed games to learn whether
+the better predictions offset the cost of evaluating a wider network.
+
 ## SHA-256 checksums
 
 | Artifact | Digest |
@@ -102,6 +138,7 @@ games 5,000 times with seed 126. The last row is an exploratory result.
 | October network | `94f515a5f3afe8667322838e525b76772c8e170208a62e853db90a3a1036a8ac` |
 | November network | `fcc078b9b596bd25abbce3f1499265ec077a8161c152239a470f965a8d4ffc04` |
 | December network | `7fdd6a4285b5ac8ad835c240f604170c104bd4ba6a25290d12cb6d66416efee8` |
+| December, 256 units, seed 126 | `7c91fa972428c60c5509a41614e6828d4da169cb758708a0da3f6e40361585f9` |
 | December sample | `33105f6a7274aafbde16c06b7d2420cffedc54e3adb394bdf9630003de05a0d0` |
 | Combined file | `bad5d9cef96e9f52a8129456ba06ccc9973ec68334bc4e3f9770f291a8cd619a` |
 | Confirmation book | `7ff820dd2de954a8331319fb4b7e98a90043bc4c6b19810919cbd246d1929aca` |

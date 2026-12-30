@@ -4,9 +4,13 @@ The Docker image loads the [December network](../networks/oxrequin.nnue) by defa
 For a local build, [set `EvalFile`](../UCI.md#evaluation).
 The [architecture diagrams](architecture.md) show how the engine selects one of 27 outputs based on the number of pieces.
 
-In [matches on `v0.1.27`](december.md#match-results), December beat November at both time controls.
-November also beat [October](interpolation.md) at both time controls.
-The Elo estimates apply to the search code in `v0.1.27`.
+December scored 64.10% in a [592-game match against October](december.md#match-results)
+at `5+0.05` on `ea2ac0d`. In separate matches on `v0.1.27`, December beat November
+and November beat [October](interpolation.md) at both `5+0.05` and `30+0.3`.
+
+[Doubling the hidden layer to 256 units](december.md#testing-256-hidden-units)
+reduced prediction loss by 5.55% on the December test set. Its playing strength
+is still unmeasured.
 
 ## Pilot
 

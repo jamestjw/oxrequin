@@ -34,8 +34,9 @@ the gain.
 ## Changes that worked
 
 Each match used one thread unless the row says otherwise.
-We used November as a reference in the [network tests](training/december.md).
-The Docker image switched directly from October to December.
+The Docker image switched directly from October to December. We tested
+[December against October](training/december.md#match-results) on `ea2ac0d`
+and used `v0.1.27` for the matches involving November.
 
 | Date | Change | Time control | Games | Elo (95%) | Ptnml(0-2) | PR |
 | --- | --- | --- | ---: | ---: | --- | --- |
@@ -49,6 +50,7 @@ The Docker image switched directly from October to December.
 | 2026-12-27 | Futility pruning, with four threads | 3+0.03 | 400 | +66 [+41, +91] | [5, 34, 68, 67, 26] | #39 |
 | 2026-12-28 | Search equal captures before killers and quiet moves, instead of after them | 10+0.1 | 648 | +40 [+23, +57] | [8, 54, 142, 96, 24] | #44 |
 | 2026-12-28 | Search equal captures earlier, with four threads | 3+0.03 | 400 | +45 [+21, +68] | [5, 41, 70, 66, 18] | #44 |
+| 2026-12-28 | December vs October on `ea2ac0d` | 5+0.05 | 592 | +101 [+81, +122] | [4, 36, 95, 111, 50] | #45 |
 | 2026-12-27 | November `fcc078b9b596` vs October on `v0.1.27` | 5+0.05 | 812 | +74 [+56, +93] | [17, 56, 141, 124, 68] | None |
 | 2026-12-27 | November vs October on `v0.1.27` | 30+0.3 | 734 | +74 [+56, +92] | [6, 52, 139, 123, 47] | None |
 | 2026-12-28 | December `7fdd6a4285b5` vs November on `v0.1.27` | 5+0.05 | 1354 | +45 [+30, +60] | [46, 120, 224, 188, 99] | #45 |
@@ -118,12 +120,26 @@ moves without counting them as nodes. In one second it still searched 0.75 plies
 
 Tune again after a new network, because the margins depend on the scale of the evaluation.
 
+## Network prediction tests
+
+On 2026-12-28 we [retested 256 hidden units](training/december.md#testing-256-hidden-units)
+on December's 5,126,662 training positions. Validation loss fell by 5.58%
+at seed 126 and 5.57% at seed 127. Test loss fell by 5.55% at seed 126.
+Both widths solved all 14 tactics by depth seven. No games have been played
+between these networks.
+
 ## Training changes that showed no gain
 
 | Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
 | --- | --- | ---: | ---: | --- | --- |
 | 2026-12-27 | Train November for 120 epochs instead of 60 on `v0.1.27` at 5+0.05 | 2000 | +0.17 [−10.95, +11.30] | [71, 237, 381, 242, 69] | Not known. Test loss fell 1.65%. Retry if a larger dataset still gives the lowest validation loss at the last epoch. |
 | 2026-12-28 | Replace 450,000 November training positions with quiet positions after two random moves | 0 | No match | No match | We stopped after validation. The upper 95% bounds on the increase in loss exceeded the 1% limit at both seeds. The bounds were 1.69% for seed 126 and 1.50% for seed 127. Retry with positions from search. |
+
+On 2026-12-28 we tried a 500-node Stockfish search to skip positions
+where the best move was a capture or promotion. On 2,048 positions from
+203 January games, the filter discarded 37 of the 820 usable labels.
+It retained 95.49%, below the 99% target. Measured time rose from 52.33
+to 69.64 seconds. We kept the full 5,000-node search.
 
 ## Search changes that showed no gain
 
@@ -256,6 +272,17 @@ We ran these experiments before the port to OxRequin and have no match results f
 Retry one of these ideas only with a specific hypothesis and a new baseline.
 
 ## Speed changes that showed no gain
+
+On 2026-12-28 we tested an alternative AVX2 implementation of the
+SCReLU output calculation. It preserved all 288 December depth-nine
+searches across 29,114,678 nodes. We alternated the builds for 12 pairs
+on each of two physical cores. Both 95% intervals for the main suite
+included zero, so we kept the original implementation.
+
+| December suite | CPU 0, median change in CPU time (95%) | CPU 1, median change in CPU time (95%) |
+| --- | ---: | ---: |
+| Main | −0.97% [−1.37%, +0.28%] | −1.49% [−2.96%, +0.77%] |
+| Rule 50 | −2.04% [−2.55%, −1.62%] | −1.79% [−2.66%, −0.35%] |
 
 These changes kept the search identical on eight positions at depth 12. The
 table gives the change in instructions per node, which repeats exactly between
