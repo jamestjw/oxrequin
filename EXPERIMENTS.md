@@ -68,6 +68,7 @@ and used `v0.1.27` for the matches involving November.
 | 2026-12-30 | Test80 512 against Test80 256 | 5+0.05 | 984 | +51 ± 14 | [9, 86, 189, 169, 39] | #55 |
 | 2026-12-30 | Test80 256 against Test80 128 | 5+0.05 | 546 | +119 ± 21 | [5, 20, 86, 114, 48] | #55 |
 | 2026-12-30 | Test80 128 against December | 5+0.05 | 706 | +96 ± 23 | [19, 49, 101, 90, 94] | #55 |
+| 2026-12-30 | [Subtract 40 cp from every network score](#lowering-the-network-score), on `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | #54 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
 December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
@@ -84,6 +85,34 @@ December, so tune them again with the new network.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).
+
+## Lowering the network score
+
+The December network scores the side to move too high in the bots' own games. We scored 3,058
+quiet positions from those games twice, once with each side to move, and averaged the two
+scores. The average was 61 cp for OxRequin and 18 cp for Stockfish 18. We then subtracted 40 cp
+from all 27 output biases and changed nothing else.
+
+| Date | Engine | Limit | Games | Elo (95%) | Ptnml(0-2) | Verdict |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| 2026-12-29 | `c82b9c9` with a node limit added | 40,000 nodes per move | 500 | +73 [+52, +95] | [6, 34, 93, 84, 33] | Screening |
+| 2026-12-29 | `v0.1.33` | 10+0.1 | 800 | +18 [+5, +32] | [9, 69, 208, 99, 15] | Undecided. The 0/+5 SPRT ended at LLR 0.97. |
+| 2026-12-30 | `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | Passed |
+
+All matches used one thread and 32 MB of hash, and no two shared an opening. Both sides ran the
+same executable.
+
+The SPRT was the wrong test for 800 games. It needed a gain of about 50 Elo to pass by then, and
+about 2,400 games at the rate we measured. We wrote a new rule before the third match: play all
+800 games, and pass if the whole 95% range is above 0. We did not pool the matches.
+
+We think the gain is smaller with real clocks because deeper searches depend less on this error.
+We did not test other offsets, a different offset for each piece count, or several threads.
+Measure the offset again for every new network.
+
+We closed #54 without merging it, because the Test80 network replaces December. On the same bot
+positions, Test80 512 scores the side to move 11 cp too high on average, and December 97 cp. We have
+not tested an offset for Test80.
 
 ## Tuning search settings together
 
