@@ -11,10 +11,12 @@ The September model (`OXNNUE03`) beat classical at [5+0.05](file-reflection.md#s
 | November | 3,009,026 | 27 | 30,164 |
 | [December](december.md) | 5,126,662 | 27 | 22,429 |
 
-The bundled [Test80 network](test80.md) has 512 hidden units per view, 27 outputs and a
-maximum accumulator bound of 21,405. It trained on 4,800,380,928 examples, which include
-repeats, without file reflection. The diagrams below show the 128 units of the older
-networks. For Test80, read 512 instead of 128 and 1,024 activations instead of 256.
+The bundled [Test80 network](test80.md) has 512 hidden units per view and 27 outputs. Its
+maximum accumulator bound is 21,405. We trained it on 4,800,380,928 examples, including
+repeats, and did not reflect files.
+
+The diagrams show the older networks, which have 128 hidden units per view and 256
+activations. Test80 has 512 hidden units per view and 1,024 activations.
 
 ## From training to search
 

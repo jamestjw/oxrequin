@@ -77,11 +77,11 @@ its opponent's replies and never lost on time. Expect a smaller gain on Lichess:
 search, the engine predicted 54% [49%, 59%] of 400 replies from real bot games, and opponents there
 may ponder too.
 
-The Test80 matches used no Syzygy tablebases unless the row says so.
-The Test80 networks learn from quiet positions in Stockfish's engine games, not human games.
-Test80 256 trained on four times as many examples as Test80 128, so that match does not isolate
-the width. Test80 512 trained exactly like Test80 256. The search settings were tuned with
-December, so tune them again with the new network.
+The Test80 networks learned from games that Leela Chess Zero played against itself. December
+learned from human games. The Test80 matches ran without Syzygy tablebases unless the row names
+them. Test80 256 and Test80 512 differ only in width. Test80 256 also trained for four times as
+long as Test80 128, so their match does not measure width alone. We tuned the search settings with
+December. Tune them again with Test80.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).
@@ -89,9 +89,9 @@ experiments behind the networks, read the [training notes](training/README.md).
 ## Lowering the network score
 
 The December network scores the side to move too high in the bots' own games. We scored 3,058
-quiet positions from those games twice, once with each side to move, and averaged the two
-scores. The average was 61 cp for OxRequin and 18 cp for Stockfish 18. We then subtracted 40 cp
-from all 27 output biases and changed nothing else.
+quiet positions from those games twice, once with each side to move, and averaged the two scores.
+The average was 61 cp for OxRequin and 18 cp for Stockfish 18. We then lowered every score by
+40 cp through the 27 output biases. Nothing else changed.
 
 | Date | Engine | Limit | Games | Elo (95%) | Ptnml(0-2) | Verdict |
 | --- | --- | --- | ---: | ---: | --- | --- |
@@ -99,20 +99,20 @@ from all 27 output biases and changed nothing else.
 | 2026-12-29 | `v0.1.33` | 10+0.1 | 800 | +18 [+5, +32] | [9, 69, 208, 99, 15] | Undecided. The 0/+5 SPRT ended at LLR 0.97. |
 | 2026-12-30 | `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | Passed |
 
-All matches used one thread and 32 MB of hash, and no two shared an opening. Both sides ran the
-same executable.
+Both sides ran the same executable with one thread and a 32 MB hash table. No two matches shared
+an opening.
 
-The SPRT was the wrong test for 800 games. It needed a gain of about 50 Elo to pass by then, and
-about 2,400 games at the rate we measured. We wrote a new rule before the third match: play all
-800 games, and pass if the whole 95% range is above 0. We did not pool the matches.
+The SPRT was the wrong test for 800 games. To pass within 800 games, it needed a gain of about
+50 Elo. At the gain we measured, it needed about 2,400 games. Before the third match, we wrote a new
+rule: play all 800 games, and pass if the whole 95% range is above 0. We did not pool the matches.
 
 We think the gain is smaller with real clocks because deeper searches depend less on this error.
-We did not test other offsets, a different offset for each piece count, or several threads.
-Measure the offset again for every new network.
+We did not test other offsets, a separate offset for each piece count, or several threads.
 
-We closed #54 without merging it, because the Test80 network replaces December. On the same bot
-positions, Test80 512 scores the side to move 11 cp too high on average, and December 97 cp. We have
-not tested an offset for Test80.
+We closed #54 without merging it, because Test80 replaces December. Compared with a reference search
+on the same bot positions, Test80 512 scores the side to move 11 cp too high on average. December
+scores it 97 cp too high. We have not tested an offset for Test80. Measure the offset again for every
+new network.
 
 ## Tuning search settings together
 
@@ -444,12 +444,12 @@ Repeat the wider conversion test after changing search or these weights.
 
 ## Other findings
 
-- **Correcting the evaluation from earlier search results looks useful but is not confirmed.** On
-  2026-12-30 we tested the idea again with one change: besides pawn structure, it now also learns from
-  each side's other pieces. With the Test80 512 network on both sides it scored +16 ± 14 Elo over 760
-  games at 5+0.05 (Ptnml [6, 74, 192, 94, 14]). The SPRT was still undecided at the planned length.
-  Neither side used tablebases. With the December network, it took about 10% more CPU time at depth 12.
-  Confirm it on held-out openings at 10+0.1 before merging it (commit `92eb188`).
+- **Correcting the evaluation from earlier search results may help, but we have not confirmed it.** On
+  2026-12-30 we tested the idea again with one change. The correction now learns from each side's
+  other pieces as well as from pawn structure. It scored +16 ± 14 Elo over 760 games at 5+0.05, with
+  Ptnml [6, 74, 192, 94, 14]. Both sides used Test80 512 and no tablebases. The SPRT was undecided at
+  the planned length. With December, the change took 10% more CPU time at depth 12. Before you merge
+  commit `92eb188`, confirm it at 10+0.1 on held-out openings.
 - **No single pruning rule explains the remaining blunders.** On 2026-12-27 we took 31
   positions where the bot had blundered, and turned off one pruning rule at a time. The
   unchanged engine played 13 bad moves. The variants played between 11 and 18. Each
