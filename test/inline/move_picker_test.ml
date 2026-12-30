@@ -134,8 +134,12 @@ let%test_unit "history orders rewarded quiet moves first and penalized ones last
 
 let%test_unit "a rewarded reply is preferred only after the move it answered" =
   let history_tbl = History.mk () in
-  let after_e5 = History.previous_move (T.mk_move T.E5 T.E7) T.B_PAWN in
-  let after_c5 = History.previous_move (T.mk_move T.C5 T.C7) T.B_PAWN in
+  let after_e5 =
+    History.after_move History.no_previous_move (T.mk_move T.E5 T.E7) T.B_PAWN
+  in
+  let after_c5 =
+    History.after_move History.no_previous_move (T.mk_move T.C5 T.C7) T.B_PAWN
+  in
   let knight = T.mk_move T.F3 T.G1 in
   let pawn = T.mk_move T.C3 T.C2 in
   History.update history_tbl ~previous:after_e5 knight 4 T.W_KNIGHT;
@@ -153,4 +157,47 @@ let%test_unit "a rewarded reply is preferred only after the move it answered" =
   in
   [%test_result: string] (first_move after_e5) ~expect:"g1f3";
   [%test_result: string] (first_move after_c5) ~expect:"c2c3"
+;;
+
+let%test_unit "a rewarded follow-up is preferred only after the side's own earlier move" =
+  let history_tbl = History.mk () in
+  let black_reply = T.mk_move T.E5 T.E7 in
+  let after own_move piece =
+    let previous = History.after_move History.no_previous_move own_move piece in
+    History.after_move previous black_reply T.B_PAWN
+  in
+  let after_e4 = after (T.mk_move T.E4 T.E2) T.W_PAWN in
+  let after_nc3 = after (T.mk_move T.C3 T.B1) T.W_KNIGHT in
+  let knight = T.mk_move T.F3 T.G1 in
+  History.update history_tbl ~previous:after_e4 knight 4 T.W_KNIGHT;
+  let score previous = History.get history_tbl ~previous knight T.W_KNIGHT in
+  assert (score after_e4 > score after_nc3);
+  assert (score after_nc3 > score History.no_previous_move)
+;;
+
+let%test_unit "capture history orders captures of equal victims" =
+  let pos = P.from_fen "4k3/8/8/2p1p3/1P3P2/8/8/4K3 w - - 0 1" |> Stdlib.Result.get_ok in
+  let history_tbl = History.mk () in
+  let first_capture () =
+    Move_picker.fold_until
+      pos
+      ~history_tbl
+      ~previous:History.no_previous_move
+      ~hash_move:None
+      ~killer_moves:[]
+      ~init:()
+      ~f:(fun () _ move -> Stop (T.show_move move))
+      ~finish:(fun () -> failwith "expected a capture")
+  in
+  let prefer rewarded penalized =
+    History.update_capture history_tbl rewarded 8 T.W_PAWN ~victim:(Some T.B_PAWN);
+    History.penalize_capture history_tbl penalized 8 T.W_PAWN ~victim:(Some T.B_PAWN)
+  in
+  let bxc5 = T.mk_move T.C5 T.B4 in
+  let fxe5 = T.mk_move T.E5 T.F4 in
+  prefer bxc5 fxe5;
+  [%test_result: string] (first_capture ()) ~expect:"b4c5";
+  prefer fxe5 bxc5;
+  prefer fxe5 bxc5;
+  [%test_result: string] (first_capture ()) ~expect:"f4e5"
 ;;

@@ -57,6 +57,8 @@ The Docker image switched directly from October to December.
 | 2026-12-28 | The same history changes, on held-out openings | 10+0.1 | 576 | +42 ± 17 | [6, 43, 128, 97, 14] | #49 |
 | 2026-12-28 | The same history changes, with four threads | 3+0.03 | 400 | +32 ± 23 | [10, 31, 83, 64, 12] | #49 |
 | 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
+| 2026-12-29 | [Tune 15 search settings together](#tuning-search-settings-together), with two more move histories, against #49 | 5+0.05 | 586 | +39 ± 16 | [6, 33, 154, 89, 11] | #51 |
+| 2026-12-29 | #49 and the joint tuning together, against `c82b9c9` (`v0.1.33`) | 10+0.1 | 422 | +58 ± 20 | [2, 26, 99, 68, 16] | #51 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
 December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
@@ -67,6 +69,54 @@ may ponder too.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).
+
+## Tuning search settings together
+
+Most single changes to these settings showed no gain in 800 games, so on 2026-12-28 we tuned
+15 of them at once with SPSA. Each game pair moves every setting up or down by a small random
+step for one side and the opposite way for the other side. The result then moves all the
+settings a little toward the side that won.
+
+- **Engine:** #49 on `v0.1.33`, plus follow-up history and capture history, with the December
+  network and one thread.
+- **Games:** 12,000 pairs at 2+0.02, from the first 1,500 positions of
+  `bin/balanced-2000.epd`. The two matches used the same positions.
+- **Step sizes:** we chose them so that each setting's step should cost about 1 to 2 Elo. In a
+  simulation, much smaller steps recovered less than half of the possible gain.
+- **Verdict:** we fixed the two matches before the tuning started and used the settings from
+  the last pair, rounded.
+
+| Setting | #49 | Tuned |
+| --- | ---: | ---: |
+| Reverse futility margin per ply | 170 | 174 |
+| Futility margin, fixed part | 160 | 29 |
+| Futility margin per ply | 110 | 93 |
+| Futility margin per 1,000 history points | 0 | 21 |
+| Quiet moves may lose, per ply | 129 | 122 |
+| Captures may lose, per depth² | 40 | 52 |
+| Late move reduction, fixed part | 0.75 | 0.82 |
+| Late move reduction, divisor | 2.25 | 2.4 |
+| History points per ply of reduction | 6,000 | 5,400 |
+| History bonus for the move that causes a cutoff | 100% | 131% |
+| History penalty for the moves tried before it | 100% | 157% |
+| Weight of reply history | 100% | 127% |
+| Weight of follow-up history | 0% | 65% |
+| Weight of capture history | 0% | 89% |
+| Aspiration window | 100 | 120 |
+
+The percentages are relative to the bonuses and weights in #49. The tuning started follow-up
+and capture history at 50%, and the history part of the futility margin at 8.
+
+History can now change a late move reduction by up to three plies instead of two. We set that
+limit by hand and did not tune it.
+
+We think most of the gain comes from the futility margin, because it moved the most and now
+depends on the history of the move. We did not test the settings one by one. The tuned engine
+searches fewer nodes per second (2.1 million instead of 3.5 million), because it skips many
+moves without counting them as nodes. In one second it still searched 0.75 plies deeper over
+60 positions. Do not compare its speed with older engines by nodes per second.
+
+Tune again after a new network, because the margins depend on the scale of the evaluation.
 
 ## Training changes that showed no gain
 
@@ -125,7 +175,10 @@ from #49. The matches used the December network and one thread at 3+0.03.
 
 | Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
 | --- | --- | ---: | ---: | --- | --- |
-| 2026-12-28 | Follow-up history: a second reply table, which scores a quiet move by the side's own previous move | 800 | +6 ± 16 | [10, 108, 161, 100, 21] | We think a gain is possible but too small for 800 games to show. Retry together with other small history changes. |
+| 2026-12-28 | Follow-up history: a second reply table, which scores a quiet move by the side's own previous move | 800 | +6 ± 16 | [10, 108, 161, 100, 21] | We think a gain is possible but too small for 800 games to show. The joint tuning later kept it at 65% weight. |
+| 2026-12-28 | Capture history: order captures by victim value plus a history by piece, square and victim, with a bonus or penalty at each cutoff | 800 | +9 ± 15 | [18, 81, 183, 99, 19] | Same reason as follow-up history. The joint tuning later kept it at 89% weight. |
+| 2026-12-28 | Follow-up history and capture history together | 800 | -3 ± 16 | [23, 96, 166, 96, 19] | We think the other settings did not fit the larger history scores. The extra lookups cost about 2% more instructions per node. |
+| 2026-12-28 | Stronger effect of history on late move reductions: one ply for each 4,000 points up to three plies, instead of 6,000 and two | 800 | +1 ± 16 | [18, 98, 170, 91, 23] | We think strength changes little near the values from #49. The joint tuning chose 5,400. |
 
 Each change below played a match against `v0.1.27`, which has no futility pruning. Unless the row says
 otherwise, the matches used the October network and one thread at 5+0.05.

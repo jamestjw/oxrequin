@@ -95,13 +95,28 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
     List.fold_until moves ~init ~f:(fun acc move -> f acc stage move) ~finish
   in
   let is_hash move = Option.exists hash_move ~f:(T.equal_move move) in
+  let capture_score move =
+    let history =
+      History.get_capture
+        history_tbl
+        move
+        (P.moved_piece_exn pos move)
+        ~victim:(P.piece_on pos (T.move_dst move))
+    in
+    capture_order_score pos move + (history * 89 / 100)
+  in
+  let order_captures moves =
+    match moves with
+    | [] | [ _ ] -> moves
+    | _ -> ordered_moves_by_score moves ~score:capture_score
+  in
   let good_capture move = T.is_promotion move || P.see_ge pos move 0 in
   let history move =
     History.get history_tbl ~previous move (P.moved_piece_exn pos move)
   in
   let evasion_score move =
     if P.is_capture pos move
-    then (if good_capture move then 2000000 else -2000000) + capture_order_score pos move
+    then (if good_capture move then 2000000 else -2000000) + capture_score move
     else history move
   in
   let usable_killer move =
@@ -140,11 +155,11 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
         then move :: good, bad
         else good, move :: bad)
     in
-    let* acc = visit Good_captures (order_captures pos good) acc in
+    let* acc = visit Good_captures (order_captures good) acc in
     let* acc = visit Killers (List.filter killer_moves ~f:usable_killer) acc in
     let quiets =
       M.generate_legal_for M.QUIETS pos |> insertion_sort_by_score ~score:history
     in
     let* acc = visit_quiets quiets acc in
-    visit Bad_captures (order_captures pos bad) acc ~finish)
+    visit Bad_captures (order_captures bad) acc ~finish)
 ;;
