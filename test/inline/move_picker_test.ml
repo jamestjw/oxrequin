@@ -30,7 +30,7 @@ let%test_unit "a hash move that is also a killer is searched first and only once
       ~hash_move:(Some hash)
       ~killer_moves:[ hash; killer ]
       ~init:[]
-      ~f:(fun acc _ move -> Continue (move :: acc))
+      ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
       ~finish:List.rev
   in
   [%test_result: string list]
@@ -63,7 +63,7 @@ let%test_unit "quiet moves retain generation order on equal history scores" =
       ~hash_move:None
       ~killer_moves:[]
       ~init:[]
-      ~f:(fun acc _ move -> Continue (move :: acc))
+      ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
       ~finish:List.rev
   in
   assert (List.equal T.equal_move expected actual)
@@ -91,7 +91,7 @@ let%test_unit "every legal move is searched once" =
           ~hash_move:(List.last legal)
           ~killer_moves:(List.take legal 2)
           ~init:[]
-          ~f:(fun acc _ move -> Continue (move :: acc))
+          ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
           ~finish:Fn.id
       in
       [%test_result: string list] ~message:fen (names searched) ~expect:(names legal))
@@ -106,7 +106,7 @@ let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
       ~hash_move:None
       ~killer_moves:[ T.mk_move T.D4 T.D2 ]
       ~init:()
-      ~f:(fun () _ move -> Stop (T.show_move move))
+      ~f:(fun () _ move ~history_score:_ -> Stop (T.show_move move))
       ~finish:(fun () -> failwith "expected a cutoff")
   in
   [%test_result: string] first ~expect:"d2d4"
@@ -125,7 +125,7 @@ let%test_unit "history orders rewarded quiet moves first and penalized ones last
       ~hash_move:None
       ~killer_moves:[]
       ~init:[]
-      ~f:(fun acc _ move -> Continue (T.show_move move :: acc))
+      ~f:(fun acc _ move ~history_score:_ -> Continue (T.show_move move :: acc))
       ~finish:List.rev
   in
   [%test_result: string] (List.hd_exn moves) ~expect:"a2a3";
@@ -152,7 +152,7 @@ let%test_unit "a rewarded reply is preferred only after the move it answered" =
       ~hash_move:None
       ~killer_moves:[]
       ~init:()
-      ~f:(fun () _ move -> Stop (T.show_move move))
+      ~f:(fun () _ move ~history_score:_ -> Stop (T.show_move move))
       ~finish:(fun () -> failwith "expected a move")
   in
   [%test_result: string] (first_move after_e5) ~expect:"g1f3";
@@ -186,7 +186,7 @@ let%test_unit "capture history orders captures of equal victims" =
       ~hash_move:None
       ~killer_moves:[]
       ~init:()
-      ~f:(fun () _ move -> Stop (T.show_move move))
+      ~f:(fun () _ move ~history_score:_ -> Stop (T.show_move move))
       ~finish:(fun () -> failwith "expected a capture")
   in
   let prefer rewarded penalized =

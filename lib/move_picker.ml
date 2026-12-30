@@ -91,8 +91,12 @@ let insertion_sort_by_score moves ~score =
 ;;
 
 let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~finish =
-  let visit stage moves init ~finish =
-    List.fold_until moves ~init ~f:(fun acc move -> f acc stage move) ~finish
+  let history move =
+    History.get history_tbl ~previous move (P.moved_piece_exn pos move)
+  in
+  let visit ?(history_score = Fn.const 0) stage moves init ~finish =
+    List.fold_until moves ~init ~finish ~f:(fun acc move ->
+      f acc stage move ~history_score:(history_score move))
   in
   let is_hash move = Option.exists hash_move ~f:(T.equal_move move) in
   let capture_score move =
@@ -111,9 +115,6 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
     | _ -> ordered_moves_by_score moves ~score:capture_score
   in
   let good_capture move = T.is_promotion move || P.see_ge pos move 0 in
-  let history move =
-    History.get history_tbl ~previous move (P.moved_piece_exn pos move)
-  in
   let evasion_score move =
     if P.is_capture pos move
     then (if good_capture move then 2000000 else -2000000) + capture_score move
@@ -133,7 +134,9 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
   let visit_quiets scored_moves init ~finish =
     Array.fold_until scored_moves ~init ~finish ~f:(fun acc scored ->
       let move = Scored_move.move scored in
-      if already_visited move then Continue acc else f acc Quiets move)
+      if already_visited move
+      then Continue acc
+      else f acc Quiets move ~history_score:(Scored_move.score scored))
   in
   let ( let* ) stage finish = stage ~finish in
   let* acc = visit Hash (Option.to_list hash_move) init in
@@ -156,7 +159,9 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
         else good, move :: bad)
     in
     let* acc = visit Good_captures (order_captures good) acc in
-    let* acc = visit Killers (List.filter killer_moves ~f:usable_killer) acc in
+    let* acc =
+      visit Killers (List.filter killer_moves ~f:usable_killer) acc ~history_score:history
+    in
     let quiets =
       M.generate_legal_for M.QUIETS pos |> insertion_sort_by_score ~score:history
     in
