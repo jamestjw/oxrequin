@@ -35,7 +35,7 @@ the gain.
 
 Each match used one thread unless the row says otherwise.
 The Docker image switched directly from October to December. We tested
-[December against October](training/december.md#match-results) on `ea2ac0d`
+December against October on `ea2ac0d`
 and used `v0.1.27` for the matches involving November.
 
 | Date | Change | Time control | Games | Elo (95%) | Ptnml(0-2) | PR |
@@ -88,7 +88,7 @@ Test80 128, so their match does not measure width alone. We tuned the search set
 December. Tune them again with Test80.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
-experiments behind the networks, read the [training notes](training/README.md).
+older networks, read [Networks before Test80](#networks-before-test80).
 
 ## Lowering the network score
 
@@ -166,13 +166,52 @@ moves without counting them as nodes. In one second it still searched 0.75 plies
 
 Tune again after a new network, because the margins depend on the scale of the evaluation.
 
-## Network prediction tests
+## Networks before Test80
 
-On 2026-12-28 we [retested 256 hidden units](training/december.md#testing-256-hidden-units)
-on December's 5,126,662 training positions. Validation loss fell by 5.58%
-at seed 126 and 5.57% at seed 127. Test loss fell by 5.55% at seed 126.
-Both widths solved all 14 tactics by depth seven. No games have been played
-between these networks.
+We trained these networks from human games on Lichess and scored each position with Stockfish 19
+at 5,000 nodes. Test80 replaced all of them. The
+[training folder at `v0.1.36`](https://github.com/jamestjw/oxrequin/tree/v0.1.36/training) has
+the full reports, the commands, and the scripts.
+
+| Network | Hidden units | Activation | Outputs | Training positions | SHA-256 |
+| --- | ---: | --- | ---: | ---: | --- |
+| Pilot | 128 | CReLU | 1 | 80,200 | `f7fd274f5c10` |
+| Second generation | 128 | SCReLU | 1 | 847,418 | `48d8064de169` |
+| September | 128 | SCReLU | 8 | 1,271,265 | `281303d9e4b5` |
+| October | 128 | SCReLU | 27 | 1,695,298 | `94f515a5f3af` |
+| November | 128 | SCReLU | 27 | 3,009,026 | `fcc078b9b596` |
+| December | 128 | SCReLU | 27 | 5,126,662 | `7fdd6a4285b5` |
+
+These matches came before the ones in [Changes that worked](#changes-that-worked). Classical is
+the hand-written evaluation at `98a3880`. All of them passed their SPRT except the first, which ended
+undecided.
+
+| Match | Time control | Games | Elo (95%) | Ptnml(0-2) |
+| --- | --- | ---: | ---: | --- |
+| Second generation against classical | 5+0.05 | 3,000 | +13 ± 11 | [236, 213, 523, 259, 269] |
+| September against classical | 5+0.05 | 650 | +116 ± 26 | [26, 28, 92, 68, 111] |
+| September against classical, held-out openings | 30+0.3 | 492 | +156 ± 29 | [8, 21, 63, 64, 90] |
+| October against September | 5+0.05 | 1,176 | +54 ± 17 | [41, 102, 192, 141, 112] |
+| October against classical | 5+0.05 | 500 | +162 ± 31 | [13, 15, 64, 57, 101] |
+| October against classical, held-out openings | 30+0.3 | 416 | +204 ± 33 | [3, 11, 48, 55, 91] |
+
+The next table shows what each change did to the prediction loss. The loss is the mean squared
+difference from Stockfish after `sigmoid(cp / 200)`. A lower loss does not prove that a network
+plays better. Compare losses only within one row, because the rows use different positions.
+
+| Change | Loss before | Loss after | Result |
+| --- | ---: | ---: | --- |
+| Square the clipped activation (SCReLU instead of CReLU) | 0.013890 | 0.013520 | Kept. It helped at all three seeds. |
+| 256 hidden units instead of 128, on 847,418 positions | 0.013520 | 0.013805 | Rejected. It was worse at all three seeds. |
+| 256 hidden units instead of 128, on 5,126,662 positions | 0.010278 | 0.009708 | Not played. Test loss fell by 5.55%. Later, [wider Test80 networks](training/test80.md#match-results) won their matches. |
+| Mix 10% of the game result into the target | 0.015255 | 0.015349 | Rejected. The change in loss was [-0.000012, +0.000202] (95%) at one seed. |
+| 1,271,265 positions instead of 847,418, with eight outputs | 0.014022 | 0.013110 | Kept. Median of three seeds. |
+| Eight outputs instead of one, on 1,271,265 positions | 0.013134 | 0.013110 | Kept. No clear change overall. With 6 to 12 pieces, the loss fell at all three seeds. |
+| Train for 60 epochs instead of 30, without reflection | 0.013110 | 0.013535 | Rejected. It was worse at all three seeds. |
+| Flip the files of random positions, and train for 60 epochs | 0.014655 | 0.014006 | Kept. The change in loss was [-0.000926, -0.000373] (97.5%). |
+| Mix 15% of the classical score into the network score | 0.014655 | 0.014409 | Rejected. The engine searched 11% fewer nodes per second. |
+| [Interpolate 27 outputs](training/architecture.md#choose-the-output) from the eight | 0.012474 | 0.012394 | Kept. The change in loss was [-0.000122, -0.000038] (97.5%). |
+| 5,126,662 positions instead of 3,009,026 | 0.010942 | 0.010278 | Kept. This is December against November. |
 
 ## Training changes that showed no gain
 
@@ -390,6 +429,9 @@ Neoverse N2, five searches with 7.36 million nodes in total took 4.17 s instead 
 (medians of five runs), which is 50% more nodes per second. The searches were identical.
 Hand-written NEON code took 4.01 s, about 4% less. We left it out because it needs separate
 code for ARM.
+
+The port from Requin `ffee5e9` with OCaml 5.3 and Flambda to OxCaml made the benchmark 8.58 times
+as fast. Median CPU time fell from 2.161 s to 0.252 s. Both builds searched the same 676,278 nodes.
 
 On 2026-12-16, computing piece counts and slider masks from bitboards, assembling check
 information once per move, and inlining the per-piece evaluation loop reduced

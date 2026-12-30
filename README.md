@@ -139,7 +139,7 @@ opam exec -- dune exec --profile release bin/perft.exe -- suite 4
 ```
 
 Check the types of the Python code and run its tests in the
-[training environment](training/README.md#prepare-the-inputs). Here `$py` is its Python:
+[training environment](training/README.md#prepare-the-tools-and-the-data). Here `$py` is its Python:
 
 ```sh
 uvx pyright@1.1.414 --pythonpath "$py"
@@ -152,7 +152,7 @@ model in one place. Don't pass `Any` or a raw dictionary further into the code.
 
 ## Compare search performance
 
-Run the [search benchmark](SEARCH_PERF.md#benchmark-output-and-port-results)
+Run the [search benchmark](SEARCH_PERF.md#read-the-benchmark-output)
 with the release build.
 
 ```sh

@@ -1,43 +1,8 @@
 # OxRequin search performance
 
-Try one change at a time and keep the position API functional. Use the
-[benchmark instructions](README.md#compare-search-performance) to compare
-against the current OxRequin build.
-
-A CPU profile of the original port on Linux x86-64 listed five expensive paths:
-piece evaluation, transposition table probes, garbage collection, move
-execution, and attack generation. The engine has changed since that profile:
-
-- The move picker generates only quiet moves in the quiet stage. It sorts bad
-  captures only when it reaches them.
-- `do_move` copies the board once per move.
-- The transposition table is one flat block of memory.
-
-Take a new profile before you start on either experiment below.
-
-## Experiments to try next
-
-### 1. Reduce temporary allocations in evaluation
-
-[`attack_score`](lib/evaluation.ml) adds mobility bonuses, attack bonuses, and
-pawn threats to a midgame and endgame score. Profile its allocations first. If
-intermediate scores reach the heap, try an OxCaml unboxed accumulator or a local
-allocation that cannot escape the call. Keep the existing score type in the
-interface of the evaluation module.
-
-Compare evaluations on the same positions before you run a search. Measure heap
-bytes per node and CPU time. Fewer allocations alone do not justify the change.
-
-### 2. Reuse move-ordering storage per ply
-
-[`ordered_moves_by_score`](lib/move_picker.ml) allocates scored pairs and lists.
-If the new profile shows that cost, try a scratch buffer per active ply. Score
-each move once and select the next move on demand. Keep parent buffers intact
-during recursion, including quiescence search.
-
-Compare the full move sequence against the list implementation, including ties.
-Measure how many moves the picker scores and how many the search visits. Also
-measure the cost of searching every move in positions with few cutoffs.
+Before you start an experiment, search the [experiment log](EXPERIMENTS.md) for the idea. The
+log lists what we tried and how it went. Try one change at a time, and take a new CPU profile
+before you work on speed.
 
 ## How to decide whether to keep a change
 
@@ -77,7 +42,7 @@ count changes. Use it when a change should preserve the search tree.
   games to assess playing strength. Nodes per second (NPS) alone cannot
   establish an Elo gain.
 
-## Benchmark output and port results
+## Read the benchmark output
 
 The 22-position suite mixes tactical and quiet middlegames, endgames,
 promotions, and positions where a side is in check.
@@ -101,22 +66,6 @@ promotions, and positions where a side is in check.
 - Search instrumentation reports fail-highs by stage, move-index bucket, and
   remaining depth. On the current suite, most occur at move index `0`, mainly
   in `hash`, `good_caps`, and `killers`.
-
-The original Requin release build used OCaml 5.3 with Flambda. OxRequin used
-OxCaml 5.4.0-ox9. Five alternating runs on the same Linux x86-64 host produced
-these CPU times for all 22 positions, including search setup:
-
-| Build | Median | Range |
-| --- | ---: | ---: |
-| Requin `ffee5e9` with Flambda | 2.161 s | 2.152 to 2.233 s |
-| OxRequin | 0.252 s | 0.250 to 0.254 s |
-
-Both builds searched 676,278 nodes and returned the same moves, scores, and
-depths. The 8.58x speedup measures the whole port, including compiler changes.
-The original profile spent much of its time shifting bits to find square
-indices and looking up tree maps. The port uses trailing-zero counts and
-fixed-size board lookups. The new profile showed piece evaluation,
-transposition-table probes, and move execution as major remaining costs.
 
 ### Rule-50 hashing benchmarks
 
@@ -145,7 +94,7 @@ opam exec -- uv run bin/tactics.py analysis/experiments/tactics-1 \
 ```
 
 Use a fresh directory. The default suite has 14 [EPD positions](test/fixtures/tactics.epd),
-including the threefold game below. It includes the seven inline mating
+including a game that reaches threefold repetition. It includes the seven inline mating
 tests, a benchmark mate, promotions, defense, a pawn ending and the Saavedra and Réti studies.
 Pass `--suite path/to/file.epd` for one position per line with `bm` moves in
 SAN and optional unique `id` strings. The optional `history` string lists UCI
@@ -292,40 +241,6 @@ revisions, tool versions, checksums and match arguments. `match.json` holds
 Fastchess settings and statistics, `games.pgn` contains annotated games,
 and each session has a separate log and `events-*.jsonl` stream.
 
-### Regression: PV continues after threefold repetition
-
-The `pawn-draw` case starts without game history. The
-[six-piece tablebase](https://lichess.org/analysis/standard/8/8/8/8/3k2p1/2p3P1/2P1K3/8_w_-_-_0_1)
-gives Kf2 as White's only drawing move. Repeating Kf2 Ke4 Ke2 Kd4 twice
-reaches threefold in eight plies. Black also has other drawing replies.
-
-The `threefold` case uses [Hamppe–Meitner, Vienna 1872](https://en.wikipedia.org/wiki/Immortal_Draw).
-The players agreed to a draw after 18...Bb7+, the second occurrence of
-the position after 16...Bb7+. Continuing with 19.Kb5 Ba6+ 20.Kc6 Bb7+
-reaches the third occurrence. White's other king moves allow mate and
-Black needs the checks to compensate for the material deficit.
-
-Fastchess 1.8.3-alpha flagged this in game 2 of the 2+0.02 smoke match
-on 2026-12-18. White was `56395e5`, Black was `e829e1d`. The original
-`threefold` case in `git show 0eb0ff6:test/fixtures/tactics.epd` reproduces
-it at depth 7 on `56395e5`. Other continuations are playable in that game.
-
-White to move after 40 plies:
-`4rrk1/pp1b1pbp/q2p2p1/P2P4/1BRp4/3P2PP/1P3PBK/3Q1R2 w - - 5 21`.
-Use the fixture's full history. Starting from this FEN loses the first
-occurrence at ply 37.
-
-At depth 7 (seldepth 16, 501,478 nodes, score 0 cp) the engine reported:
-
-```text
-pv c4c1 d7f5 c1c4 f5d7 c4c1 d7f5 c1c4
-```
-
-The same position occurs at plies 37, 41 and 45. The PV should end after
-the fifth ply, `c4c1`. The final `d7f5 c1c4` is the bug. The same line
-also reproduces on `8ceae1c` and `e829e1d`. Commit `2525505` fixed
-`Search.pv_from_tt` to stop at the third occurrence.
-
 ## Compare evaluation or pruning changes
 
 Compare two commits at depth 10 using the [Fastchess setup](#fastchess-matches):
@@ -339,8 +254,3 @@ Estimate uncertainty using the 100 opening pairs because the two games
 from each position are related. Fixed depth gives a slower evaluation
 more time. Confirm promising changes in a new directory with
 `--preset ltc --holdout --pairs 500` to give both engines equal clocks.
-
-## Earlier experiments
-
-Before you start an experiment, search the [experiment log](EXPERIMENTS.md) for the
-idea. The log lists what we tried and how it went.

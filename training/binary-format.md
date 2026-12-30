@@ -35,7 +35,8 @@ pieces, including both kings, the engine selects one output:
 | `OXNNUE03` | 8 | `max(0, floor((P - 6) × 8 / 27))` |
 | `OXNNUE04` | 27 | `max(0, P - 6)` |
 
-The Python reader also supports the [original `OXNNUE01` pilot](README.md#read-the-network). The engine accepts only the three versions above.
+The Python reader also supports `OXNNUE01`, the format of the first network we trained. It has
+one output and does not square the activations. The engine accepts only the three versions above.
 
 ## Weights and biases
 
