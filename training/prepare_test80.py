@@ -3,6 +3,10 @@ from pathlib import Path
 from typing import Literal
 
 import chess
+import numpy as np
+from binpack import chunk_index, decode, read_chunk
+from network import INPUTS
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, FiniteFloat, TypeAdapter
 
 
@@ -20,6 +24,12 @@ class Label(BaseModel):
 
 
 BotSample = TypeAdapter(list[tuple[str, int, int, FiniteFloat, FiniteFloat]])
+RESERVED_CHUNKS = 3
+PIECES = [
+    chess.Piece(piece_type, color)
+    for color in chess.COLORS
+    for piece_type in chess.PIECE_TYPES
+]
 VALUES = {
     chess.PAWN: 1,
     chess.KNIGHT: 3,
@@ -89,10 +99,32 @@ def prepare(sample: Path, bots: Path | None, directory: Path) -> None:
                 print(fen, score, sep="\t", file=out)
 
 
+def white_to_move_fen(features: NDArray[np.int16]) -> str:
+    board = chess.Board(None)
+    for feature in features[features < INPUTS].tolist():
+        board.set_piece_at(feature % 64, PIECES[feature // 64])
+    return board.fen()
+
+
+def reserve(binpack: Path, directory: Path) -> None:
+    chunks = chunk_index(binpack)[:RESERVED_CHUNKS]
+    samples = [decode(read_chunk(binpack, chunk)) for chunk in chunks]
+    pieces = np.concatenate([part.pieces for part in samples])
+    scores = np.concatenate([part.scores for part in samples])
+    keys = np.concatenate([part.keys for part in samples])
+    _, first = np.unique(keys, return_index=True)
+    with (directory / "engine.tsv").open("x") as out:
+        for row in np.sort(first):
+            print(white_to_move_fen(pieces[row]), scores[row], sep="\t", file=out)
+    print(f"Reserved {len(first)} positions")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("sample", type=Path, help="December JSONL labels")
+    parser.add_argument("binpack", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--bots", type=Path, help="bot evaluation sample in JSON")
     args = parser.parse_args()
     prepare(args.sample, args.bots, args.directory)
+    reserve(args.binpack, args.directory)

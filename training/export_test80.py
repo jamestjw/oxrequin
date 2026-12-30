@@ -1,77 +1,37 @@
 import argparse
+import copy
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
+import torch
 from interpolate import interpolate
 from label import digest
-from network import (
-    BUCKETS,
-    CENTIPAWN_SCALE,
-    INPUTS,
-    WIDTHS,
-    accumulator_bound,
-    export,
-    features,
-    load,
-    phase,
-    reverse,
-)
+from model import Model
+from network import CENTIPAWN_SCALE, accumulator_bound, load
 from numpy.typing import NDArray
 from report import probability
 
 
-@dataclass(frozen=True)
-class Checkpoint:
-    weights: NDArray[np.float64]
-    hidden_bias: NDArray[np.float64]
-    output: NDArray[np.float64]
-    bias: NDArray[np.float64]
+def read_model(path: Path) -> Model:
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    model = Model(len(state["hidden.bias"]), squared=True, phased=True)
+    model.load_state_dict(state)
+    return model
 
-    @classmethod
-    def read(cls, path: Path) -> "Checkpoint":
-        rows = INPUTS + 1 + 2 * BUCKETS
-        width, remainder = divmod(path.stat().st_size - 4 * BUCKETS, 4 * rows)
-        if remainder or width not in WIDTHS:
-            raise ValueError("wrong Bullet checkpoint length")
-        raw = np.fromfile(path, dtype="<f4").astype(np.float64)
-        if not np.isfinite(raw).all():
-            raise ValueError("non-finite checkpoint weights")
-        weights, hidden_bias, output, bias = np.split(
-            raw, np.array([INPUTS, INPUTS + 1, rows]) * width
-        )
-        return cls(
-            weights=weights.reshape(INPUTS, width),
-            hidden_bias=hidden_bias,
-            output=output.reshape(2 * width, BUCKETS).T,
-            bias=bias,
-        )
 
-    def predict(self, fen: str) -> float:
-        us = np.array(features(fen))
-        bucket = phase(len(us))
-        indices = np.stack([us, reverse(us)])
-        hidden = self.weights[indices].sum(axis=1) + self.hidden_bias
-        active = hidden.clip(0, 1).ravel() ** 2
-        return float(active @ self.output[bucket] + self.bias[bucket])
-
-    def write(self, path: Path, multiplier: float) -> None:
-        if not np.isfinite(multiplier) or multiplier <= 0:
-            raise ValueError("expected a positive, finite multiplier")
-        with TemporaryDirectory() as directory:
-            phased = Path(directory) / "phased.nnue"
-            export(
-                phased,
-                self.weights,
-                self.hidden_bias,
-                self.output * multiplier,
-                self.bias * multiplier,
-                squared=True,
-                phased=True,
-            )
-            interpolate(phased, path)
+def write(model: Model, path: Path, multiplier: float) -> None:
+    if not np.isfinite(multiplier) or multiplier <= 0:
+        raise ValueError("expected a positive, finite multiplier")
+    scaled = copy.deepcopy(model)
+    with torch.no_grad():
+        scaled.output.weight *= multiplier
+        scaled.output.bias *= multiplier
+    with TemporaryDirectory() as directory:
+        phased = Path(directory) / "phased.nnue"
+        scaled.save(phased)
+        interpolate(phased, path)
 
 
 def evaluate(engine: Path, network: Path, fens: list[str]) -> NDArray[np.float64]:
@@ -101,20 +61,10 @@ def fit_multiplier(unit: NDArray[np.float64], target_std: float) -> float:
     return mid
 
 
-def check_export(
-    model: Checkpoint, scores: Path, fens: list[str], path: Path, engine: Path
-) -> None:
-    if len(fens) != 2048:
-        raise ValueError("expected 2,048 validation positions for verification")
-    bullet = np.loadtxt(scores)
-    if bullet.shape != (len(fens),) or not np.isfinite(bullet).all():
-        raise ValueError("expected one finite Bullet score per position")
-    reference = np.array([model.predict(fen) for fen in fens])
-    np.testing.assert_allclose(bullet, reference, atol=0.00005, rtol=0.000005)
+def check_export(network: Path, engine: Path, fens: list[str]) -> None:
     np.testing.assert_array_equal(
-        load(path).predict(fens), evaluate(engine, path, fens)
+        load(network).predict(fens), evaluate(engine, network, fens)
     )
-    print(f"Maximum float error: {np.max(abs(bullet - reference)):.6g}")
     print(f"Exact integer scores: {len(fens)}")
 
 
@@ -140,7 +90,7 @@ def report(directory: Path, engine: Path, network: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("raw", type=Path, help="Bullet raw.bin checkpoint")
+    parser.add_argument("checkpoint", type=Path, help="model.pt from train_test80.py")
     parser.add_argument("destination", type=Path)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--multiplier", type=float, help="reuse an existing fit")
@@ -153,9 +103,9 @@ def main() -> None:
     if args.december and not args.samples:
         parser.error("--december requires --samples")
 
-    model = Checkpoint.read(args.raw)
+    model = read_model(args.checkpoint)
     if not args.samples:
-        model.write(args.destination, args.multiplier)
+        write(model, args.destination, args.multiplier)
         print(f"Export: {digest(args.destination)}")
         return
 
@@ -167,14 +117,12 @@ def main() -> None:
         target = float(probability(evaluate(args.engine, args.december, fens)).std())
         with TemporaryDirectory() as directory:
             unit = Path(directory) / "unit.nnue"
-            model.write(unit, 1.0)
+            write(model, unit, 1.0)
             multiplier = fit_multiplier(evaluate(args.engine, unit, fens), target)
 
-    model.write(args.destination, multiplier)
+    write(model, args.destination, multiplier)
     net = load(args.destination)
-    check_export(
-        model, args.raw.with_name("scores"), fens[:2048], args.destination, args.engine
-    )
+    check_export(args.destination, args.engine, fens[:2048])
     if target is not None:
         actual = probability(evaluate(args.engine, args.destination, fens)).std()
         if abs(actual - target) >= 0.0001:
