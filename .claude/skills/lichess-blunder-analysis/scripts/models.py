@@ -102,10 +102,44 @@ class Game(Strict):
         return (white, black) if color else (black, white)
 
 
+class Finding(Exact):
+    account: str
+    game_id: GameId
+    ply: int
+    move: str
+    local_date: str
+    pre_fen: str
+    report: str
+
+
+class Recheck(Exact):
+    closed: bool
+    status: str
+    build: str
+    evidence: str
+    replayed: list[str]
+    replayed_with_quarter_time: list[str]
+    rechecked_on: str
+
+
+class Closure(Recheck):
+    closed_reason: str
+    closed_on: str
+    closed_build: str
+
+
 class Hypothesis(Loose):
     game_id: GameId | None = None
     ply: int | None = None
     closed: bool | None = None
+
+    @classmethod
+    def new(cls, finding: Finding) -> Self:
+        return cls.model_validate(dict(finding))
+
+    def update(self, recheck: Recheck) -> None:
+        for name, content in recheck:
+            setattr(self, name, content)
 
     def key(self) -> Key | None:
         return None if self.game_id is None or self.ply is None else (self.game_id, self.ply)

@@ -1,6 +1,7 @@
 import datetime
 import os
 import urllib.request
+from http.client import HTTPResponse
 
 from models import Game
 
@@ -22,6 +23,8 @@ def request(url: str, body: str | None = None) -> str:
         },
     )
     with urllib.request.urlopen(call, timeout=300) as response:
+        if not isinstance(response, HTTPResponse):
+            raise ValueError("Lichess did not answer over HTTP")
         if response.status != 200:
             raise ValueError(f"Lichess answered HTTP {response.status}")
         return response.read().decode()

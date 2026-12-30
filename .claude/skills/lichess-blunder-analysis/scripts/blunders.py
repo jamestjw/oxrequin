@@ -10,11 +10,12 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Literal
 
 import chess
 import chess.engine
 import chess.pgn
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 import endgames
 import engines
@@ -28,12 +29,16 @@ from models import (
     REPORTS,
     RUNS,
     STATE,
+    Closure,
     Environment,
+    Exact,
+    Finding,
     Game,
     Hypothesis,
     Judged,
     Key,
     Line,
+    Recheck,
     Replay,
     Run,
     State,
@@ -55,6 +60,20 @@ SUSPECT_DECIDED = 550
 REPLAYS_PER_SPEED = 3
 SPEEDS = (1.0, 0.25)
 STAGES = ("run", "environment", "scan", "confirm", "replay")
+
+
+class AnalyzeOptions(Exact):
+    action: Literal["analyze"]
+    since: datetime.date | None
+    release: str | None
+    allow_empty: list[str]
+
+
+class OtherOptions(Exact):
+    action: Literal["finish", "status"]
+
+
+OPTIONS: TypeAdapter[AnalyzeOptions | OtherOptions] = TypeAdapter(AnalyzeOptions | OtherOptions)
 
 
 def unfinished() -> Path | None:
@@ -268,10 +287,10 @@ class Results:
         return REPORTS / f"{self.run.id}.md"
 
 
-def analyze(args: "Arguments") -> None:
+def analyze(options: AnalyzeOptions) -> None:
     path = unfinished()
     if path is None:
-        path = start(args.since, args.allow_empty)
+        path = start(options.since, options.allow_empty)
     elif not (path / "run.json").exists():
         raise ValueError(f"{path} stopped while fetching; delete it and start again")
     else:
@@ -279,7 +298,7 @@ def analyze(args: "Arguments") -> None:
     results = Results(path)
     results.require_current()
     if not (path / "environment.json").exists():
-        write(path / "environment.json", engines.check(args.release).model_dump_json(indent=1))
+        write(path / "environment.json", engines.check(options.release).model_dump_json(indent=1))
     environment = results.environment()
     print(f"{environment.engine} from {environment.image}, {environment.tables} tables verified and probed")
     if environment.commits_after_release:
@@ -316,61 +335,71 @@ def analyze(args: "Arguments") -> None:
     print("next: replace each TODO in the report, then run finish")
 
 
-def updated_state(results: Results, environment: Environment) -> State:
-    data = results.state.model_copy(deep=True)
-    games = {game.id: game for game in [*results.games, *results.old]}
+def finding(row: Replay, game: Game, report: str) -> Finding:
+    node = game.nodes()[row.ply - 1]
+    return Finding(
+        account=game.bots()[node.parent.turn()],
+        game_id=row.game,
+        ply=row.ply,
+        move=node.san(),
+        local_date=datetime.datetime.fromtimestamp(game.createdAt / 1000).date().isoformat(),
+        pre_fen=node.parent.board().fen(),
+        report=report,
+    )
+
+
+def recheck(row: Replay, environment: Environment, today: str) -> Recheck:
+    reason = row.closed_reason()
     build = f"{environment.image} ({environment.engine}), {environment.tables} Syzygy tables"
-    today = results.run.date.isoformat()
+    result = Recheck(
+        closed=reason is not None,
+        status="no longer relevant" if reason else f"repeated in {row.bad()} of {len(row.all_choices())} replays",
+        build=build,
+        evidence=f"Stockfish: best {row.best.san} {row.best.value:+}, played {row.played.san} {row.played.value:+}",
+        replayed=[f"{line.san} {line.value:+}" for line in row.choices],
+        replayed_with_quarter_time=[f"{line.san} {line.value:+}" for line in row.quick_choices],
+        rechecked_on=today,
+    )
+    if reason is None:
+        return result
+    return Closure.model_validate(
+        dict(result) | {"closed_reason": reason, "closed_on": today, "closed_build": build}
+    )
+
+
+def record_games(state: State, run: Run, report: str) -> None:
+    for account, ids in run.new.items():
+        progress = state.account(account)
+        state.accounts[account] = progress
+        progress.analyzed_game_ids = list(dict.fromkeys([*progress.analyzed_game_ids, *ids]))
+        progress.last_successful_search_date = run.date
+        progress.reports = [*progress.reports, report]
+        state.analyzed_game_ids = list(dict.fromkeys([*state.analyzed_game_ids, *ids]))
+    state.last_successful_search_date = run.date
+    state.reports = [*state.reports, report]
+
+
+def updated_state(results: Results, environment: Environment) -> State:
+    state = results.state.model_copy(deep=True)
+    games = {game.id: game for game in [*results.games, *results.old]}
     path = str(results.report())
     entries: dict[Key, list[Hypothesis]] = {}
-    for entry in data.hypotheses:
+    for entry in state.hypotheses:
         if key := entry.key():
             entries.setdefault(key, []).append(entry)
     for row in results.replays():
         key = row.key()
         if key not in entries:
-            game = games[row.game]
-            node = game.nodes()[row.ply - 1]
-            entry = Hypothesis.model_validate(
-                {
-                    "account": game.bots()[node.parent.turn()],
-                    "game_id": row.game,
-                    "ply": row.ply,
-                    "move": node.san(),
-                    "local_date": datetime.datetime.fromtimestamp(game.createdAt / 1000).date().isoformat(),
-                    "pre_fen": node.parent.board().fen(),
-                    "report": path,
-                }
-            )
-            data.hypotheses.append(entry)
-            entries[key] = [entry]
-        reason = row.closed_reason()
-        update: dict[str, object] = {
-            "closed": reason is not None,
-            "status": "no longer relevant" if reason else f"repeated in {row.bad()} of {len(row.all_choices())} replays",
-            "build": build,
-            "evidence": f"Stockfish: best {row.best.san} {row.best.value:+}, played {row.played.san} {row.played.value:+}",
-            "replayed": [f"{line.san} {line.value:+}" for line in row.choices],
-            "replayed_with_quarter_time": [f"{line.san} {line.value:+}" for line in row.quick_choices],
-            "rechecked_on": today,
-        }
-        if reason:
-            update |= {"closed_reason": reason, "closed_on": today, "closed_build": build}
-            data.closed_positions.append(label(key))
+            entries[key] = [Hypothesis.new(finding(row, games[row.game], path))]
+            state.hypotheses += entries[key]
+        result = recheck(row, environment, results.run.date.isoformat())
         for entry in entries[key]:
-            for name, content in update.items():
-                setattr(entry, name, content)
-    data.closed_positions = sorted(set(data.closed_positions))
-    for account, ids in results.run.new.items():
-        progress = data.account(account)
-        data.accounts[account] = progress
-        progress.analyzed_game_ids = list(dict.fromkeys([*progress.analyzed_game_ids, *ids]))
-        progress.last_successful_search_date = results.run.date
-        progress.reports = [*progress.reports, path]
-        data.analyzed_game_ids = list(dict.fromkeys([*data.analyzed_game_ids, *ids]))
-    data.last_successful_search_date = results.run.date
-    data.reports = [*data.reports, path]
-    return State.model_validate_json(dump_state(data))
+            entry.update(result)
+        if result.closed:
+            state.closed_positions.append(label(key))
+    state.closed_positions = sorted(set(state.closed_positions))
+    record_games(state, results.run, path)
+    return State.model_validate_json(dump_state(state))
 
 
 def finish() -> None:
@@ -422,13 +451,6 @@ def status() -> None:
             print(f"report: {results.report()}, {results.report().read_text().count(report.TODO)} TODO left")
 
 
-class Arguments(argparse.Namespace):
-    action: str
-    since: datetime.date | None
-    release: str | None
-    allow_empty: list[str]
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
@@ -438,18 +460,18 @@ def main() -> None:
     first.add_argument("--allow-empty", action="append", default=[], choices=ACCOUNTS)
     actions.add_parser("finish")
     actions.add_parser("status")
-    args = parser.parse_args(namespace=Arguments())
+    options = OPTIONS.validate_python(vars(parser.parse_args()))
     os.chdir(subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True).stdout.strip())
-    if args.action == "analyze":
-        analyze(args)
-    elif args.action == "finish":
+    if isinstance(options, AnalyzeOptions):
+        analyze(options)
+    elif options.action == "finish":
         finish()
     else:
         status()
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(line_buffering=True)  # pyright: ignore
+    sys.stdout = open(sys.stdout.fileno(), "w", buffering=1, closefd=False)
     try:
         main()
     except ValidationError as error:
