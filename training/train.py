@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from label import digest, exclusions
+from model import Model, loss
 from network import (
     BUCKETS,
     CENTIPAWN_SCALE,
@@ -14,13 +15,10 @@ from network import (
     WIDTH,
     WIDTHS,
     accumulator_bound,
-    export,
     features,
     load,
-    phase,
     reverse,
 )
-from torch import nn
 
 
 def encode(rows):
@@ -53,58 +51,6 @@ def mirror_mask(rows, protected):
 def reflect_files(x, mask):
     flipped = x.reshape(len(x), 2, -1, 8).flip(-1).reshape_as(x)
     return torch.where(mask[:, None, None], flipped, x)
-
-
-class Model(nn.Module):
-    def __init__(self, width=WIDTH, *, squared=False, phased=False):
-        super().__init__()
-        if phased and not squared:
-            raise ValueError("phase buckets require SCReLU")
-        self.squared = squared
-        self.phased = phased
-        self.hidden = nn.Linear(INPUTS, width)
-        self.output = nn.Linear(2 * width, 1)
-        material = torch.tensor([100, 320, 330, 500, 900, 0]).repeat_interleave(64)
-        units = width // 2
-        span = 5000
-        signed = torch.cat([material, -material]) / span
-        contribution = span / (2 * units * CENTIPAWN_SCALE)
-        with torch.no_grad():
-            self.hidden.weight[:units] = signed + torch.randn(units, INPUTS) * 0.001
-            self.hidden.bias.fill_(0.5)
-            self.output.weight[0, :units] = contribution
-            self.output.weight[0, width : width + units] = -contribution
-            self.output.bias.zero_()
-            if phased:
-                shared = self.output
-                self.output = nn.Linear(2 * width, BUCKETS)
-                self.output.weight.copy_(shared.weight)
-                self.output.bias.copy_(shared.bias)
-
-    def forward(self, x):
-        sums = self.hidden(x.float()).clamp(0, 1)
-        if self.squared:
-            sums = sums.square()
-        scores = self.output(sums.flatten(1))
-        if self.phased:
-            bucket = phase(x[:, 0].sum(dim=1, dtype=torch.long)).clamp(0, BUCKETS - 1)
-            scores = scores.gather(1, bucket[:, None])
-        return scores.squeeze(1)
-
-    def save(self, path):
-        export(
-            path,
-            self.hidden.weight.detach().cpu().numpy().T,
-            self.hidden.bias.detach().cpu().numpy(),
-            self.output.weight.detach().cpu().numpy(),
-            self.output.bias.detach().cpu().numpy(),
-            squared=self.squared,
-            phased=self.phased,
-        )
-
-
-def loss(model, x, target):
-    return (model(x).sigmoid() - target).square().mean()
 
 
 def train(

@@ -6,6 +6,7 @@ import chess
 import numpy as np
 import torch
 from interpolate import interpolate
+from model import Model, dense, loss
 from network import (
     CENTIPAWN_SCALE,
     INPUTS,
@@ -19,7 +20,7 @@ from network import (
     load,
     reverse,
 )
-from train import Model, encode, loss, mirror_mask, placement, reflect_files
+from train import encode, mirror_mask, placement, reflect_files
 
 
 class NetworkTest(unittest.TestCase):
@@ -36,6 +37,19 @@ class NetworkTest(unittest.TestCase):
         board.turn = chess.BLACK
         self.assertEqual(sorted(reverse(np.array(ids))), sorted(features(board.fen())))
         self.assertIn(9 * 64 + 56, features(board.fen()))
+
+    def test_dense_piece_lists_match_encoded_positions(self):
+        board = chess.Board()
+        rows = [{"fen": board.fen(), "cp": 0}]
+        for turn in (chess.WHITE, chess.BLACK):
+            board = chess.Board("4k3/8/8/3q4/8/8/8/R3K3 w - - 0 1")
+            board.turn = turn
+            rows.append({"fen": board.fen(), "cp": 0})
+        pieces = torch.full((len(rows), 32), INPUTS, dtype=torch.int16)
+        for row, target in zip(rows, pieces, strict=True):
+            indices = torch.tensor(features(row["fen"]), dtype=torch.int16)
+            target[: len(indices)] = indices
+        self.assertTrue(torch.equal(dense(pieces), encode(rows)[0]))
 
     def test_file_reflection_preserves_both_perspectives_and_targets(self):
         board = chess.Board("4k3/8/8/8/3pP3/8/8/R3K3 b - e3 0 1")
