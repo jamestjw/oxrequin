@@ -1,5 +1,7 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 chess==1.11.2
+numba==0.68.1
 numpy==2.2.6
+pydantic==2.12.5
 torch==2.8.0+cpu
 zstandard==0.23.0
