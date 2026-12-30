@@ -73,13 +73,14 @@ module Scored_move = struct
   let move_bits = 16
   let create (T.Move move) ~score = (score lsl move_bits) lor move
   let score scored = scored asr move_bits
+  let has_lower_score scored ~than = scored < than land lnot ((1 lsl move_bits) - 1)
   let move scored = T.Move (scored land ((1 lsl move_bits) - 1))
 end
 
 let insertion_sort_by_score moves ~score =
   let sorted = Array.create ~len:(List.length moves) 0 in
   let rec insert i scored =
-    if i > 0 && Scored_move.score sorted.(i - 1) < Scored_move.score scored
+    if i > 0 && Scored_move.has_lower_score sorted.(i - 1) ~than:scored
     then (
       sorted.(i) <- sorted.(i - 1);
       insert (i - 1) scored)
