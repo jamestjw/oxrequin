@@ -146,7 +146,7 @@ the path for the current session.
 
 | Command | Effect |
 | --- | --- |
-| `setoption name SyzygyPath value /path/to/tables` | Loads WDL files (`.rtbw`) and distance files (`.rtbz`). |
+| `setoption name SyzygyPath value /path/to/tables` | Loads WDL files (`.rtbw`) and DTZ files (`.rtbz`). |
 | `setoption name SyzygyPath value <empty>` | Disables probes. |
 
 Unix paths use `:` between directories. Windows paths use `;`.
@@ -154,12 +154,12 @@ The `tbhits` field counts successful probes and appears only when the count is p
 
 ### Probe conditions
 
-Before a search, OxRequin looks up every legal move if the root has five pieces
-or fewer, no castling rights, and a distance-to-zero (DTZ) table. It searches only
-the moves that keep the best result. All safe wins count as equal until a position
-repeats or the fifty-move limit is close. Then it searches only the moves that
-reach a capture, pawn move or mate soonest. The search below that root does not
-probe, so it can tell a short mate from a long one.
+If the root has a distance-to-zero (DTZ) table and neither side has castling rights,
+OxRequin looks up every legal move before the search. It searches only the moves that
+keep the best result. Until a position repeats or the fifty-move limit is close, all
+safe wins count as equal. After that, OxRequin searches only the moves that reach a
+capture, a pawn move, or mate soonest. It does not probe below that root, so the
+search can tell a short mate from a long one.
 
 Without the DTZ table, the search chooses the root move. It probes the WDL tables
 below the root when the halfmove clock is zero and neither side has castling rights.
@@ -177,10 +177,12 @@ The build downloads about 378 MiB of [WDL tables](https://tablebase.lichess.ovh/
 and 27 MiB of [DTZ tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/).
 It verifies each file against [the SHA-256 manifest](deploy/syzygy.sha256).
 
-The 40 DTZ tables cover every ending with three or four pieces, and rook and pawn
-against rook with the endings that it can turn into. The full set of 145 takes
-561 MiB. To add the rest, mount them as another directory in the path. When you add
-tables to the manifest, include every ending that a capture or promotion can reach.
-Otherwise the engine can enter a won ending and not finish it.
+The 40 DTZ tables cover every ending with three or four pieces. They also cover rook
+and pawn against rook, and the endings that it can turn into. The full set of 145
+takes 561 MiB. To add the others, mount their directory and add it to the path.
+
+When you add a DTZ table to the manifest, also add the table of every ending that a
+capture or a promotion can reach. Without those tables, the engine can enter a won
+ending and not finish it.
 
 `wc -l < deploy/syzygy.sha256` reports the number of tables in the image.

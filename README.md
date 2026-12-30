@@ -89,9 +89,9 @@ with classical evaluation.
 ## Use Syzygy tablebases
 
 The Docker image includes Fathom and the three-, four-, and five-piece
-win, draw, and loss (WDL) tables, and distance (DTZ) tables for
-[some endings](UCI.md#docker-image-contents). The engine loads them from `/app/syzygy`
-at startup. You can use the bundled tables offline.
+win, draw, and loss (WDL) tables. It also has distance-to-zero (DTZ) tables for
+[some endings](UCI.md#docker-image-contents). The engine loads all of them from
+`/app/syzygy` at startup. You can use the bundled tables offline.
 
 ### Check the Docker image
 

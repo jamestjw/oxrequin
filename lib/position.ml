@@ -1221,7 +1221,6 @@ module Position = struct
 
   let is_threefold_repetition { st = { repetition; _ }; _ } = repetition < 0
 
-  (* Tests if any position since the last capture or pawn move was a repetition. *)
   let has_repeated { st; _ } =
     let rec helper plies st =
       plies >= 4

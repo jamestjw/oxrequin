@@ -793,9 +793,8 @@ type search =
   { root : P.t
   ; network : Nnue.t option
   ; root_moves : T.move list
-  ; (* When this is positive, the distance tables already chose [root_moves].
-       Probes inside the search would score every win the same and hide mates. *)
-    root_tbhits : int
+  ; root_tbhits : int
+  ; probe_tables : bool
   ; max_depth : int
   ; tt : TT.t
   ; start : float
@@ -1021,7 +1020,7 @@ let run_worker search ~history_tbl role =
     ; stats =
         mk_stats
           ?nnue_stack
-          ~probe_tables:(search.root_tbhits = 0)
+          ~probe_tables:search.probe_tables
           ~tbhits:
             (match role with
              | Main _ -> search.root_tbhits
@@ -1103,10 +1102,10 @@ let get_best_move
       | Some { soft_ms; hard_ms } ->
         Float.of_int soft_ms /. 1000., start +. (Float.of_int hard_ms /. 1000.)
     in
-    let root_moves, root_tbhits =
+    let root_moves, root_tbhits, probe_tables =
       match Syzygy.best_root_moves pos moves with
-      | Some best -> best, List.length moves
-      | None -> moves, 0
+      | Some best -> best, List.length moves, false
+      | None -> moves, 0, true
     in
     let size = Search_pool.size pool in
     let helper_progress =
@@ -1118,6 +1117,7 @@ let get_best_move
       ; network
       ; root_moves
       ; root_tbhits
+      ; probe_tables
       ; max_depth
       ; tt
       ; start
