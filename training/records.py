@@ -16,22 +16,14 @@ class Record(BaseModel):
 
 
 @dataclass(frozen=True, kw_only=True, slots=True, config=STRICT)
-class Candidate:
+class Row:
     game: str
     fen: str
     split: Split
-
-
-@dataclass(frozen=True, kw_only=True, slots=True, config=STRICT)
-class Scored(Candidate):
     cp: int
     depth: int
     nodes: int
     bestmove: str
-
-
-@dataclass(frozen=True, kw_only=True, slots=True, config=STRICT)
-class Row(Scored):
     classical_cp: FiniteFloat
 
 
@@ -63,23 +55,6 @@ def write_samples(path: Path, samples: Iterable[Sample]) -> None:
     with path.open("x") as stream:
         for sample in samples:
             print(sample.fen, sample.score, sep="\t", file=stream)
-
-
-def placement(fen: str) -> str:
-    board, turn, *_ = fen.split()
-    if turn == "b":
-        return "/".join(reversed(board.swapcase().split("/")))
-    return board
-
-
-def reserved_placements() -> set[str]:
-    root = Path(__file__).resolve().parents[1]
-    return {
-        placement(line)
-        for name in ("bin/balanced-2000.epd", "test/fixtures/tactics.epd")
-        for line in (root / name).read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    }
 
 
 def digest(path: Path) -> str:

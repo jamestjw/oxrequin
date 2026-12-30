@@ -6,13 +6,11 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
-from interpolate import interpolate
 from model import Model
-from network import CENTIPAWN_SCALE, accumulator_bound, load
-from numpy.typing import NDArray
+from network import CENTIPAWN_SCALE, accumulator_bound, interpolate, load
+from numpy.typing import ArrayLike, NDArray
 from pydantic import InstanceOf, TypeAdapter
 from records import Record, digest, read_samples
-from report import probability
 from torch import Tensor
 
 CHECKPOINT = TypeAdapter(dict[str, InstanceOf[Tensor]])
@@ -25,6 +23,10 @@ class Options(Record):
     december: Path | None
     samples: Path | None
     engine: Path
+
+
+def probability(cp: ArrayLike) -> NDArray[np.float64]:
+    return 1 / (1 + np.exp(-np.asarray(cp, dtype=np.float64) / CENTIPAWN_SCALE))
 
 
 def read_model(path: Path) -> Model:

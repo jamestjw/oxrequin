@@ -26,10 +26,8 @@ before switching. A successful switch clears cached evaluations and the
 transposition table. The selection persists across `ucinewgame`.
 
 The UCI engine name includes the fingerprint when a network is active.
-The engine accepts single-output
-`OXNNUE02`, [phase-specific](training/phase-experiment.md) `OXNNUE03`
-and [interpolated](training/interpolation.md) `OXNNUE04`
-files with safe signed 16-bit accumulators.
+The engine accepts single-output `OXNNUE02`, eight-output `OXNNUE03`,
+and 27-output `OXNNUE04` [files](training/binary-format.md) with safe signed 16-bit accumulators.
 
 ## Parallel search
 

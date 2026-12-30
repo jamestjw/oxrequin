@@ -8,11 +8,10 @@ import chess
 import numpy as np
 import torch
 from binpack import Samples
-from export_test80 import fit_multiplier, read_model, write
+from export_test80 import fit_multiplier, probability, read_model, write
 from model import Model, array, dense
 from network import CENTIPAWN_SCALE, INPUTS, features, load
 from numpy.typing import NDArray
-from report import probability
 from train_test80 import Settings, train
 
 

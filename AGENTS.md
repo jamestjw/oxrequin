@@ -23,5 +23,9 @@ They cover the search, the evaluation, the networks, and time control.
    that only holds failed experiments. Keep those log entries in your worktree and add
    them to the next pull request for a change that worked.
 
+Do not add a page or a script to the repository for one experiment. Put the result in the log,
+and keep a script that you run once under `analysis/`. When you replace a network or a tool,
+delete the pages and scripts that only the old one needed.
+
 An experiment is finished when its result is in the log. Notes under `analysis/` do not
 count, because Git ignores that folder.

@@ -222,3 +222,31 @@ def load(path: Path) -> Network:
         squared=header.magic != CRELU,
         accumulator_scale=header.accumulator_scale,
     )
+
+
+def interpolate(source: Path, destination: Path) -> None:
+    network = load(source)
+    if len(network.output_bias) != BUCKETS:
+        raise ValueError("expected an eight-output OXNNUE03 network")
+    sizes = np.arange(6, 6 + PIECE_COUNTS)
+    centers = [sizes[phase(sizes) == i].mean() for i in range(BUCKETS)]
+    index = np.interp(sizes, centers, np.arange(BUCKETS))
+    left = np.floor(index).astype(int)
+    right = np.ceil(index).astype(int)
+    fraction = (index - left)[:, None]
+    output_weights = (
+        network.output_weights[left] * (1 - fraction)
+        + network.output_weights[right] * fraction
+    )
+    output_bias = np.interp(sizes, centers, network.output_bias)
+    with destination.open("xb") as dst:
+        dst.write(
+            serialize(
+                INTERPOLATED,
+                network.accumulator_scale,
+                network.weights,
+                network.hidden_bias,
+                quantize(output_weights, 1, "<i2"),
+                quantize(output_bias, 1, "<i4"),
+            )
+        )

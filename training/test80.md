@@ -2,12 +2,12 @@
 
 The Docker image evaluates positions with the
 [Test80 network](../networks/oxrequin.nnue). It has 512 hidden units per
-perspective and replaces [December](december.md), which has 128.
+perspective and replaces [December](../EXPERIMENTS.md#networks-before-test80), which has 128.
 We also trained Test80 networks with 128 and 256 hidden units.
 
 All three learned from games that Leela Chess Zero played against itself.
 December learned from human games. The Test80 networks use SCReLU and
-27 [interpolated outputs](interpolation.md), as December does. `v0.1.35`
+27 [interpolated outputs](architecture.md#choose-the-output), as December does. `v0.1.35`
 loads them without code changes.
 
 We trained the 512-unit network twice with the same recipe. The first run used
@@ -17,7 +17,7 @@ the Python run. This page calls the first one Test80 512 (Bullet). The 128-unit 
 256-unit networks also come from Bullet.
 
 To train the networks yourself, follow
-[Reproduce the Test80 networks](reproduce-test80.md).
+[Train an OxRequin network](README.md).
 
 ## Match results
 
@@ -164,7 +164,7 @@ December's validation positions, which is 0.39243785 for December. We did not ad
 offset.
 
 The [exporter](export_test80.py) [quantizes](network.py) the weights and
-[interpolates](interpolate.py) the eight outputs to 27. All four
+interpolates the eight outputs to 27. All four
 [`OXNNUE04` files](binary-format.md) use accumulator scale 512. The accumulator bound
 adds the bias and the 32 largest absolute input weights of a neuron. It must be at
 most 32,767.

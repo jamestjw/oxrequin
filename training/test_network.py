@@ -1,11 +1,11 @@
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 
 import chess
 import numpy as np
 import torch
-from interpolate import interpolate
 from model import Model, array, dense, loss
 from network import (
     CENTIPAWN_SCALE,
@@ -17,11 +17,20 @@ from network import (
     centipawns,
     export,
     features,
+    interpolate,
     load,
     reverse,
 )
-from records import placement
-from train import encode, expected_scores, mirror_mask, reflect_files
+from torch import Tensor
+
+
+def encode(fens: Sequence[str]) -> Tensor:
+    active = np.zeros((len(fens), 2, INPUTS), dtype=np.uint8)
+    for i, fen in enumerate(fens):
+        us = np.array(features(fen), dtype=np.int32)
+        active[i, 0, us] = 1
+        active[i, 1, reverse(us)] = 1
+    return torch.from_numpy(active)
 
 
 class NetworkTest(unittest.TestCase):
@@ -51,28 +60,6 @@ class NetworkTest(unittest.TestCase):
             indices = torch.tensor(features(fen), dtype=torch.int16)
             target[: len(indices)] = indices
         self.assertTrue(torch.equal(dense(pieces), encode(fens)))
-
-    def test_file_reflection_preserves_both_perspectives_and_targets(self) -> None:
-        board = chess.Board("4k3/8/8/8/3pP3/8/8/R3K3 b - e3 0 1")
-        boards = [board, board.mirror(), chess.Board()]
-        fens = [b.fen() for b in boards]
-        mask = mirror_mask(fens, ())
-        self.assertEqual(mask.tolist(), [True, True, False])
-        x = encode(fens)
-        flipped = [b.transform(chess.flip_horizontal).fen() for b in boards[:2]]
-        reflected = encode([*flipped, fens[2]])
-        self.assertTrue(torch.equal(reflect_files(x, mask), reflected))
-        self.assertTrue(torch.equal(reflect_files(reflected, mask), x))
-
-    def test_mirror_excludes_castling_and_normalized_held_out_inputs(self) -> None:
-        board = chess.Board("4k3/8/2p5/8/8/8/8/R3K3 w Q - 0 1")
-        fens = [board.fen(), board.mirror().fen()]
-        board.castling_rights = 0
-        fens += [board.fen(), board.mirror().fen()]
-        self.assertEqual(mirror_mask(fens, ()).tolist(), [False, False, True, True])
-        other = board.mirror().transform(chess.flip_horizontal)
-        other.halfmove_clock = 17
-        self.assertFalse(mirror_mask(fens, {placement(other.fen())}).any())
 
     def test_export_clips_after_summing_and_uses_both_perspectives(self) -> None:
         weights = np.zeros((INPUTS, WIDTH))
@@ -247,7 +234,8 @@ class NetworkTest(unittest.TestCase):
             board.push_uci(move)
             fens.append(board.fen())
         expected = [100, -35, -125, 65]
-        x, y = encode(fens), expected_scores(expected)
+        x = encode(fens)
+        y = torch.sigmoid(torch.tensor(expected) / CENTIPAWN_SCALE)
         model = Model()
         optimizer = torch.optim.AdamW(model.parameters(), lr=0.002)
         for _ in range(150):
