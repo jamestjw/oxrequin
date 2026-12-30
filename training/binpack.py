@@ -1,9 +1,10 @@
 import struct
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
-from attacks import bit_length, first_square, kernel, nth_square, popcount
+from attacks import Vector, bit_length, first_square, kernel, nth_square, popcount
 from network import INPUTS
 from numpy.typing import NDArray
 from position import (
@@ -39,13 +40,18 @@ DOUBLE_PUSHED_PAWN, WHITE_CASTLING_ROOK, BLACK_CASTLING_ROOK, BLACK_KING_TO_MOVE
 ZOBRIST = np.random.default_rng(126).integers(2**64, size=INPUTS, dtype=np.uint64)
 
 
-@dataclass(frozen=True)
+class ChunkHeader(NamedTuple):
+    magic: bytes
+    size: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class Chunk:
     offset: int
     size: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Samples:
     pieces: NDArray[np.int16]
     scores: NDArray[np.int16]
@@ -57,10 +63,10 @@ def zobrist_key(features: list[int]) -> np.uint64:
 
 
 @kernel
-def read_big_endian(data: NDArray[np.uint8], offset: int, size: int) -> int:
+def read_big_endian(data: Vector, offset: int, size: int) -> int:
     value = 0
-    for byte in data[offset : offset + size]:
-        value = (value << 8) | byte
+    for index in range(offset, offset + size):
+        value = (value << 8) | data[index]
     return value
 
 
@@ -70,7 +76,7 @@ def unzigzag(value: int) -> int:
 
 
 @kernel
-def read_position(data: NDArray[np.uint8], offset: int, position: Position) -> None:
+def read_position(data: Vector, offset: int, position: Position) -> None:
     clear(position)
     occupied = read_big_endian(data, offset, 8)
     if popcount(occupied) > 32:
@@ -97,7 +103,7 @@ def read_position(data: NDArray[np.uint8], offset: int, position: Position) -> N
 
 @kernel
 def read_stem_move(
-    data: NDArray[np.uint8], offset: int, position: Position
+    data: Vector, offset: int, position: Position
 ) -> tuple[int, int, int]:
     packed = read_big_endian(data, offset, 2)
     origin, target = (packed >> 8) & 63, (packed >> 2) & 63
@@ -114,14 +120,14 @@ def read_stem_move(
 
 
 @kernel
-def read_bits(data: NDArray[np.uint8], cursor: int, count: int) -> tuple[int, int]:
+def read_bits(data: Vector, cursor: int, count: int) -> tuple[int, int]:
     window = (data[cursor >> 3] << 8) | data[(cursor >> 3) + 1]
     bits = window >> (16 - (cursor & 7) - count)
     return bits & ((1 << count) - 1), cursor + count
 
 
 @kernel
-def read_index(data: NDArray[np.uint8], cursor: int, size: int) -> tuple[int, int]:
+def read_index(data: Vector, cursor: int, size: int) -> tuple[int, int]:
     if size == 0:
         raise ValueError("piece without moves")
     index, cursor = read_bits(data, cursor, bit_length(size - 1))
@@ -132,7 +138,7 @@ def read_index(data: NDArray[np.uint8], cursor: int, size: int) -> tuple[int, in
 
 @kernel
 def read_move(
-    data: NDArray[np.uint8], cursor: int, position: Position
+    data: Vector, cursor: int, position: Position
 ) -> tuple[int, int, int, int]:
     ours = position.colors[position.turn]
     index, cursor = read_index(data, cursor, popcount(ours))
@@ -151,7 +157,7 @@ def read_move(
 
 
 @kernel
-def read_score(data: NDArray[np.uint8], cursor: int, previous: int) -> tuple[int, int]:
+def read_score(data: Vector, cursor: int, previous: int) -> tuple[int, int]:
     value = 0
     for shift in range(0, 16, SCORE_BITS):
         block, cursor = read_bits(data, cursor, SCORE_BITS + 1)
@@ -180,12 +186,12 @@ def is_quiet(
 def write_features(position: Position, pieces: NDArray[np.int16]) -> np.uint64:
     occupied = occupancy(position)
     turn = position.turn
-    key = np.uint64(0)
+    key: np.uint64 = np.uint64(0)
     pieces[:] = INPUTS
     for slot in range(popcount(occupied)):
         square = first_square(occupied)
         occupied &= occupied - 1
-        piece: int = position.squares[square]
+        piece = position.squares[square]
         plane = (piece >> 1) + 6 * ((piece & 1) != turn)
         feature = 64 * plane + (square ^ (56 * turn))
         pieces[slot] = feature
@@ -195,7 +201,7 @@ def write_features(position: Position, pieces: NDArray[np.int16]) -> np.uint64:
 
 @kernel
 def decode_chains(
-    data: NDArray[np.uint8],
+    data: Vector,
     size: int,
     board: NDArray[np.void],
     pieces: NDArray[np.int16],
@@ -249,7 +255,7 @@ def chunk_index(path: Path) -> list[Chunk]:
             header = stream.read(HEADER.size)
             if len(header) < HEADER.size:
                 raise ValueError("truncated chunk header")
-            magic, size = HEADER.unpack(header)
+            magic, size = ChunkHeader._make(HEADER.unpack(header))
             if magic != b"BINP":
                 raise ValueError("wrong binpack magic")
             offset += HEADER.size

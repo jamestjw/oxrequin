@@ -4,16 +4,19 @@ from pathlib import Path
 import numpy as np
 from network import (
     BUCKETS,
-    CENTIPAWN_SCALE,
-    HEADER,
-    INPUTS,
     INTERPOLATED,
-    OUTPUT_SCALE,
     PIECE_COUNTS,
     load,
     phase,
     quantize,
+    serialize,
 )
+from records import Record
+
+
+class Options(Record):
+    source: Path
+    destination: Path
 
 
 def interpolate(source: Path, destination: Path) -> None:
@@ -33,24 +36,24 @@ def interpolate(source: Path, destination: Path) -> None:
     output_bias = np.interp(sizes, centers, network.output_bias)
     with destination.open("xb") as dst:
         dst.write(
-            HEADER.pack(
+            serialize(
                 INTERPOLATED,
-                INPUTS,
-                len(network.hidden_bias),
                 network.accumulator_scale,
-                OUTPUT_SCALE,
-                CENTIPAWN_SCALE,
+                network.weights,
+                network.hidden_bias,
+                quantize(output_weights, 1, "<i2"),
+                quantize(output_bias, 1, "<i4"),
             )
         )
-        dst.write(network.weights.tobytes())
-        dst.write(network.hidden_bias.tobytes())
-        dst.write(quantize(output_weights, 1, "<i2").tobytes())
-        dst.write(quantize(output_bias, 1, "<i4").tobytes())
 
 
-if __name__ == "__main__":
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
-    args = parser.parse_args()
-    interpolate(args.source, args.destination)
+    options = Options.model_validate(vars(parser.parse_args()))
+    interpolate(options.source, options.destination)
+
+
+if __name__ == "__main__":
+    main()

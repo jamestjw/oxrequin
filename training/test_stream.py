@@ -10,7 +10,8 @@ import numpy as np
 from binpack import chunk_index, decode, read_chunk
 from network import features
 from numpy.typing import NDArray
-from prepare_test80 import reserve
+from prepare_test80 import reserved_positions
+from records import read_samples, write_samples
 from stream import stream
 from test_binpack import encode_chain, encode_file, random_game
 from train_test80 import HELD_OUT, protected_keys
@@ -47,25 +48,22 @@ class StreamTest(unittest.TestCase):
         self.addCleanup(source.close)
         return [pool.keys.tolist() for pool in islice(source, count)]
 
-    def test_each_pass_visits_every_chunk_once_in_a_new_order(self):
+    def test_each_pass_visits_every_chunk_once_in_a_new_order(self) -> None:
         pools = self.pools(8)
         once = Counter(key for chunk in self.keys for key in chunk)
         for half in (pools[:4], pools[4:]):
             self.assertEqual(Counter(key for pool in half for key in pool), once)
         self.assertNotEqual(pools[:4], pools[4:])
 
-    def test_seed_determines_the_sequence(self):
+    def test_seed_determines_the_sequence(self) -> None:
         self.assertEqual(self.pools(6), self.pools(6))
         self.assertNotEqual(self.pools(6), self.pools(6, seed=1))
 
-    def test_reserved_positions_never_reach_training(self):
+    def test_reserved_positions_never_reach_training(self) -> None:
         for split in set(HELD_OUT) - {"engine"}:
             (self.directory / f"{split}.tsv").touch()
-        reserve(self.binpack, self.directory)
-        rows = [
-            line.split("\t")
-            for line in (self.directory / "engine.tsv").read_text().splitlines()
-        ]
+        write_samples(self.directory / "engine.tsv", reserved_positions(self.binpack))
+        rows = read_samples(self.directory / "engine.tsv")
         expected: dict[tuple[int, ...], int] = {}
         for chunk in chunk_index(self.binpack)[:3]:
             samples = decode(read_chunk(self.binpack, chunk))
@@ -73,7 +71,7 @@ class StreamTest(unittest.TestCase):
                 expected.setdefault(tuple(sorted(pieces.tolist())), int(score))
         self.assertLess(len(rows), sum(map(len, self.keys[:3])))
         self.assertEqual(
-            [(sorted(features(fen)), int(score)) for fen, score in rows],
+            [(sorted(features(row.fen)), row.score) for row in rows],
             [
                 ([piece for piece in pieces if piece < 768], score)
                 for pieces, score in expected.items()

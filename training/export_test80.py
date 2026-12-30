@@ -7,15 +7,30 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import torch
 from interpolate import interpolate
-from label import digest
 from model import Model
 from network import CENTIPAWN_SCALE, accumulator_bound, load
 from numpy.typing import NDArray
+from pydantic import InstanceOf, TypeAdapter
+from records import Record, digest, read_samples
 from report import probability
+from torch import Tensor
+
+CHECKPOINT = TypeAdapter(dict[str, InstanceOf[Tensor]])
+
+
+class Options(Record):
+    checkpoint: Path
+    destination: Path
+    multiplier: float | None
+    december: Path | None
+    samples: Path | None
+    engine: Path
 
 
 def read_model(path: Path) -> Model:
-    state = torch.load(path, map_location="cpu", weights_only=True)
+    state = CHECKPOINT.validate_python(
+        torch.load(path, map_location="cpu", weights_only=True)
+    )
     model = Model(len(state["hidden.bias"]), squared=True, phased=True)
     model.load_state_dict(state)
     return model
@@ -70,22 +85,40 @@ def check_export(network: Path, engine: Path, fens: list[str]) -> None:
 
 def report(directory: Path, engine: Path, network: Path) -> None:
     for split in ("test", "engine", "bots"):
-        with (directory / f"{split}.tsv").open() as stream:
-            rows = [line.rstrip().split("\t") for line in stream]
-        if not rows:
+        samples = read_samples(directory / f"{split}.tsv")
+        if not samples:
             if split == "bots":
                 continue
             raise ValueError(f"empty {split} split")
-        fens = [row[0] for row in rows]
-        labels = np.array([int(row[1]) for row in rows], dtype=np.float64)
-        scores = evaluate(engine, network, fens)
+        labels = np.array([sample.score for sample in samples], dtype=np.float64)
+        scores = evaluate(engine, network, [sample.fen for sample in samples])
         if split == "bots":
-            print(f"Bot bias ({len(rows)}): {(scores - labels).mean():+.2f} cp")
+            print(f"Bot bias ({len(samples)}): {(scores - labels).mean():+.2f} cp")
         else:
             if split == "engine":
                 labels *= CENTIPAWN_SCALE / 400
             mse = np.mean((probability(scores) - probability(labels)) ** 2)
-            print(f"{split} MSE ({len(rows)}): {mse:.8f}")
+            print(f"{split} MSE ({len(samples)}): {mse:.8f}")
+
+
+def spread(engine: Path, network: Path, fens: list[str]) -> float:
+    return float(probability(evaluate(engine, network, fens)).std())
+
+
+def fit_to(december: Path, model: Model, engine: Path, fens: list[str]) -> float:
+    with TemporaryDirectory() as directory:
+        unit = Path(directory) / "unit.nnue"
+        write(model, unit, 1.0)
+        scores = evaluate(engine, unit, fens)
+    return fit_multiplier(scores, spread(engine, december, fens))
+
+
+def check_spread(december: Path, network: Path, engine: Path, fens: list[str]) -> None:
+    target = spread(engine, december, fens)
+    actual = spread(engine, network, fens)
+    if abs(actual - target) >= 0.0001:
+        raise ValueError("exported network does not match validation spread")
+    print(f"Validation spread: December {target:.8f}, export {actual:.8f}")
 
 
 def main() -> None:
@@ -99,41 +132,32 @@ def main() -> None:
     parser.add_argument(
         "--engine", type=Path, default=Path("_build/default/bin/eval_positions.exe")
     )
-    args = parser.parse_args()
-    if args.december and not args.samples:
+    options = Options.model_validate(vars(parser.parse_args()))
+    samples, engine, december = options.samples, options.engine, options.december
+    destination, multiplier = options.destination, options.multiplier
+    fens: list[str] = []
+    if samples:
+        fens = [sample.fen for sample in read_samples(samples / "validation.tsv")]
+    elif december:
         parser.error("--december requires --samples")
 
-    model = read_model(args.checkpoint)
-    if not args.samples:
-        write(model, args.destination, args.multiplier)
-        print(f"Export: {digest(args.destination)}")
-        return
-
-    multiplier = args.multiplier
-    with (args.samples / "validation.tsv").open() as stream:
-        fens = [line.split("\t")[0] for line in stream]
-    target = None
-    if args.december:
-        target = float(probability(evaluate(args.engine, args.december, fens)).std())
-        with TemporaryDirectory() as directory:
-            unit = Path(directory) / "unit.nnue"
-            write(model, unit, 1.0)
-            multiplier = fit_multiplier(evaluate(args.engine, unit, fens), target)
-
-    write(model, args.destination, multiplier)
-    net = load(args.destination)
-    check_export(args.destination, args.engine, fens[:2048])
-    if target is not None:
-        actual = probability(evaluate(args.engine, args.destination, fens)).std()
-        if abs(actual - target) >= 0.0001:
-            raise ValueError("exported network does not match validation spread")
-        print(f"Validation spread: December {target:.8f}, export {actual:.8f}")
-        print(f"December: {digest(args.december)}")
-        report(args.samples, args.engine, args.december)
-    print(f"Export: {digest(args.destination)}")
-    print(f"Multiplier: {multiplier}, accumulator scale: {net.accumulator_scale}")
-    print(f"Accumulator bound: {accumulator_bound(net.weights, net.hidden_bias)}")
-    report(args.samples, args.engine, args.destination)
+    model = read_model(options.checkpoint)
+    if december:
+        multiplier = fit_to(december, model, engine, fens)
+    assert multiplier is not None
+    write(model, destination, multiplier)
+    if samples:
+        check_export(destination, engine, fens[:2048])
+        if december:
+            check_spread(december, destination, engine, fens)
+            print(f"December: {digest(december)}")
+            report(samples, engine, december)
+    print(f"Export: {digest(destination)}")
+    if samples:
+        net = load(destination)
+        print(f"Multiplier: {multiplier}, accumulator scale: {net.accumulator_scale}")
+        print(f"Accumulator bound: {accumulator_bound(net.weights, net.hidden_bias)}")
+        report(samples, engine, destination)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
 import argparse
-import hashlib
 import io
 import json
 import random
@@ -7,66 +6,45 @@ import subprocess
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict
 from itertools import batched, islice
 from pathlib import Path
-from typing import BinaryIO, Literal, TextIO, TypedDict, cast
+from typing import TextIO
 
 import chess
 import chess.engine
 import chess.pgn
 import zstandard
+from records import (
+    Candidate,
+    Record,
+    Row,
+    Scored,
+    Split,
+    digest,
+    placement,
+    read_rows,
+    reserved_placements,
+)
 
-type Split = Literal["train", "validation", "test"]
 
-
-class Candidate(TypedDict):
-    game: str
-    fen: str
-    split: Split
-
-
-class Score(TypedDict):
-    cp: int
-    depth: int
+class Options(Record):
+    archive: Path
+    output: Path
+    teacher: Path
+    net: Path
+    classical: Path
     nodes: int
-    bestmove: str
-
-
-class Scored(Candidate, Score):
-    pass
-
-
-class Row(Scored):
-    classical_cp: float
-
-
-def digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+    count: int
+    jobs: int
+    seed: int
+    balanced: bool
+    exclude: Path | None
 
 
 def split(game: str, seed: int) -> Split:
     bucket = random.Random(f"{seed}:{game}").randrange(10)
     return "validation" if bucket == 0 else "test" if bucket == 1 else "train"
-
-
-def key(board: chess.Board) -> str:
-    return (board if board.turn else board.mirror()).board_fen()
-
-
-def exclusions(previous: Path | None) -> tuple[set[str], set[str]]:
-    seen: set[str] = set()
-    games: set[str] = set()
-    for path in ("bin/balanced-2000.epd", "test/fixtures/tactics.epd"):
-        for line in Path(path).read_text().splitlines():
-            if line.strip() and not line.startswith("#"):
-                seen.add(key(chess.Board(" ".join(line.split()[:4]))))
-    if previous:
-        with previous.open() as stream:
-            for row in map(json.loads, stream):
-                games.add(row["game"])
-                seen.add(key(chess.Board(row["fen"])))
-    return seen, games
 
 
 def material_gap(board: chess.Board) -> int:
@@ -91,7 +69,11 @@ def material_gap(board: chess.Board) -> int:
 def candidates(
     stream: TextIO, seed: int, *, balanced: bool = False, previous: Path | None = None
 ) -> Iterator[Candidate]:
-    seen, excluded_games = exclusions(previous)
+    seen = reserved_placements()
+    excluded_games: set[str] = set()
+    for row in read_rows(previous) if previous else ():
+        excluded_games.add(row.game)
+        seen.add(placement(row.fen))
     rng = random.Random(seed)
     while game := chess.pgn.read_game(stream):
         if game.errors or game.headers.get("Variant", "Standard") != "Standard":
@@ -121,16 +103,18 @@ def candidates(
                     or sampler.random() < 0.25
                 )
             ):
-                placement_key = key(board)
-                if placement_key not in seen:
-                    seen.add(placement_key)
-                    yield {"game": game_id, "fen": board.fen(), "split": split_name}
+                fen = board.fen()
+                pieces = placement(fen)
+                if pieces not in seen:
+                    seen.add(pieces)
+                    yield Candidate(game=game_id, fen=fen, split=split_name)
             board.push(move)
 
 
 def label(
-    engine: chess.engine.SimpleEngine, board: chess.Board, nodes: int
-) -> Score | None:
+    engine: chess.engine.SimpleEngine, candidate: Candidate, nodes: int
+) -> Scored | None:
+    board = chess.Board(candidate.fen)
     info = engine.analyse(
         board,
         chess.engine.Limit(nodes=nodes),
@@ -145,69 +129,79 @@ def label(
     move = info["pv"][0]
     if cp is None or board.is_capture(move) or move.promotion:
         return None
-    return {
-        "cp": cp,
-        "depth": info["depth"],
-        "nodes": info["nodes"],
-        "bestmove": move.uci(),
-    }
+    return Scored(
+        game=candidate.game,
+        fen=candidate.fen,
+        split=candidate.split,
+        cp=cp,
+        depth=info["depth"],
+        nodes=info["nodes"],
+        bestmove=move.uci(),
+    )
 
 
-def process(batch: Iterable[Candidate], args: argparse.Namespace) -> list[Scored]:
-    rows: list[Scored] = []
-    engine = chess.engine.SimpleEngine.popen_uci(str(args.teacher.resolve()))
+def label_batch(batch: Iterable[Candidate], options: Options) -> list[Scored]:
+    engine = chess.engine.SimpleEngine.popen_uci(str(options.teacher.resolve()))
     try:
-        engine.configure({"Threads": 1, "Hash": 4, "EvalFile": str(args.net.resolve())})
-        for row in batch:
-            score = label(engine, chess.Board(row["fen"]), args.nodes)
-            if score is not None:
-                rows.append({**row, **score})
+        engine.configure(
+            {"Threads": 1, "Hash": 4, "EvalFile": str(options.net.resolve())}
+        )
+        scored = (label(engine, candidate, options.nodes) for candidate in batch)
+        return [row for row in scored if row]
     finally:
         engine.quit()
-    return rows
 
 
-def classical(binary: Path, rows: Sequence[Scored]) -> list[Row]:
+def add_classical(binary: Path, rows: Sequence[Scored]) -> list[Row]:
     scores = subprocess.run(
         [binary],
-        input="".join(row["fen"] + "\n" for row in rows),
+        input="".join(row.fen + "\n" for row in rows),
         capture_output=True,
         text=True,
         check=True,
     ).stdout.splitlines()
     return [
-        {**row, "classical_cp": float(cp)} for row, cp in zip(rows, scores, strict=True)
+        Row(
+            game=row.game,
+            fen=row.fen,
+            split=row.split,
+            cp=row.cp,
+            depth=row.depth,
+            nodes=row.nodes,
+            bestmove=row.bestmove,
+            classical_cp=float(cp),
+        )
+        for row, cp in zip(rows, scores, strict=True)
     ]
 
 
 def labeled_batches(
-    args: argparse.Namespace, positions: Iterable[Candidate]
+    options: Options, positions: Iterable[Candidate]
 ) -> Iterator[list[Scored]]:
-    size = min(2048, max(16, args.count // args.jobs))
+    size = min(2048, max(16, options.count // options.jobs))
     batches = batched(positions, size)
-    with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+    with ProcessPoolExecutor(max_workers=options.jobs) as pool:
         pending = deque(
-            pool.submit(process, batch, args) for batch in islice(batches, args.jobs)
+            pool.submit(label_batch, batch, options)
+            for batch in islice(batches, options.jobs)
         )
         while pending:
             yield pending.popleft().result()
             if batch := next(batches, None):
-                pending.append(pool.submit(process, batch, args))
+                pending.append(pool.submit(label_batch, batch, options))
 
 
-def generate(
-    args: argparse.Namespace, stream: TextIO, output: TextIO
-) -> Counter[Split]:
+def generate(options: Options, stream: TextIO, output: TextIO) -> Counter[Split]:
     counts: Counter[Split] = Counter()
     positions = candidates(
-        stream, args.seed, balanced=args.balanced, previous=args.exclude
+        stream, options.seed, balanced=options.balanced, previous=options.exclude
     )
-    remaining = args.count
-    for batch in labeled_batches(args, positions):
-        rows = classical(args.classical, batch[:remaining])
+    remaining = options.count
+    for batch in labeled_batches(options, positions):
+        rows = add_classical(options.classical, batch[:remaining])
         for row in rows:
-            output.write(json.dumps(row) + "\n")
-            counts[row["split"]] += 1
+            output.write(json.dumps(asdict(row)) + "\n")
+            counts[row.split] += 1
         remaining -= len(rows)
         output.flush()
         if not remaining or remaining // 10000 != (remaining + len(rows)) // 10000:
@@ -240,25 +234,26 @@ def main() -> None:
     parser.add_argument(
         "--exclude", type=Path, help="exclude games and inputs from earlier JSONL data"
     )
-    args = parser.parse_args()
-    if min(args.nodes, args.count, args.jobs) < 1:
+    options = Options.model_validate(vars(parser.parse_args()))
+    if min(options.nodes, options.count, options.jobs) < 1:
         parser.error("nodes, count and jobs must be positive")
-    archive: Path = args.archive
     with (
-        cast(BinaryIO, zstandard.open(archive, "rb")) as source,
-        args.output.open("x") as out,
+        options.archive.open("rb") as archive,
+        zstandard.ZstdDecompressor().stream_reader(archive) as source,
+        options.output.open("x") as out,
     ):
-        counts = generate(args, io.TextIOWrapper(source, encoding="utf-8"), out)
-    files = (archive, args.teacher, args.net, args.classical, args.output)
-    if args.exclude:
-        files += (args.exclude,)
+        counts = generate(options, io.TextIOWrapper(source, encoding="utf-8"), out)
+    files = [options.archive, options.teacher, options.net, options.classical]
+    files.append(options.output)
+    if options.exclude:
+        files.append(options.exclude)
     manifest = {
-        "args": vars(args),
+        "args": options.model_dump(mode="json"),
         "splits": counts,
         "sha256": {str(path): digest(path) for path in files},
     }
-    args.output.with_suffix(".manifest.json").write_text(
-        json.dumps(manifest, default=str, indent=2) + "\n"
+    options.output.with_suffix(".manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n"
     )
 
 

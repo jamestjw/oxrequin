@@ -5,13 +5,13 @@ from attacks import (
     KING_ATTACKS,
     KNIGHT_ATTACKS,
     PAWN_ATTACKS,
+    Vector,
     bishop_attacks,
     first_square,
     kernel,
     popcount,
     rook_attacks,
 )
-from numpy.typing import NDArray
 
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(6)
 WHITE, BLACK = range(2)
@@ -33,9 +33,9 @@ POSITION = np.dtype(
 
 
 class Position(Protocol):
-    squares: NDArray[np.int8]
-    kinds: NDArray[np.int64]
-    colors: NDArray[np.int64]
+    squares: Vector
+    kinds: Vector
+    colors: Vector
     castling_rooks: int
     en_passant: int
     turn: int
