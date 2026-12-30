@@ -82,7 +82,8 @@ With `W = 128` and `B = 27`, each row takes 256 bytes.
 
 The starting position has 32 pieces, so it uses output 26. Its `us` and
 `them` rows start at bytes 210,204 and 210,460. Its bias starts at byte
-210,820 and decodes to 42,692.
+210,820 and decodes to −376,738. The bundled file includes the
+[40 cp offset](december.md#lowering-the-score-by-40-centipawns). Before it, the bias was 42,692.
 
 The [scoring path](architecture.md) clips each accumulator to `[0, S]`
 and squares it before multiplying by the output weights. The resulting

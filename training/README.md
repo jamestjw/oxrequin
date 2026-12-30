@@ -1,6 +1,7 @@
 # OxRequin NNUE training and strength tests
 
-The Docker image loads the [December network](../networks/oxrequin.nnue) by default.
+The Docker image loads the [December network](../networks/oxrequin.nnue) by default,
+with [40 centipawns subtracted](december.md#lowering-the-score-by-40-centipawns) from every score.
 For a local build, [set `EvalFile`](../UCI.md#evaluation).
 The [architecture diagrams](architecture.md) show how the engine selects one of 27 outputs based on the number of pieces.
 

@@ -19,6 +19,7 @@ from network import (
     load,
     reverse,
 )
+from offset import offset
 from train import Model, encode, loss, mirror_mask, placement, reflect_files
 
 
@@ -157,6 +158,22 @@ class NetworkTest(unittest.TestCase):
         self.path.write_bytes(self.path.read_bytes()[:-4])
         with self.assertRaises(ValueError):
             load(self.path)
+
+    def test_offset_lowers_every_score_by_the_same_amount(self):
+        torch.manual_seed(1)
+        Model(squared=True, phased=True).save(self.path)
+        smooth, dest = (self.path.with_name(name) for name in ("a.nnue", "b.nnue"))
+        interpolate(self.path, smooth)
+        offset(smooth, dest, -40)
+        fens = [
+            chess.STARTING_FEN,
+            "4k3/pppp4/8/8/8/8/4PPPP/4K3 b - - 0 1",
+            "4k3/8/8/8/8/8/8/R3K3 w - - 0 1",
+        ]
+        difference = load(dest).predict(fens) - load(smooth).predict(fens)
+        np.testing.assert_allclose(difference, -40, atol=1)
+        with self.assertRaises(FileExistsError):
+            offset(smooth, dest, -40)
 
     def test_interpolation_uses_bucket_centers_and_keeps_hidden_rows(self):
         model = Model(squared=True, phased=True)

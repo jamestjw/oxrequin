@@ -2,7 +2,9 @@
 
 The [December network](../networks/oxrequin.nnue) replaces [October](interpolation.md)
 in the Docker image. Both use 128 hidden units, SCReLU activation, and
-27 interpolated outputs. Each file takes 210,824 bytes.
+27 interpolated outputs. Each file takes 210,824 bytes. The bundled file also
+[subtracts 40 centipawns](#lowering-the-score-by-40-centipawns) from every score.
+The results before that section use December without the offset.
 
 ## Match results
 
@@ -131,6 +133,34 @@ reached zero at depth six with 256 units and depth eight with 128.
 The image still uses 128 units. We need timed games to learn whether
 the better predictions offset the cost of evaluating a wider network.
 
+## Lowering the score by 40 centipawns
+
+December scores the side to move too high in the bots' own games. We scored
+3,058 quiet positions from those games twice, once with each side to move, and
+averaged the two scores. The average is the bonus for having the move. It was
+61 cp for December and 18 cp for Stockfish 18.
+
+We subtracted 40 cp from every output bias and left the other weights alone:
+
+```sh
+python training/offset.py december.nnue networks/oxrequin.nnue -40
+```
+
+Against December without the offset, on the same executable at `10+0.1`:
+
+| Engine | Wins | Losses | Draws | Ptnml(0-2) | Elo (95%) |
+| --- | ---: | ---: | ---: | --- | ---: |
+| `v0.1.35` | 155 | 117 | 528 | [7, 80, 194, 106, 13] | +16.5 [+2.7, +30.4] |
+| `v0.1.33` | 156 | 114 | 530 | [9, 69, 208, 99, 15] | +18.3 [+4.5, +32.0] |
+
+The [experiment log](../EXPERIMENTS.md#lowering-the-network-score) describes the
+rule for each match. We tried only 40 cp, so another offset may be better.
+Measure the offset again for every new network.
+
+The offset does not fix the larger error. In the bots' own games the network also
+favors the bot by about 60 cp. On human games, which the test set uses, the mean
+error is 7 cp, so the test loss does not show the problem.
+
 ## SHA-256 checksums
 
 | Artifact | Digest |
@@ -138,6 +168,7 @@ the better predictions offset the cost of evaluating a wider network.
 | October network | `94f515a5f3afe8667322838e525b76772c8e170208a62e853db90a3a1036a8ac` |
 | November network | `fcc078b9b596bd25abbce3f1499265ec077a8161c152239a470f965a8d4ffc04` |
 | December network | `7fdd6a4285b5ac8ad835c240f604170c104bd4ba6a25290d12cb6d66416efee8` |
+| December minus 40 cp, bundled | `9450ce55af718bec96d6eca6569716cd86c1f7e6c0edc3ee412edce9a852489d` |
 | December, 256 units, seed 126 | `7c91fa972428c60c5509a41614e6828d4da169cb758708a0da3f6e40361585f9` |
 | December sample | `33105f6a7274aafbde16c06b7d2420cffedc54e3adb394bdf9630003de05a0d0` |
 | Combined file | `bad5d9cef96e9f52a8129456ba06ccc9973ec68334bc4e3f9770f291a8cd619a` |
