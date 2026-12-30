@@ -1,8 +1,15 @@
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import chess
 import numpy as np
+from numpy.typing import ArrayLike, DTypeLike, NDArray
+
+if TYPE_CHECKING:
+    from torch import Tensor
 
 INPUTS = 768
 WIDTH = 128
@@ -20,11 +27,11 @@ PIECE_COUNTS = 27
 OUTPUT_COUNTS = {CRELU: 1, SCRELU: 1, PHASED: BUCKETS, INTERPOLATED: PIECE_COUNTS}
 
 
-def phase(pieces, buckets=BUCKETS):
+def phase[T: (int, NDArray[np.int64], Tensor)](pieces: T, buckets: int = BUCKETS) -> T:
     return (pieces - 6) * buckets // PIECE_COUNTS
 
 
-def features(fen):
+def features(fen: str) -> list[int]:
     board = chess.Board(fen)
     if not board.turn:
         board = board.mirror()
@@ -34,11 +41,11 @@ def features(fen):
     ]
 
 
-def reverse(indices):
+def reverse[T: (NDArray[np.int32], NDArray[np.int64], Tensor)](indices: T) -> T:
     return ((indices + INPUTS // 2) % INPUTS) ^ 56
 
 
-def quantize(values, scale, dtype):
+def quantize(values: ArrayLike, scale: int, dtype: DTypeLike) -> NDArray[np.integer]:
     rounded = np.rint(np.asarray(values, dtype=np.float64) * scale)
     limits = np.iinfo(dtype)
     if not np.all((rounded >= limits.min) & (rounded <= limits.max)):
@@ -46,22 +53,24 @@ def quantize(values, scale, dtype):
     return rounded.astype(dtype)
 
 
-def accumulator_bound(weights, hidden_bias):
+def accumulator_bound(
+    weights: NDArray[np.integer], hidden_bias: NDArray[np.integer]
+) -> int:
     magnitudes = np.abs(weights.astype(np.int32))
     largest = np.partition(magnitudes, -32, axis=0)[-32:]
     return int((np.abs(hidden_bias.astype(np.int32)) + largest.sum(axis=0)).max())
 
 
 def export(
-    path,
-    weights,
-    hidden_bias,
-    output_weights,
-    output_bias,
+    path: Path,
+    weights: NDArray[np.floating],
+    hidden_bias: NDArray[np.floating],
+    output_weights: NDArray[np.floating],
+    output_bias: ArrayLike,
     *,
-    squared=False,
-    phased=False,
-):
+    squared: bool = False,
+    phased: bool = False,
+) -> None:
     width = len(hidden_bias)
     count = BUCKETS if phased else 1
     if (
@@ -102,21 +111,23 @@ def export(
     path.write_bytes(data)
 
 
-def centipawns(raw, divisor=MAX_ACCUMULATOR_SCALE * OUTPUT_SCALE):
+def centipawns(
+    raw: NDArray[np.int64], divisor: int = MAX_ACCUMULATOR_SCALE * OUTPUT_SCALE
+) -> NDArray[np.int64]:
     return np.sign(raw) * ((np.abs(raw) * CENTIPAWN_SCALE + divisor // 2) // divisor)
 
 
 @dataclass(frozen=True)
 class Network:
-    weights: np.ndarray
-    hidden_bias: np.ndarray
-    output_weights: np.ndarray
-    output_bias: np.ndarray
+    weights: NDArray[np.int16]
+    hidden_bias: NDArray[np.int16]
+    output_weights: NDArray[np.int64]
+    output_bias: NDArray[np.int64]
     squared: bool
     accumulator_scale: int
 
-    def predict(self, fens):
-        scores = []
+    def predict(self, fens: Sequence[str]) -> NDArray[np.int64]:
+        scores: list[np.int64] = []
         factor = self.accumulator_scale if self.squared else 1
         for fen in fens:
             us = np.array(features(fen), dtype=np.int32)
@@ -134,7 +145,7 @@ class Network:
         return centipawns(raw, self.accumulator_scale * OUTPUT_SCALE * factor)
 
 
-def load(path):
+def load(path: Path) -> Network:
     data = path.read_bytes()
     if len(data) < HEADER.size:
         raise ValueError("truncated NNUE header")

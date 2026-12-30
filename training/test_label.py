@@ -77,13 +77,16 @@ class LabelTest(unittest.TestCase):
             "depth": 10,
         }
         engine.analyse.return_value = info
-        self.assertEqual(label(engine, board, 5000)["cp"], -23)
-        for change in [
+        score = label(engine, board, 5000)
+        assert score
+        self.assertEqual(score["cp"], -23)
+        changes: list[dict[str, object]] = [
             {"upperbound": True},
             {"lowerbound": True},
             {"pv": []},
             {"pv": [chess.Move.from_uci("e4d3")]},
             {"score": chess.engine.PovScore(chess.engine.Mate(3), chess.BLACK)},
-        ]:
+        ]
+        for change in changes:
             engine.analyse.return_value = info | change
             self.assertIsNone(label(engine, board, 5000))

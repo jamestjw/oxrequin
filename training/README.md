@@ -1,8 +1,13 @@
 # OxRequin NNUE training and strength tests
 
-The Docker image loads the [December network](../networks/oxrequin.nnue) by default.
+The Docker image loads the [Test80 network with 512 hidden units](../networks/oxrequin.nnue) by default.
 For a local build, [set `EvalFile`](../UCI.md#evaluation).
 The [architecture diagrams](architecture.md) show how the engine selects one of 27 outputs based on the number of pieces.
+
+Test80 learned from games that Leela Chess Zero played against itself. December and the
+older networks learned from human games. Test80 scored 79.50% in a
+[400-game match against December](test80.md#match-results) at `10+0.1` on `v0.1.35`.
+To train it yourself, follow [Reproduce the Test80 networks](reproduce-test80.md).
 
 December scored 64.10% in a [592-game match against October](december.md#match-results)
 at `5+0.05` on `ea2ac0d`. In separate matches on `v0.1.27`, December beat November
@@ -55,6 +60,7 @@ EOF
 
 ```sh
 "$py" -B -m unittest discover -s training
+uvx pyright@1.1.414 -p training --pythonpath "$py"
 "$py" training/label.py "$run/$archive" "$run/pilot.jsonl" \
     --teacher "$sf" --net "$run/teacher.nnue" --jobs 10 --count 100000 --nodes 5000 --seed 126
 ```

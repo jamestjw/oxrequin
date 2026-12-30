@@ -11,6 +11,13 @@ The September model (`OXNNUE03`) beat classical at [5+0.05](file-reflection.md#s
 | November | 3,009,026 | 27 | 30,164 |
 | [December](december.md) | 5,126,662 | 27 | 22,429 |
 
+The bundled [Test80 network](test80.md) has 512 hidden units per view and 27 outputs. Its
+maximum accumulator bound is 19,891. We trained it on 4,800,380,928 examples, including
+repeats, and did not reflect files.
+
+The diagrams show the older networks, which have 128 hidden units per view and 256
+activations. Test80 has 512 hidden units per view and 1,024 activations.
+
 ## From training to search
 
 ```mermaid
@@ -64,7 +71,7 @@ The example shows `e2e4`. The pair in each box gives the White and Black views o
 September's eight piece-count ranges are **2–9, 10–12, 13–16, 17–19, 20–22, 23–26, 27–29 and 30–32**. October indexes its [precomputed table](interpolation.md) with `max(0, pieces - 6)`. For example, a capture from eleven to ten pieces leaves September in the same range and changes October's output. Neither model needs to rebuild its hidden sums. Positions below six pieces share the first output; training began at six.
 
 The [network header](binary-format.md#header) gives the accumulator scale `F`.
-December uses 512. October and November use 1024.
+December and Test80 use 512. October and November use 1024.
 For each sum `x`, the engine computes `a(x) = clamp(x, 0, F)²`.
 The engine uses wide integers to compute the score:
 

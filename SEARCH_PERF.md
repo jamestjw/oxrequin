@@ -203,7 +203,7 @@ building either one, extracts each into a temporary directory and builds
 `bin/main.exe` with the same release toolchain. Uncommitted engine changes
 are excluded. The candidate is always the first engine in the results.
 
-To test the December network against classical evaluation, add
+To test the bundled network against classical evaluation, add
 `--candidate-net networks/oxrequin.nnue` to `run` or `start`.
 The launcher ignores `OXREQUIN_EVAL_FILE` so the baseline stays classical.
 The launcher copies the network into the run directory, records its SHA-256

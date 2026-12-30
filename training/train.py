@@ -2,11 +2,14 @@ import argparse
 import json
 import platform
 import sys
+from collections.abc import Container, Sequence
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 import torch
-from label import digest, exclusions
+from label import Row, digest, exclusions
+from model import Model, loss
 from network import (
     BUCKETS,
     CENTIPAWN_SCALE,
@@ -14,16 +17,19 @@ from network import (
     WIDTH,
     WIDTHS,
     accumulator_bound,
-    export,
     features,
     load,
-    phase,
     reverse,
 )
-from torch import nn
+from torch import Tensor
 
 
-def encode(rows):
+class Target(TypedDict):
+    fen: str
+    cp: int
+
+
+def encode(rows: Sequence[Target]) -> tuple[Tensor, Tensor]:
     active = np.zeros((len(rows), 2, INPUTS), dtype=np.uint8)
     for i, row in enumerate(rows):
         us = np.array(features(row["fen"]), dtype=np.int32)
@@ -33,15 +39,15 @@ def encode(rows):
     return torch.from_numpy(active), torch.sigmoid(target / CENTIPAWN_SCALE)
 
 
-def placement(fen):
+def placement(fen: str) -> str:
     board, turn, *_ = fen.split()
     if turn == "b":
         return "/".join(reversed(board.swapcase().split("/")))
     return board
 
 
-def mirror_mask(rows, protected):
-    def eligible(fen):
+def mirror_mask(rows: Sequence[Target], protected: Container[str]) -> Tensor:
+    def eligible(fen: str) -> bool:
         if fen.split()[2] != "-":
             return False
         reflected = "/".join(rank[::-1] for rank in placement(fen).split("/"))
@@ -50,66 +56,22 @@ def mirror_mask(rows, protected):
     return torch.tensor([eligible(row["fen"]) for row in rows], dtype=torch.bool)
 
 
-def reflect_files(x, mask):
+def reflect_files(x: Tensor, mask: Tensor) -> Tensor:
     flipped = x.reshape(len(x), 2, -1, 8).flip(-1).reshape_as(x)
     return torch.where(mask[:, None, None], flipped, x)
 
 
-class Model(nn.Module):
-    def __init__(self, width=WIDTH, *, squared=False, phased=False):
-        super().__init__()
-        if phased and not squared:
-            raise ValueError("phase buckets require SCReLU")
-        self.squared = squared
-        self.phased = phased
-        self.hidden = nn.Linear(INPUTS, width)
-        self.output = nn.Linear(2 * width, 1)
-        material = torch.tensor([100, 320, 330, 500, 900, 0]).repeat_interleave(64)
-        units = width // 2
-        span = 5000
-        signed = torch.cat([material, -material]) / span
-        contribution = span / (2 * units * CENTIPAWN_SCALE)
-        with torch.no_grad():
-            self.hidden.weight[:units] = signed + torch.randn(units, INPUTS) * 0.001
-            self.hidden.bias.fill_(0.5)
-            self.output.weight[0, :units] = contribution
-            self.output.weight[0, width : width + units] = -contribution
-            self.output.bias.zero_()
-            if phased:
-                shared = self.output
-                self.output = nn.Linear(2 * width, BUCKETS)
-                self.output.weight.copy_(shared.weight)
-                self.output.bias.copy_(shared.bias)
-
-    def forward(self, x):
-        sums = self.hidden(x.float()).clamp(0, 1)
-        if self.squared:
-            sums = sums.square()
-        scores = self.output(sums.flatten(1))
-        if self.phased:
-            bucket = phase(x[:, 0].sum(dim=1, dtype=torch.long)).clamp(0, BUCKETS - 1)
-            scores = scores.gather(1, bucket[:, None])
-        return scores.squeeze(1)
-
-    def save(self, path):
-        export(
-            path,
-            self.hidden.weight.detach().cpu().numpy().T,
-            self.hidden.bias.detach().cpu().numpy(),
-            self.output.weight.detach().cpu().numpy(),
-            self.output.bias.detach().cpu().numpy(),
-            squared=self.squared,
-            phased=self.phased,
-        )
-
-
-def loss(model, x, target):
-    return (model(x).sigmoid() - target).square().mean()
-
-
 def train(
-    rows, directory, epochs, *, width, squared, device, phased=False, protected=None
-):
+    rows: Sequence[Row],
+    directory: Path,
+    epochs: int,
+    *,
+    width: int,
+    squared: bool,
+    device: str,
+    phased: bool = False,
+    protected: set[str] | None = None,
+) -> dict[str, object]:
     training = [row for row in rows if row["split"] == "train"]
     x, y = encode(training)
     validation = [row for row in rows if row["split"] == "validation"]
@@ -118,24 +80,26 @@ def train(
         raise ValueError("need training and validation games")
     model = Model(width, squared=squared, phased=phased).to(device)
     x, y, vx, vy = (tensor.to(device) for tensor in (x, y, vx, vy))
+    eligible = None
     if protected is not None:
         eligible = mirror_mask(training, protected).to(device)
-        generator = torch.Generator(device=device).manual_seed(torch.initial_seed() ^ 1)
+    generator = torch.Generator(device=device).manual_seed(torch.initial_seed() ^ 1)
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs)
     path = directory / "model.nnue"
     best = float("inf")
-    history = []
+    history: list[dict[str, float]] = []
     for epoch in range(1, epochs + 1):
         total = torch.zeros((), device=device, dtype=torch.float64)
-        if protected is not None:
+        mask = None
+        if eligible is not None:
             mask = eligible & (
                 torch.rand(len(x), device=device, generator=generator) < 0.5
             )
-        for batch in torch.randperm(len(x), device=device).split(1024):
+        for batch in torch.split(torch.randperm(len(x), device=device), 1024):
             optimizer.zero_grad()
             inputs = x[batch]
-            if protected is not None:
+            if mask is not None:
                 inputs = reflect_files(inputs, mask[batch])
             error = loss(model, inputs, y[batch])
             error.backward()
@@ -165,13 +129,13 @@ def train(
         "history": history,
         "best_validation": best,
         "integer_validation": integer_loss,
-        "mirror_eligible": int(eligible.sum()) if protected is not None else 0,
+        "mirror_eligible": int(eligible.sum()) if eligible is not None else 0,
         "accumulator_scale": network.accumulator_scale,
         "accumulator_bound": accumulator_bound(network.weights, network.hidden_bias),
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("data", type=Path)
     parser.add_argument("directory", type=Path)
@@ -210,7 +174,7 @@ def main():
                 protected.update(
                     placement(row["fen"]) for row in map(json.loads, stream)
                 )
-    rows = []
+    rows: list[Row] = []
     with args.data.open() as stream:
         for row in map(json.loads, stream):
             if protected is not None and row["split"] != "train":

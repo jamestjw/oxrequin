@@ -25,13 +25,13 @@ The image has these files under `/app`:
 | Path | Contents |
 | --- | --- |
 | `engines/requin` | The engine binary. |
-| `networks/oxrequin.nnue` | The [December NNUE network](networks/oxrequin.nnue). |
+| `networks/` | The [Test80 NNUE network](networks/oxrequin.nnue) and the [notice for its training data](networks/NOTICE.md). |
 | `syzygy/` | The [Syzygy tablebases](#use-syzygy-tablebases). |
 | `books/` | The [opening books](#opening-books). |
 
 The engine loads the network by default. To use classical evaluation, set the
 UCI option `EvalFile` to `<empty>`. See [evaluation options](UCI.md#evaluation)
-and [match results](training/interpolation.md).
+and [match results](training/test80.md#match-results).
 
 If you copy these files out of the image, set the UCI options `EvalFile` and
 `SyzygyPath` to their new paths. The image sets both defaults with environment

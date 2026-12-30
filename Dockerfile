@@ -34,8 +34,8 @@ COPY --from=ocaml-builder /tmp/fathom/LICENSE /usr/share/doc/fathom/LICENSE
 RUN mkdir -p /app/engines
 COPY --from=ocaml-builder /work/_build/default/bin/main.exe /app/engines/requin
 COPY books /app/books
-COPY networks/oxrequin.nnue /app/networks/oxrequin.nnue
+COPY networks/oxrequin.nnue networks/NOTICE.md /app/networks/
 ENV OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue
-RUN echo "7fdd6a4285b5ac8ad835c240f604170c104bd4ba6a25290d12cb6d66416efee8  $OXREQUIN_EVAL_FILE" | sha256sum -c -
+RUN echo "166d247fc885c661b91d3d7375525b081ad612c5cd445b98fe537cb670bd21c3  $OXREQUIN_EVAL_FILE" | sha256sum -c -
 
 CMD ["/app/engines/requin"]

@@ -1,16 +1,38 @@
 import unittest
 from unittest.mock import Mock
 
+import chess
 import numpy as np
+from label import Row, Split
 from report import evaluate, fit_scale, interval
+
+
+def row(
+    cp: int,
+    classical_cp: float,
+    *,
+    split: Split = "test",
+    game: str = "a",
+    fen: str = chess.STARTING_FEN,
+) -> Row:
+    return {
+        "game": game,
+        "fen": fen,
+        "split": split,
+        "cp": cp,
+        "depth": 1,
+        "nodes": 1,
+        "bestmove": "e2e4",
+        "classical_cp": classical_cp,
+    }
 
 
 class ReportTest(unittest.TestCase):
     def test_only_training_labels_determine_calibration(self):
         rows = [
-            {"split": "train", "classical_cp": -50, "cp": -100},
-            {"split": "validation", "classical_cp": 50, "cp": 150},
-            {"split": "test", "classical_cp": 50, "cp": 150},
+            row(-100, -50, split="train"),
+            row(150, 50, split="validation"),
+            row(150, 50, split="test"),
         ]
         self.assertEqual(fit_scale(rows), 2)
 
@@ -20,12 +42,12 @@ class ReportTest(unittest.TestCase):
     def test_strict_improvement_required(self):
         network = Mock()
         rows = [
-            {
-                "fen": f"4k3/pp2pppp/2p5/3p4/3P4/2P5/PP2PPPP/4K2R {side} - - 0 1",
-                "game": side,
-                "cp": score,
-                "classical_cp": 0,
-            }
+            row(
+                score,
+                0,
+                game=side,
+                fen=f"4k3/pp2pppp/2p5/3p4/3P4/2P5/PP2PPPP/4K2R {side} - - 0 1",
+            )
             for side, score in [("w", 600), ("b", -600)]
         ]
         network.predict.return_value = np.array([600, -600])
@@ -36,8 +58,8 @@ class ReportTest(unittest.TestCase):
         reference = Mock()
         reference.predict.return_value = np.zeros(2)
         self.assertTrue(evaluate(rows, network, 1, reference=reference)["passed"])
-        for row in rows:
-            row["classical_cp"] = row["cp"] / 2
+        for entry in rows:
+            entry["classical_cp"] = entry["cp"] / 2
         self.assertFalse(evaluate(rows, network, 2, reference=reference)["passed"])
         network.predict.return_value = np.zeros(2)
         self.assertFalse(evaluate(rows, network, 1)["passed"])

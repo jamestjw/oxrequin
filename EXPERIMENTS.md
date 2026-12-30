@@ -61,6 +61,16 @@ and used `v0.1.27` for the matches involving November.
 | 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
 | 2026-12-29 | [Tune 15 search settings together](#tuning-search-settings-together), with two more move histories, against #49 | 5+0.05 | 586 | +39 ± 16 | [6, 33, 154, 89, 11] | #51 |
 | 2026-12-29 | #49 and the joint tuning together, against `c82b9c9` (`v0.1.33`) | 10+0.1 | 422 | +58 ± 20 | [2, 26, 99, 68, 16] | #51 |
+| 2026-12-30 | [Test80 network](training/test80.md) trained in Python, 512 hidden units, against December, with Syzygy tablebases, held-out openings | 10+0.1 | 400 | +235 ± 32 | [1, 8, 30, 76, 85] | #55 |
+| 2026-12-30 | Test80 512 trained in Python against the same recipe trained with Bullet, with Syzygy tablebases | 5+0.05 | 3,000 | +0.6 ± 7.5 | [48, 356, 686, 363, 47] | #55 |
+| 2026-12-30 | [Test80 network](training/test80.md) trained with Bullet, 512 hidden units, against December on `v0.1.35`, held-out openings | 10+0.1 | 520 | +228 ± 31 | [2, 20, 37, 79, 122] | #55 |
+| 2026-12-30 | Test80 512 (Bullet) against December, with four threads, held-out openings | 3+0.03 | 300 | +182 ± 32 | [1, 4, 45, 50, 50] | #55 |
+| 2026-12-30 | Test80 512 (Bullet) against December, with Syzygy tablebases, held-out openings | 5+0.05 | 400 | +231 ± 29 | [0, 7, 29, 88, 76] | #55 |
+| 2026-12-30 | Test80 with 256 hidden units against December, held-out openings | 10+0.1 | 800 | +180 ± 20 | [4, 22, 92, 153, 129] | #55 |
+| 2026-12-30 | Test80 512 (Bullet) against Test80 256 | 5+0.05 | 984 | +51 ± 14 | [9, 86, 189, 169, 39] | #55 |
+| 2026-12-30 | Test80 256 against Test80 128 | 5+0.05 | 546 | +119 ± 21 | [5, 20, 86, 114, 48] | #55 |
+| 2026-12-30 | Test80 128 against December | 5+0.05 | 706 | +96 ± 23 | [19, 49, 101, 90, 94] | #55 |
+| 2026-12-30 | [Subtract 40 cp from every network score](#lowering-the-network-score), on `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | #54 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
 December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
@@ -69,8 +79,44 @@ its opponent's replies and never lost on time. Expect a smaller gain on Lichess:
 search, the engine predicted 54% [49%, 59%] of 400 replies from real bot games, and opponents there
 may ponder too.
 
+The Test80 networks learned from games that Leela Chess Zero played against itself. December
+learned from human games. The Test80 matches ran without Syzygy tablebases unless the row names
+them. The bundled Test80 512 comes from our Python trainer. The network marked Bullet and the
+128-unit and 256-unit networks come from Bullet, a trainer written in Rust. Test80 256 and
+Test80 512 (Bullet) differ only in width. Test80 256 also trained for four times as long as
+Test80 128, so their match does not measure width alone. We tuned the search settings with
+December. Tune them again with Test80.
+
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).
+
+## Lowering the network score
+
+The December network scores the side to move too high in the bots' own games. We scored 3,058
+quiet positions from those games twice, once with each side to move, and averaged the two scores.
+The average was 61 cp for OxRequin and 18 cp for Stockfish 18. We then lowered every score by
+40 cp through the 27 output biases. Nothing else changed.
+
+| Date | Engine | Limit | Games | Elo (95%) | Ptnml(0-2) | Verdict |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| 2026-12-29 | `c82b9c9` with a node limit added | 40,000 nodes per move | 500 | +73 [+52, +95] | [6, 34, 93, 84, 33] | Screening |
+| 2026-12-29 | `v0.1.33` | 10+0.1 | 800 | +18 [+5, +32] | [9, 69, 208, 99, 15] | Undecided. The 0/+5 SPRT ended at LLR 0.97. |
+| 2026-12-30 | `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | Passed |
+
+Both sides ran the same executable with one thread and a 32 MB hash table. No two matches shared
+an opening.
+
+The SPRT was the wrong test for 800 games. To pass within 800 games, it needed a gain of about
+50 Elo. At the gain we measured, it needed about 2,400 games. Before the third match, we wrote a new
+rule: play all 800 games, and pass if the whole 95% range is above 0. We did not pool the matches.
+
+We think the gain is smaller with real clocks because deeper searches depend less on this error.
+We did not test other offsets, a separate offset for each piece count, or several threads.
+
+We closed #54 without merging it, because Test80 replaces December. Compared with a reference search
+on the same bot positions, Test80 512 scores the side to move 12 cp too high on average. December
+scores it 97 cp too high. We have not tested an offset for Test80. Measure the offset again for every
+new network.
 
 ## Tuning search settings together
 
@@ -444,6 +490,12 @@ reached 31 halfmoves without a capture or pawn move.
 
 ## Other findings
 
+- **Correcting the evaluation from earlier search results may help, but we have not confirmed it.** On
+  2026-12-30 we tested the idea again with one change. The correction now learns from each side's
+  other pieces as well as from pawn structure. It scored +16 ± 14 Elo over 760 games at 5+0.05, with
+  Ptnml [6, 74, 192, 94, 14]. Both sides used Test80 512 (Bullet) and no tablebases. The SPRT was undecided at
+  the planned length. With December, the change took 10% more CPU time at depth 12. Before you merge
+  commit `92eb188`, confirm it at 10+0.1 on held-out openings.
 - **No single pruning rule explains the remaining blunders.** On 2026-12-27 we took 31
   positions where the bot had blundered, and turned off one pruning rule at a time. The
   unchanged engine played 13 bad moves. The variants played between 11 and 18. Each

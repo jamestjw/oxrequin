@@ -1,18 +1,39 @@
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 import chess
 import numpy as np
-from label import digest
-from network import CENTIPAWN_SCALE, load
+from label import Row, digest
+from network import CENTIPAWN_SCALE, Network, load
+from numpy.typing import ArrayLike, NDArray
 
 
-def probability(cp):
+class Group(TypedDict):
+    positions: int
+    classical: float
+    calibrated: float
+    integer: float
+    difference_95: list[float]
+    reference: NotRequired[float]
+
+
+class Evaluation(TypedDict):
+    games: int
+    groups: dict[str, Group]
+    difference: float
+    difference_vs_calibrated_95: list[float]
+    passed: bool
+    difference_vs_reference_95: NotRequired[list[float]]
+
+
+def probability(cp: ArrayLike) -> NDArray[np.float64]:
     return 1 / (1 + np.exp(-np.asarray(cp, dtype=np.float64) / CENTIPAWN_SCALE))
 
 
-def fit_scale(rows):
+def fit_scale(rows: Sequence[Row]) -> float:
     training = [r for r in rows if r["split"] == "train"]
     if not training:
         raise ValueError("empty training split")
@@ -24,19 +45,24 @@ def fit_scale(rows):
     )
 
 
-def interval(games, differences):
+def interval(games: ArrayLike, differences: ArrayLike) -> list[float]:
     _, ids = np.unique(games, return_inverse=True)
     sizes = np.bincount(ids)
     sums = np.bincount(ids, weights=differences)
     rng = np.random.default_rng(126)
-    samples = []
+    samples: list[float] = []
     for _ in range(50):
         indices = rng.integers(len(sizes), size=(100, len(sizes)))
         samples.extend(sums[indices].sum(axis=1) / sizes[indices].sum(axis=1))
     return np.quantile(samples, [0.025, 0.975]).tolist()
 
 
-def evaluate(rows, network, scale, reference=None):
+def evaluate(
+    rows: Sequence[Row],
+    network: Network,
+    scale: float,
+    reference: Network | None = None,
+) -> Evaluation:
     if not rows:
         raise ValueError("empty evaluation split")
     fens = [row["fen"] for row in rows]
@@ -50,6 +76,7 @@ def evaluate(rows, network, scale, reference=None):
     baseline = (probability(classical) - target) ** 2
     calibrated = (probability(scale * classical) - target) ** 2
     integer = (prediction - target) ** 2
+    previous = None
     if reference is not None:
         previous = (probability(reference.predict(fens)) - target) ** 2
     delta = integer - baseline
@@ -65,7 +92,7 @@ def evaluate(rows, network, scale, reference=None):
         "13-24 pieces": (pieces > 12) & (pieces <= 24),
         "25-32 pieces": pieces > 24,
     }
-    results = {
+    results: dict[str, Group] = {
         name: {
             "positions": int(mask.sum()),
             "classical": float(baseline[mask].mean()),
@@ -76,14 +103,14 @@ def evaluate(rows, network, scale, reference=None):
         for name, mask in groups.items()
         if mask.any()
     }
-    report = {
+    report: Evaluation = {
         "games": len(set(games)),
         "groups": results,
         "difference": float(delta.mean()),
         "difference_vs_calibrated_95": interval(games, integer - calibrated),
         "passed": results["all"]["difference_95"][1] < 0,
     }
-    if reference is not None:
+    if previous is not None:
         for name, group in results.items():
             group["reference"] = float(previous[groups[name]].mean())
         against_reference = interval(games, integer - previous)
@@ -96,7 +123,7 @@ def evaluate(rows, network, scale, reference=None):
     return report
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("data", type=Path)
     parser.add_argument("network", type=Path)
@@ -116,7 +143,7 @@ def main():
             if not args.validation_only or row["split"] != "test"
         ]
     scale = fit_scale(rows)
-    report = {
+    report: dict[str, object] = {
         "report_script_sha256": digest(Path(__file__)),
         "network_sha256": digest(args.network),
         "data_sha256": digest(args.data),
