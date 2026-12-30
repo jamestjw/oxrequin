@@ -43,6 +43,6 @@ COPY --from=ocaml-builder /work/_build/default/bin/main.exe /app/engines/requin
 COPY books /app/books
 COPY networks/oxrequin.nnue networks/NOTICE.md /app/networks/
 ENV OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue
-RUN echo "442ca6baba7d7d1fe7457fc87961f080d5f16ac41dd23a4c465a53193e422f5b  $OXREQUIN_EVAL_FILE" | sha256sum -c -
+RUN echo "166d247fc885c661b91d3d7375525b081ad612c5cd445b98fe537cb670bd21c3  $OXREQUIN_EVAL_FILE" | sha256sum -c -
 
 CMD ["/app/engines/requin"]

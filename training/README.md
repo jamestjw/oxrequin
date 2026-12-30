@@ -5,8 +5,8 @@ For a local build, [set `EvalFile`](../UCI.md#evaluation).
 The [architecture diagrams](architecture.md) show how the engine selects one of 27 outputs based on the number of pieces.
 
 Test80 learned from games that Leela Chess Zero played against itself. December and the
-older networks learned from human games. Test80 scored 78.75% in a
-[520-game match against December](test80.md#match-results) at `10+0.1` on `v0.1.35`.
+older networks learned from human games. Test80 scored 79.50% in a
+[400-game match against December](test80.md#match-results) at `10+0.1` on `v0.1.35`.
 To train it yourself, follow [Reproduce the Test80 networks](reproduce-test80.md).
 
 December scored 64.10% in a [592-game match against October](december.md#match-results)

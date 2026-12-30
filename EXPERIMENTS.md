@@ -61,11 +61,13 @@ and used `v0.1.27` for the matches involving November.
 | 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
 | 2026-12-29 | [Tune 15 search settings together](#tuning-search-settings-together), with two more move histories, against #49 | 5+0.05 | 586 | +39 ± 16 | [6, 33, 154, 89, 11] | #51 |
 | 2026-12-29 | #49 and the joint tuning together, against `c82b9c9` (`v0.1.33`) | 10+0.1 | 422 | +58 ± 20 | [2, 26, 99, 68, 16] | #51 |
-| 2026-12-30 | [Test80 network](training/test80.md), 512 hidden units, against December on `v0.1.35`, held-out openings | 10+0.1 | 520 | +228 ± 31 | [2, 20, 37, 79, 122] | #55 |
-| 2026-12-30 | Test80 512 against December, with four threads, held-out openings | 3+0.03 | 300 | +182 ± 32 | [1, 4, 45, 50, 50] | #55 |
-| 2026-12-30 | Test80 512 against December, with Syzygy tablebases, held-out openings | 5+0.05 | 400 | +231 ± 29 | [0, 7, 29, 88, 76] | #55 |
+| 2026-12-30 | [Test80 network](training/test80.md) trained in Python, 512 hidden units, against December, with Syzygy tablebases, held-out openings | 10+0.1 | 400 | +235 ± 32 | [1, 8, 30, 76, 85] | #55 |
+| 2026-12-30 | Test80 512 trained in Python against the same recipe trained with Bullet, with Syzygy tablebases | 5+0.05 | 3,000 | +0.6 ± 7.5 | [48, 356, 686, 363, 47] | #55 |
+| 2026-12-30 | [Test80 network](training/test80.md) trained with Bullet, 512 hidden units, against December on `v0.1.35`, held-out openings | 10+0.1 | 520 | +228 ± 31 | [2, 20, 37, 79, 122] | #55 |
+| 2026-12-30 | Test80 512 (Bullet) against December, with four threads, held-out openings | 3+0.03 | 300 | +182 ± 32 | [1, 4, 45, 50, 50] | #55 |
+| 2026-12-30 | Test80 512 (Bullet) against December, with Syzygy tablebases, held-out openings | 5+0.05 | 400 | +231 ± 29 | [0, 7, 29, 88, 76] | #55 |
 | 2026-12-30 | Test80 with 256 hidden units against December, held-out openings | 10+0.1 | 800 | +180 ± 20 | [4, 22, 92, 153, 129] | #55 |
-| 2026-12-30 | Test80 512 against Test80 256 | 5+0.05 | 984 | +51 ± 14 | [9, 86, 189, 169, 39] | #55 |
+| 2026-12-30 | Test80 512 (Bullet) against Test80 256 | 5+0.05 | 984 | +51 ± 14 | [9, 86, 189, 169, 39] | #55 |
 | 2026-12-30 | Test80 256 against Test80 128 | 5+0.05 | 546 | +119 ± 21 | [5, 20, 86, 114, 48] | #55 |
 | 2026-12-30 | Test80 128 against December | 5+0.05 | 706 | +96 ± 23 | [19, 49, 101, 90, 94] | #55 |
 | 2026-12-30 | [Subtract 40 cp from every network score](#lowering-the-network-score), on `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | #54 |
@@ -79,8 +81,10 @@ may ponder too.
 
 The Test80 networks learned from games that Leela Chess Zero played against itself. December
 learned from human games. The Test80 matches ran without Syzygy tablebases unless the row names
-them. Test80 256 and Test80 512 differ only in width. Test80 256 also trained for four times as
-long as Test80 128, so their match does not measure width alone. We tuned the search settings with
+them. The bundled Test80 512 comes from our Python trainer. The network marked Bullet and the
+128-unit and 256-unit networks come from Bullet, a trainer written in Rust. Test80 256 and
+Test80 512 (Bullet) differ only in width. Test80 256 also trained for four times as long as
+Test80 128, so their match does not measure width alone. We tuned the search settings with
 December. Tune them again with Test80.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
@@ -110,7 +114,7 @@ We think the gain is smaller with real clocks because deeper searches depend les
 We did not test other offsets, a separate offset for each piece count, or several threads.
 
 We closed #54 without merging it, because Test80 replaces December. Compared with a reference search
-on the same bot positions, Test80 512 scores the side to move 11 cp too high on average. December
+on the same bot positions, Test80 512 scores the side to move 12 cp too high on average. December
 scores it 97 cp too high. We have not tested an offset for Test80. Measure the offset again for every
 new network.
 
@@ -447,7 +451,7 @@ Repeat the wider conversion test after changing search or these weights.
 - **Correcting the evaluation from earlier search results may help, but we have not confirmed it.** On
   2026-12-30 we tested the idea again with one change. The correction now learns from each side's
   other pieces as well as from pawn structure. It scored +16 ± 14 Elo over 760 games at 5+0.05, with
-  Ptnml [6, 74, 192, 94, 14]. Both sides used Test80 512 and no tablebases. The SPRT was undecided at
+  Ptnml [6, 74, 192, 94, 14]. Both sides used Test80 512 (Bullet) and no tablebases. The SPRT was undecided at
   the planned length. With December, the change took 10% more CPU time at depth 12. Before you merge
   commit `92eb188`, confirm it at 10+0.1 on held-out openings.
 - **No single pruning rule explains the remaining blunders.** On 2026-12-27 we took 31

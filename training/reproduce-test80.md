@@ -59,4 +59,3 @@ for width in 128 256 512; do
         --december "$run/december.nnue" --samples "$run/samples"
 done
 ```
-
