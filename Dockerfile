@@ -1,11 +1,4 @@
-FROM debian:bookworm-slim AS tables
-
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl
-WORKDIR /tables
-COPY deploy/syzygy.sha256 /tmp/syzygy.sha256
-RUN awk '{ print "https://tablebase.lichess.ovh/tables/standard/3-4-5-" ($2 ~ /rtbz$/ ? "dtz" : "wdl") "/" $2 }' \
-    /tmp/syzygy.sha256 | xargs -P 3 -n 1 curl -fsS --retry 4 -O \
- && sha256sum --check --quiet /tmp/syzygy.sha256
+FROM ghcr.io/jamestjw/oxrequin-syzygy:53e9ece49d87@sha256:04c994d07f0b1cd91d436555b0fd0ad005f1f2ee50db7e938b010d9fce1d5b1e AS tables
 
 FROM ocaml/opam:debian-12 AS ocaml-builder
 
@@ -35,7 +28,7 @@ FROM debian:bookworm-slim
 
 WORKDIR /app
 
-COPY --from=tables /tables /app/syzygy
+COPY --from=tables /syzygy /app/syzygy
 ENV OXREQUIN_SYZYGY_PATH=/app/syzygy
 COPY --from=ocaml-builder /tmp/fathom/LICENSE /usr/share/doc/fathom/LICENSE
 RUN mkdir -p /app/engines
