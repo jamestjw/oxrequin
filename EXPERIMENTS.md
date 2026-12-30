@@ -53,6 +53,9 @@ The Docker image switched directly from October to December.
 | 2026-12-27 | November vs October on `v0.1.27` | 30+0.3 | 734 | +74 [+56, +92] | [6, 52, 139, 123, 47] | None |
 | 2026-12-28 | December `7fdd6a4285b5` vs November on `v0.1.27` | 5+0.05 | 1354 | +45 [+30, +60] | [46, 120, 224, 188, 99] | #45 |
 | 2026-12-28 | December vs November on `v0.1.27`, fresh openings | 30+0.3 | 914 | +55 [+40, +71] | [9, 71, 181, 159, 37] | #45 |
+| 2026-12-28 | Learn more from quiet moves, score them by the move they answer, and keep the scores between moves | 5+0.05 | 770 | +33 ± 16 | [6, 76, 174, 98, 31] | #49 |
+| 2026-12-28 | The same history changes, on held-out openings | 10+0.1 | 576 | +42 ± 17 | [6, 43, 128, 97, 14] | #49 |
+| 2026-12-28 | The same history changes, with four threads | 3+0.03 | 400 | +32 ± 23 | [10, 31, 83, 64, 12] | #49 |
 | 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
@@ -117,6 +120,13 @@ early (#44). The matches used the November network and one thread at 3+0.03.
 | 2026-12-28 | Reverse futility margin of 250 per ply, instead of 170 | 800 | -7 [-23, +10] | [32, 88, 164, 95, 21] | We think it prunes too little. |
 | 2026-12-28 | Reverse futility margin of 130 per ply up to depth 8, instead of 170 up to depth 6 | 800 | -21 [-37, -5] | [25, 117, 156, 85, 17] | Weaker. We think it cuts positions where the lead is too small. |
 
+Each change in this group played a match against `fbf9609`, which includes the history changes
+from #49. The matches used the December network and one thread at 3+0.03.
+
+| Date | Change | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
+| --- | --- | ---: | ---: | --- | --- |
+| 2026-12-28 | Follow-up history: a second reply table, which scores a quiet move by the side's own previous move | 800 | +6 ± 16 | [10, 108, 161, 100, 21] | We think a gain is possible but too small for 800 games to show. Retry together with other small history changes. |
+
 Each change below played a match against `v0.1.27`, which has no futility pruning. Unless the row says
 otherwise, the matches used the October network and one thread at 5+0.05.
 
@@ -152,6 +162,33 @@ NNUE network is final, because their margins depend on the evaluation.
 
 In the cut-node match, 14 games ended in a loss on time when the machine ran out
 of memory.
+
+### Quiet move history
+
+PR #49 makes two changes to how the engine scores quiet moves:
+
+- **Stronger move history** gives larger bonuses, keeps the table between moves, and lets
+  the score change a late move reduction by up to two plies.
+- **Reply history** adds a second table, which scores a quiet move by the move it answers.
+
+Before that PR we tested the two parts together on older engines, each part alone, and a
+third idea, the **counter-move slot**, which tries one remembered reply after the killers.
+We left the slot out. The matches against `98a3880` used the classical evaluation, ran on
+2026-12-25, and came before late move reductions at the root and at PV nodes. The first
+three rows passed their SPRT. The others reached their game limit without a decision.
+
+| Change | Opponent | Time control | Games | Elo (95%) | Ptnml(0-2) | Likely reason, and when to retry |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| Both history changes, with the November network, on 2026-12-28 | `v0.1.27` | 5+0.05 | 1262 | +38 ± 12 | [11, 115, 275, 187, 43] | The old bonuses were so small that history changed about 0.1% of the reductions. |
+| Both history changes, with the December network, on 2026-12-28 | `v0.1.27` | 5+0.05 | 1570 | +33 [+22, +45] | [29, 151, 308, 235, 62] | Same reason as above. |
+| Both history changes | `98a3880` | 5+0.05 | 1050 | +30 ± 16 | [37, 91, 198, 143, 56] | Same reason as above. |
+| Stronger move history | `98a3880` | 5+0.05 | 1200 | +15 ± 15 | [44, 141, 197, 155, 63] | Same reason as above. |
+| Reply history | Stronger move history | 5+0.05 | 1200 | +7 ± 15 | [51, 136, 209, 145, 59] | Quiet moves cause only about 7% of the cutoffs, so better ordering has little to improve. |
+| Reply history | Stronger move history | 10+0.1 | 1000 | +3 ± 15 | [20, 137, 194, 112, 37] | Same reason as the 5+0.05 match. |
+| Counter-move slot | Both history changes | 5+0.05 | 1200 | -9 ± 15 | [59, 149, 205, 139, 48] | Not known. |
+
+At depth 10, both history changes together searched about 5% more nodes than `98a3880` and
+still won more games. Judge changes to move history by matches, not by node counts.
 
 ### In the original Requin engine
 
@@ -277,9 +314,10 @@ measure checkmates within 100 halfmoves. They cannot estimate Elo.
 
 The new evaluator preserved the tablebase win throughout every game.
 The replication mates took 17–62 plies (median 38). The two
-[inline tests](test/inline/regression_test.ml) use depth seven self-play
-without external files. The old evaluator drew both at 100 plies.
-At depth six the new evaluator still drew the Black attacking fixture.
+[inline tests](test/inline/regression_test.ml) use depth eight self-play
+without external files. The old evaluator fails both. The tests first used depth
+seven, where `2270d08` still misses 26 of 400 random mates, so an unrelated search
+change could break them.
 Repeat the wider conversion test after changing search or these weights.
 
 ## Other findings

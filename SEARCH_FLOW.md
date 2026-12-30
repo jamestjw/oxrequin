@@ -45,8 +45,8 @@ helper 2 and publishes its counters to `helper_progress.(1)`.
 | Lifetime | What to look for |
 | --- | --- |
 | Between moves | [`worker_loop`](lib/search_pool.ml) sleeps in `await_job`. `pool.ready` wakes it to check `pool.command`. `last_generation` prevents a second run of the same job. |
-| One `go` | [`search`](lib/search.ml) holds the root moves, limits, cancellation flag, helper progress slots and a reference to the shared transposition table (TT). The TT itself survives between moves. |
-| One worker in that search | [`worker`](lib/search.ml) owns its counters, killer moves and move history. A helper publishes snapshots after each depth and every 2,048 search ticks from depth 2 onward. |
+| One `go` | [`search`](lib/search.ml) holds the root moves, limits, cancellation flag, helper progress slots and a reference to the shared transposition table (TT). The TT itself survives between moves, and so does each worker's move history. |
+| One worker in that search | [`worker`](lib/search.ml) owns its counters, killer moves and a reference to its own move history. Workers never share a move history. A helper publishes snapshots after each depth and every 2,048 search ticks from depth 2 onward. |
 | End of the job | [`finish_worker`](lib/search_pool.ml) decrements `remaining`. The last helper signals `pool.finished`. The pool returns the main result or re-raises a saved exception after cleanup. |
 
 ## One iteration of `iterative_deepening`
@@ -86,8 +86,8 @@ printf 'position startpos\ngo depth 3\nquit\n' | _build/default/bin/main.exe
 1. **Choose a window.** Depth 1 used the full score range. Depth 2 finished
    at +11 centipawns with `e2e4` first. For depth 3,
    [`search_depth`](lib/search.ml) tries `11 ± 100`, so `alpha = -89`
-   and `beta = 111`. Each attempt decays the worker's move history. The main
-   worker also advances the TT age, separate from the pool's job number.
+   and `beta = 111`. The main worker advances the TT
+   age at the start of each attempt, separate from the pool's job number.
 2. **Score the first move.** [`search_root`](lib/search.ml) plays `e2e4`
    before calling [`pv_search`](lib/search.ml). That spends one ply,
    leaving `depth - 1 = 2`. Black is now to move, so the child gets the

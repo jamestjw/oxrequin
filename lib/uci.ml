@@ -24,6 +24,7 @@ type t =
   ; hash_megabytes : int
   ; tt : TT.t
   ; network : Nnue.t option
+  ; histories : History.t array
   ; pool : Search_pool.t
   ; running : running option
   }
@@ -34,6 +35,7 @@ let initial_state =
   ; hash_megabytes = TT.default_megabytes
   ; tt = TT.mk ()
   ; network = None
+  ; histories = S.fresh_histories Search_pool.single
   ; pool = Search_pool.single
   ; running = None
   }
@@ -157,7 +159,7 @@ let handle_go
       ~cancel
       ~pondering
       ~bestmove_gate
-      { pos; tt; network; pool; _ }
+      { pos; tt; network; histories; pool; _ }
       { budget; max_depth; _ }
   =
   let last_pv = ref [] in
@@ -170,6 +172,7 @@ let handle_go
       S.get_best_move
         ?network
         ~tt
+        ~histories
         ~pool
         ~cancel
         ~pondering
@@ -215,7 +218,7 @@ let handle_setoption ~send ~line state args =
       TT.clear state.tt;
       P.set_static_eval state.pos T.value_none;
       send ("info string EvalFile " ^ description);
-      { state with network }
+      { state with network; histories = S.fresh_histories state.pool }
     in
     (match path () with
      | "" | "<empty>" -> switch None "classical"
@@ -241,7 +244,7 @@ let handle_setoption ~send ~line state args =
              send "info string Cannot start search workers, using one thread";
              Search_pool.single
          in
-         { state with pool }))
+         { state with pool; histories = S.fresh_histories pool }))
   | "name" :: name, [ "value"; n ]
     when String.equal (String.concat ~sep:" " name) "Move Overhead" ->
     (match Int.of_string_opt n with
@@ -326,7 +329,7 @@ let dispatch ?(default_eval_file = "<empty>") ~send state line =
   | "ucinewgame" :: _ ->
     let state = finish state in
     TT.clear state.tt;
-    Some { state with pos = P.from_start_pos }
+    Some { state with pos = P.from_start_pos; histories = S.fresh_histories state.pool }
   | "position" :: args ->
     let state = finish state in
     (match parse_position args with

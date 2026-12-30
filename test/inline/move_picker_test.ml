@@ -26,6 +26,7 @@ let%test_unit "a hash move that is also a killer is searched first and only once
     Move_picker.fold_until
       pos
       ~history_tbl:(History.mk ())
+      ~previous:History.no_previous_move
       ~hash_move:(Some hash)
       ~killer_moves:[ hash; killer ]
       ~init:[]
@@ -42,14 +43,15 @@ let%test_unit "a hash move that is also a killer is searched first and only once
 let%test_unit "quiet moves retain generation order on equal history scores" =
   let pos = P.from_start_pos in
   let history_tbl = History.mk () in
+  let previous = History.no_previous_move in
   let moves = M.generate_legal_for M.QUIETS pos in
   let piece move = P.moved_piece_exn pos move in
   List.iteri moves ~f:(fun i move ->
     if i % 3 = 0
-    then History.update history_tbl move 3 (piece move)
+    then History.update history_tbl ~previous move 3 (piece move)
     else if i % 3 = 1
-    then History.penalize history_tbl move 2 (piece move));
-  let score move = History.get history_tbl move (piece move) in
+    then History.penalize history_tbl ~previous move 2 (piece move));
+  let score move = History.get history_tbl ~previous move (piece move) in
   let expected =
     List.stable_sort moves ~compare:(fun a b -> Int.compare (score b) (score a))
   in
@@ -57,6 +59,7 @@ let%test_unit "quiet moves retain generation order on equal history scores" =
     Move_picker.fold_until
       pos
       ~history_tbl
+      ~previous
       ~hash_move:None
       ~killer_moves:[]
       ~init:[]
@@ -84,6 +87,7 @@ let%test_unit "every legal move is searched once" =
         Move_picker.fold_until
           pos
           ~history_tbl:(History.mk ())
+          ~previous:History.no_previous_move
           ~hash_move:(List.last legal)
           ~killer_moves:(List.take legal 2)
           ~init:[]
@@ -98,6 +102,7 @@ let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
     Move_picker.fold_until
       P.from_start_pos
       ~history_tbl:(History.mk ())
+      ~previous:History.no_previous_move
       ~hash_move:None
       ~killer_moves:[ T.mk_move T.D4 T.D2 ]
       ~init:()
@@ -105,4 +110,47 @@ let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
       ~finish:(fun () -> failwith "expected a cutoff")
   in
   [%test_result: string] first ~expect:"d2d4"
+;;
+
+let%test_unit "history orders rewarded quiet moves first and penalized ones last" =
+  let history_tbl = History.mk () in
+  let previous = History.no_previous_move in
+  History.update history_tbl ~previous (T.mk_move T.A3 T.A2) 4 T.W_PAWN;
+  History.penalize history_tbl ~previous (T.mk_move T.E4 T.E2) 4 T.W_PAWN;
+  let moves =
+    Move_picker.fold_until
+      P.from_start_pos
+      ~history_tbl
+      ~previous
+      ~hash_move:None
+      ~killer_moves:[]
+      ~init:[]
+      ~f:(fun acc _ move -> Continue (T.show_move move :: acc))
+      ~finish:List.rev
+  in
+  [%test_result: string] (List.hd_exn moves) ~expect:"a2a3";
+  [%test_result: string] (List.last_exn moves) ~expect:"e2e4"
+;;
+
+let%test_unit "a rewarded reply is preferred only after the move it answered" =
+  let history_tbl = History.mk () in
+  let after_e5 = History.previous_move (T.mk_move T.E5 T.E7) T.B_PAWN in
+  let after_c5 = History.previous_move (T.mk_move T.C5 T.C7) T.B_PAWN in
+  let knight = T.mk_move T.F3 T.G1 in
+  let pawn = T.mk_move T.C3 T.C2 in
+  History.update history_tbl ~previous:after_e5 knight 4 T.W_KNIGHT;
+  History.update history_tbl ~previous:after_c5 pawn 4 T.W_PAWN;
+  let first_move previous =
+    Move_picker.fold_until
+      P.from_start_pos
+      ~history_tbl
+      ~previous
+      ~hash_move:None
+      ~killer_moves:[]
+      ~init:()
+      ~f:(fun () _ move -> Stop (T.show_move move))
+      ~finish:(fun () -> failwith "expected a move")
+  in
+  [%test_result: string] (first_move after_e5) ~expect:"g1f3";
+  [%test_result: string] (first_move after_c5) ~expect:"c2c3"
 ;;

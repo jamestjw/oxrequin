@@ -134,6 +134,10 @@ enough free memory for both. If the allocation fails, the engine sends an
 All workers share one table. The table keeps its entries between `go` commands
 and when `Threads` changes. `ucinewgame` and a new `Hash` size clear it.
 
+Each worker also has its own move history, which records how well quiet moves
+have done. It lasts between `go` commands. `ucinewgame`, a change of `Threads`
+and a successful `EvalFile` switch clear it.
+
 ## SyzygyPath
 
 `OXREQUIN_SYZYGY_PATH` sets the startup path. The Docker image defaults to

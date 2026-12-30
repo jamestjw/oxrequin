@@ -52,9 +52,17 @@ let depth_after_reduction remaining_depth idx =
   Int.max 0 (remaining_depth - 1 - reduction)
 ;;
 
-let history_lmr_bonus history_score = if history_score >= 2000 then 1 else 0
+let history_lmr_divisor = 6000
+let max_history_lmr_adjustment = 2
 
-let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
+let history_lmr_adjustment history_score =
+  Int.clamp_exn
+    (history_score / history_lmr_divisor)
+    ~min:(-max_history_lmr_adjustment)
+    ~max:max_history_lmr_adjustment
+;;
+
+let late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth ~idx =
   let is_late_quiet =
     remaining_depth >= lmr_depth_threshold
     && idx >= lmr_move_threshold
@@ -64,11 +72,13 @@ let late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx =
   if not is_late_quiet
   then 0
   else (
-    let history_score = History.get history_tbl move (P.moved_piece_exn pos move) in
+    let history_score =
+      History.get history_tbl ~previous move (P.moved_piece_exn pos move)
+    in
     lmr_reduction remaining_depth idx
-    - history_lmr_bonus history_score
+    - history_lmr_adjustment history_score
     - Bool.to_int is_pv
-    |> Int.max 0)
+    |> Int.clamp_exn ~min:0 ~max:(remaining_depth - 1))
 ;;
 
 let lmp_move_threshold = function
@@ -444,6 +454,7 @@ let rec pv_search
           ~is_null_window
           ~is_pv
           ~history_tbl
+          ~previous
   =
   Option.iter stats.nnue_stack ~f:(fun stack -> Nnue.enter stack ply pos);
   stats.nodes <- stats.nodes + 1;
@@ -521,6 +532,7 @@ let rec pv_search
               ~is_null_window:true
               ~is_pv:false
               ~history_tbl
+              ~previous:History.no_previous_move
         in
         if score >= beta then Some score else None)
       else None
@@ -542,13 +554,14 @@ let rec pv_search
           ~is_null_window
           ~is_pv
           ~history_tbl
+          ~previous:(History.previous_move move (P.moved_piece_exn pos move))
     in
     let[@inline] search_late_move move ~idx ~alpha ~beta =
       let search_null_window extra_ply =
         search_with_ply move alpha (alpha + 1) extra_ply ~is_null_window:true ~is_pv:false
       in
       let reduction =
-        late_move_reduction ~history_tbl ~is_pv pos move ~remaining_depth ~idx
+        late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth ~idx
       in
       let score =
         if reduction = 0
@@ -625,16 +638,20 @@ let rec pv_search
         then (
           stats.cutoffs <- stats.cutoffs + 1;
           record_search_fail_high stats stage idx remaining_depth;
-          if
-            T.move_is_ok move
-            && is_quiet
-            && not (T.equal_move_type (T.get_move_type move) T.CASTLING)
+          if T.move_is_ok move && is_quiet
           then (
-            K.add_killer killers ply move;
-            History.update history_tbl move remaining_depth (P.moved_piece_exn pos move);
+            if not (T.equal_move_type (T.get_move_type move) T.CASTLING)
+            then K.add_killer killers ply move;
+            History.update
+              history_tbl
+              ~previous
+              move
+              remaining_depth
+              (P.moved_piece_exn pos move);
             List.iter quiet_moves ~f:(fun quiet_move ->
               History.penalize
                 history_tbl
+                ~previous
                 quiet_move
                 remaining_depth
                 (P.moved_piece_exn pos quiet_move)));
@@ -703,6 +720,7 @@ let rec pv_search
           Move_picker.fold_until
             pos
             ~history_tbl
+            ~previous
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
             ~init:{ alpha; best_move = None; idx = 0; quiet_moves = [] }
@@ -793,6 +811,7 @@ let search_root worker ~depth ~alpha ~beta moves =
        ~killers
        ~is_null_window:(not is_pv)
        ~history_tbl
+       ~previous:(History.previous_move move (P.moved_piece_exn search.root move))
        ~is_pv
   in
   let nodes () = stats.nodes + stats.qnodes in
@@ -817,6 +836,7 @@ let search_root worker ~depth ~alpha ~beta moves =
         else
           late_move_reduction
             ~history_tbl
+            ~previous:History.no_previous_move
             ~is_pv:true
             search.root
             move
@@ -855,7 +875,6 @@ let search_depth worker ~depth ~previous_score moves =
     (match worker.role with
      | Main _ -> TT.new_search worker.search.tt
      | Helper _ -> ());
-    History.decay worker.history_tbl;
     search_root worker ~depth ~alpha ~beta moves
   in
   let full_window () = attempt ~alpha:initial_alpha ~beta:initial_beta in
@@ -955,7 +974,7 @@ let order_root_moves move_scores =
   |> List.map ~f:fst
 ;;
 
-let run_worker search role =
+let run_worker search ~history_tbl role =
   let nnue_stack =
     Option.map search.network ~f:(fun network -> Nnue.create network search.root)
   in
@@ -964,7 +983,7 @@ let run_worker search role =
     ; role
     ; stats = mk_stats ?nnue_stack ()
     ; killers = K.mk ()
-    ; history_tbl = History.mk ()
+    ; history_tbl
     ; aspiration_retries = 0
     ; aspiration_nodes = 0
     }
@@ -1012,6 +1031,8 @@ let run_worker search role =
   | exception Stop.Out_of_time -> !best_so_far
 ;;
 
+let fresh_histories pool = Array.init (Search_pool.size pool) ~f:(fun _ -> History.mk ())
+
 let get_best_move
       ?network
       ?(pool = Search_pool.single)
@@ -1020,6 +1041,7 @@ let get_best_move
       ?(on_info : info -> unit = ignore)
       ?(budget : Time_control.budget option)
       ?(tt = TT.mk ())
+      ?(histories = fresh_histories pool)
       (pos : P.t)
       max_depth
   =
@@ -1057,7 +1079,9 @@ let get_best_move
       }
     in
     let run_helper id =
-      match run_worker search (Helper helper_progress.(id - 1)) with
+      match
+        run_worker search ~history_tbl:histories.(id) (Helper helper_progress.(id - 1))
+      with
       | _ -> ()
       | exception exn ->
         Atomic.set cancel true;
@@ -1065,7 +1089,7 @@ let get_best_move
     in
     let run_main () =
       Exn.protect
-        ~f:(fun () -> run_worker search (Main on_info))
+        ~f:(fun () -> run_worker search ~history_tbl:histories.(0) (Main on_info))
         ~finally:(fun () -> Atomic.set cancel true)
     in
     Search_pool.run pool ~helper:run_helper ~main:run_main)

@@ -310,3 +310,41 @@ let%test_unit "parallel searches populate the game table across thread changes" 
   let state = command state "ucinewgame" in
   assert (not (cached state))
 ;;
+
+let%test_unit "move history lasts between searches until a new game or evaluator" =
+  let nodes = ref [] in
+  let send line =
+    match Utils.words line with
+    | "info" :: "depth" :: fields ->
+      let after = List.drop_while fields ~f:(String.( <> ) "nodes") in
+      nodes := List.nth_exn after 1 :: !nodes
+    | _ -> ()
+  in
+  let command state line = Uci.handle_line ~send state line |> Option.value_exn in
+  let search (state : Uci.t) =
+    nodes := [];
+    let state = command { state with tt = Transposition_table.mk () } "go depth 5" in
+    state, !nodes
+  in
+  let state = command Uci.initial_state "ucinewgame" in
+  let state, first = search state in
+  let state, second = search state in
+  assert (not (List.equal String.equal first second));
+  let restarted line =
+    let _, searched = search (command state line) in
+    [%test_eq: string list] searched first
+  in
+  restarted "ucinewgame";
+  restarted "setoption name EvalFile value <empty>"
+;;
+
+let%test_unit "thread changes and new games keep one move history per worker" =
+  let command state line =
+    let state : Uci.t = Uci.handle_line ~send:ignore state line |> Option.value_exn in
+    [%test_eq: int] (Array.length state.histories) (Search_pool.size state.pool);
+    state
+  in
+  let state = command Uci.initial_state "setoption name Threads value 2" in
+  let state = command state "ucinewgame" in
+  ignore (command state "setoption name Threads value 1" : Uci.t)
+;;

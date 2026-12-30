@@ -645,6 +645,44 @@ let%test_unit "pseudo_legal accepts kingside castling when available" =
   assert (P.pseudo_legal pos move)
 ;;
 
+let%test_unit "castling cutoffs earn history without creating a killer" =
+  let module TT = Transposition_table in
+  let pos = P.from_fen "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1" |> Stdlib.Result.get_ok in
+  let castle = T.mk_move ~move_type:T.CASTLING T.H1 T.E1 in
+  let tt = TT.mk ~megabytes:1 () in
+  TT.store
+    tt
+    ~key:(P.key pos)
+    ~m:castle
+    ~depth:1
+    ~bound:TT.BOUND_UPPER
+    ~value:0
+    ~eval_value:T.value_none;
+  let history_tbl = History.mk () in
+  let previous = History.no_previous_move in
+  let killers = Killer.mk () in
+  let score =
+    S.pv_search
+      pos
+      0
+      1
+      (-30000)
+      (-29999)
+      true
+      1
+      ~stats:(S.mk_stats ())
+      ~tt
+      ~killers
+      ~is_null_window:false
+      ~is_pv:true
+      ~history_tbl
+      ~previous
+  in
+  [%test_eq: int] score (-29999);
+  assert (List.is_empty (Killer.get_killers killers 1));
+  assert (History.get history_tbl ~previous castle T.W_KING > 0)
+;;
+
 let%test_unit "pseudo_legal accepts queen promotion push" =
   let pos = create_pos [ T.W_KING, T.H1; T.B_KING, T.A8; T.W_PAWN, T.E7 ] T.WHITE in
   let move = T.mk_move ~move_type:T.PROMOTION ~ppt:(Some T.QUEEN) T.E8 T.E7 in
