@@ -3,7 +3,7 @@
 ## Evaluation
 
 The Docker image sets `OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue`
-to load the bundled [December network](training/december.md) at startup.
+to load the bundled [Test80 network](training/test80.md) at startup.
 
 For a local build, use `--eval-file networks/oxrequin.nnue` from the repository
 root or set `OXREQUIN_EVAL_FILE` to an absolute path. The command-line flag

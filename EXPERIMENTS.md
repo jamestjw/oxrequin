@@ -61,6 +61,12 @@ and used `v0.1.27` for the matches involving November.
 | 2026-12-29 | Think during the opponent's turn (pondering) | 5+0.05 | 800 | +69 [+54, +85] | [4, 49, 178, 124, 45] | #53 |
 | 2026-12-29 | [Tune 15 search settings together](#tuning-search-settings-together), with two more move histories, against #49 | 5+0.05 | 586 | +39 ± 16 | [6, 33, 154, 89, 11] | #51 |
 | 2026-12-29 | #49 and the joint tuning together, against `c82b9c9` (`v0.1.33`) | 10+0.1 | 422 | +58 ± 20 | [2, 26, 99, 68, 16] | #51 |
+| 2026-12-30 | [Test80 network](training/test80.md), 512 hidden units, against December on `v0.1.35`, held-out openings | 10+0.1 | 520 | +228 ± 31 | [2, 20, 37, 79, 122] | #55 |
+| 2026-12-30 | Test80 512 against December, with four threads, held-out openings | 3+0.03 | 300 | +182 ± 32 | [1, 4, 45, 50, 50] | #55 |
+| 2026-12-30 | Test80 with 256 hidden units against December, held-out openings | 10+0.1 | 800 | +180 ± 20 | [4, 22, 92, 153, 129] | #55 |
+| 2026-12-30 | Test80 512 against Test80 256 | 5+0.05 | 984 | +51 ± 14 | [9, 86, 189, 169, 39] | #55 |
+| 2026-12-30 | Test80 256 against Test80 128 | 5+0.05 | 546 | +119 ± 21 | [5, 20, 86, 114, 48] | #55 |
+| 2026-12-30 | Test80 128 against December | 5+0.05 | 706 | +96 ± 23 | [19, 49, 101, 90, 94] | #55 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
 December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
@@ -68,6 +74,11 @@ and sent the same commands as golichess. Each engine had its own core. The engin
 its opponent's replies and never lost on time. Expect a smaller gain on Lichess: with a one-second
 search, the engine predicted 54% [49%, 59%] of 400 replies from real bot games, and opponents there
 may ponder too.
+
+The Test80 networks learn from quiet positions in Stockfish's engine games, not human games.
+Test80 256 trained on four times as many examples as Test80 128, so that match does not isolate
+the width. Test80 512 trained exactly like Test80 256. The search settings were tuned with
+December, so tune them again with the new network.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 experiments behind the networks, read the [training notes](training/README.md).

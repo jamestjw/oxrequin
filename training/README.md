@@ -1,8 +1,12 @@
 # OxRequin NNUE training and strength tests
 
-The Docker image loads the [December network](../networks/oxrequin.nnue) by default.
+The Docker image loads the [Test80 network with 512 hidden units](../networks/oxrequin.nnue) by default.
 For a local build, [set `EvalFile`](../UCI.md#evaluation).
 The [architecture diagrams](architecture.md) show how the engine selects one of 27 outputs based on the number of pieces.
+
+Test80 networks learn from engine games instead of human games. With 512 hidden
+units, Test80 scored 78.75% in a [520-game match against December](test80.md#match-results)
+at `10+0.1` on `v0.1.35`.
 
 December scored 64.10% in a [592-game match against October](december.md#match-results)
 at `5+0.05` on `ea2ac0d`. In separate matches on `v0.1.27`, December beat November
