@@ -20,7 +20,7 @@ from network import (
     load,
     reverse,
 )
-from train import encode, mirror_mask, placement, reflect_files
+from train import Target, encode, mirror_mask, placement, reflect_files
 
 
 class NetworkTest(unittest.TestCase):
@@ -40,7 +40,7 @@ class NetworkTest(unittest.TestCase):
 
     def test_dense_piece_lists_match_encoded_positions(self):
         board = chess.Board()
-        rows = [{"fen": board.fen(), "cp": 0}]
+        rows: list[Target] = [{"fen": board.fen(), "cp": 0}]
         for turn in (chess.WHITE, chess.BLACK):
             board = chess.Board("4k3/8/8/3q4/8/8/8/R3K3 w - - 0 1")
             board.turn = turn
@@ -54,8 +54,8 @@ class NetworkTest(unittest.TestCase):
     def test_file_reflection_preserves_both_perspectives_and_targets(self):
         board = chess.Board("4k3/8/8/8/3pP3/8/8/R3K3 b - e3 0 1")
         boards = [board, board.mirror(), chess.Board()]
-        rows = [{"fen": b.fen(), "cp": 42} for b in boards]
-        mask = mirror_mask(rows, set())
+        rows: list[Target] = [{"fen": b.fen(), "cp": 42} for b in boards]
+        mask = mirror_mask(rows, ())
         self.assertEqual(mask.tolist(), [True, True, False])
         x, y = encode(rows)
         reflected, targets = encode(
@@ -75,10 +75,12 @@ class NetworkTest(unittest.TestCase):
 
     def test_mirror_excludes_castling_and_normalized_held_out_inputs(self):
         board = chess.Board("4k3/8/2p5/8/8/8/8/R3K3 w Q - 0 1")
-        rows = [{"fen": board.fen()}, {"fen": board.mirror().fen()}]
+        rows: list[Target] = [
+            {"fen": b.fen(), "cp": 0} for b in (board, board.mirror())
+        ]
         board.castling_rights = 0
-        rows.extend([{"fen": board.fen()}, {"fen": board.mirror().fen()}])
-        self.assertEqual(mirror_mask(rows, set()).tolist(), [False, False, True, True])
+        rows.extend({"fen": b.fen(), "cp": 0} for b in (board, board.mirror()))
+        self.assertEqual(mirror_mask(rows, ()).tolist(), [False, False, True, True])
         other = board.mirror().transform(chess.flip_horizontal)
         other.halfmove_clock = 17
         self.assertFalse(mirror_mask(rows, {placement(other.fen())}).any())
@@ -129,7 +131,7 @@ class NetworkTest(unittest.TestCase):
             self.assertEqual(load(self.path).predict(fens).tolist(), [275, -225])
 
     def test_integer_screlu_tracks_float_scores(self):
-        rows = [
+        rows: list[Target] = [
             {"fen": fen, "cp": 0}
             for fen in (chess.STARTING_FEN, "4k3/8/8/8/8/8/3r4/4K3 b - - 0 1")
         ]
@@ -142,7 +144,8 @@ class NetworkTest(unittest.TestCase):
         np.testing.assert_allclose(scores, actual, atol=1)
 
     def test_phase_output_and_bias_match_for_all_piece_counts_and_turns(self):
-        rows, expected = [], []
+        rows: list[Target] = []
+        expected: list[int] = []
         board = chess.Board()
         for pieces in range(32, 1, -1):
             bucket = sum(pieces >= start for start in (10, 13, 17, 20, 23, 27, 30))
@@ -257,7 +260,7 @@ class NetworkTest(unittest.TestCase):
         torch.set_num_threads(1)
         torch.manual_seed(126)
         board = chess.Board()
-        rows = []
+        rows: list[Target] = []
         for move, cp in zip(
             ["e2e4", "e7e5", "g1f3", "b8c6"], [100, -35, -125, 65], strict=True
         ):

@@ -60,6 +60,7 @@ EOF
 
 ```sh
 "$py" -B -m unittest discover -s training
+uvx pyright@1.1.414 -p training --pythonpath "$py"
 "$py" training/label.py "$run/$archive" "$run/pilot.jsonl" \
     --teacher "$sf" --net "$run/teacher.nnue" --jobs 10 --count 100000 --nodes 5000 --seed 126
 ```

@@ -1,6 +1,6 @@
 from collections import deque
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Generator, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from itertools import batched
 from pathlib import Path
 
@@ -14,7 +14,8 @@ def shuffled_pools(
 ) -> Iterator[tuple[Chunk, ...]]:
     rng = np.random.default_rng(seed)
     while True:
-        yield from batched((chunks[i] for i in rng.permutation(len(chunks))), size)
+        order: list[int] = rng.permutation(len(chunks)).tolist()
+        yield from batched((chunks[i] for i in order), size)
 
 
 def decode_pool(
@@ -37,10 +38,10 @@ def stream(
     seed: int,
     pool_chunks: int,
     threads: int,
-) -> Iterator[Samples]:
+) -> Generator[Samples, None, None]:
     pools = shuffled_pools(chunk_index(path), pool_chunks, seed)
     with ThreadPoolExecutor(threads) as executor:
-        pending = deque()
+        pending: deque[Future[Samples]] = deque()
         while True:
             while len(pending) <= threads:
                 pending.append(

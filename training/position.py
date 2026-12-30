@@ -1,3 +1,5 @@
+from typing import Protocol
+
 import numpy as np
 from attacks import (
     KING_ATTACKS,
@@ -5,10 +7,11 @@ from attacks import (
     PAWN_ATTACKS,
     bishop_attacks,
     first_square,
+    kernel,
     popcount,
     rook_attacks,
 )
-from numba import njit
+from numpy.typing import NDArray
 
 PAWN, KNIGHT, BISHOP, ROOK, QUEEN, KING = range(6)
 WHITE, BLACK = range(2)
@@ -29,8 +32,17 @@ POSITION = np.dtype(
 )
 
 
-@njit
-def clear(position):
+class Position(Protocol):
+    squares: NDArray[np.int8]
+    kinds: NDArray[np.int64]
+    colors: NDArray[np.int64]
+    castling_rooks: int
+    en_passant: int
+    turn: int
+
+
+@kernel
+def clear(position: Position) -> None:
     position.squares[:] = EMPTY
     position.kinds[:] = 0
     position.colors[:] = 0
@@ -39,33 +51,33 @@ def clear(position):
     position.turn = WHITE
 
 
-@njit
-def occupancy(position):
+@kernel
+def occupancy(position: Position) -> int:
     return position.colors[WHITE] | position.colors[BLACK]
 
 
-@njit
-def toggle(position, square, piece):
+@kernel
+def toggle(position: Position, square: int, piece: int) -> None:
     position.kinds[piece >> 1] ^= 1 << square
     position.colors[piece & 1] ^= 1 << square
 
 
-@njit
-def place(position, square, piece):
+@kernel
+def place(position: Position, square: int, piece: int) -> None:
     if position.squares[square] != EMPTY:
         raise ValueError("occupied square")
     position.squares[square] = piece
     toggle(position, square, piece)
 
 
-@njit
-def remove(position, square):
+@kernel
+def remove(position: Position, square: int) -> None:
     toggle(position, square, position.squares[square])
     position.squares[square] = EMPTY
 
 
-@njit
-def slider_attacks_king(position, occupied):
+@kernel
+def slider_attacks_king(position: Position, occupied: int) -> bool:
     ours, theirs = position.colors[position.turn], position.colors[1 - position.turn]
     king = first_square(position.kinds[KING] & ours)
     queens = position.kinds[QUEEN]
@@ -75,8 +87,8 @@ def slider_attacks_king(position, occupied):
     ) & theirs != 0
 
 
-@njit
-def in_check(position):
+@kernel
+def in_check(position: Position) -> bool:
     ours, theirs = position.colors[position.turn], position.colors[1 - position.turn]
     king = first_square(position.kinds[KING] & ours)
     leapers = (
@@ -86,8 +98,8 @@ def in_check(position):
     return leapers & theirs != 0 or slider_attacks_king(position, ours | theirs)
 
 
-@njit
-def can_capture_en_passant(position, target):
+@kernel
+def can_capture_en_passant(position: Position, target: int) -> bool:
     occupied = occupancy(position)
     pawns = position.kinds[PAWN] & position.colors[position.turn]
     capturers = PAWN_ATTACKS[1 - position.turn, target] & pawns
@@ -100,8 +112,8 @@ def can_capture_en_passant(position, target):
     return False
 
 
-@njit
-def pawn_targets(position, origin):
+@kernel
+def pawn_targets(position: Position, origin: int) -> int:
     turn = position.turn
     forward = 8 - 16 * turn
     capturable = position.colors[1 - turn] | position.en_passant
@@ -114,8 +126,8 @@ def pawn_targets(position, origin):
     return targets
 
 
-@njit
-def targets_from(position, origin):
+@kernel
+def targets_from(position: Position, origin: int) -> int:
     kind = position.squares[origin] >> 1
     if kind == PAWN:
         return pawn_targets(position, origin)
@@ -133,8 +145,8 @@ def targets_from(position, origin):
     return attacks & ~position.colors[position.turn]
 
 
-@njit
-def move_type(position, origin, target):
+@kernel
+def move_type(position: Position, origin: int, target: int) -> int:
     kind = position.squares[origin] >> 1
     if kind == KING and (position.colors[position.turn] >> target) & 1:
         return CASTLING
@@ -145,8 +157,8 @@ def move_type(position, origin, target):
     return NORMAL
 
 
-@njit
-def push(position, origin, target, promotion):
+@kernel
+def push(position: Position, origin: int, target: int, promotion: int) -> None:
     kind = move_type(position, origin, target)
     piece, captured = position.squares[origin], position.squares[target]
     position.castling_rooks &= ~((1 << origin) | (1 << target))
@@ -177,8 +189,8 @@ def push(position, origin, target, promotion):
             position.en_passant = 1 << skipped
 
 
-@njit
-def validate(position):
+@kernel
+def validate(position: Position) -> None:
     kings = position.kinds[KING]
     for color in (WHITE, BLACK):
         ours = position.colors[color]

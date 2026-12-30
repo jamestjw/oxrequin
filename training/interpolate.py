@@ -16,7 +16,7 @@ from network import (
 )
 
 
-def interpolate(source, destination):
+def interpolate(source: Path, destination: Path) -> None:
     network = load(source)
     if len(network.output_bias) != BUCKETS:
         raise ValueError("expected an eight-output OXNNUE03 network")

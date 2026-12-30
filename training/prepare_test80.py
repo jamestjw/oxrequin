@@ -101,7 +101,8 @@ def prepare(sample: Path, bots: Path | None, directory: Path) -> None:
 
 def white_to_move_fen(features: NDArray[np.int16]) -> str:
     board = chess.Board(None)
-    for feature in features[features < INPUTS].tolist():
+    present: list[int] = features[features < INPUTS].tolist()
+    for feature in present:
         board.set_piece_at(feature % 64, PIECES[feature // 64])
     return board.fen()
 

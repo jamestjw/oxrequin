@@ -2,12 +2,14 @@ import random
 import tempfile
 import unittest
 from collections import Counter
+from collections.abc import Sequence
 from itertools import islice
 from pathlib import Path
 
 import numpy as np
 from binpack import chunk_index, decode, read_chunk
 from network import features
+from numpy.typing import NDArray
 from prepare_test80 import reserve
 from stream import stream
 from test_binpack import encode_chain, encode_file, random_game
@@ -15,7 +17,7 @@ from train_test80 import HELD_OUT, protected_keys
 
 
 class StreamTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
@@ -23,12 +25,18 @@ class StreamTest(unittest.TestCase):
         rng = random.Random(126)
         games = [encode_chain(random_game(rng, limit=60), 0) for _ in range(12)]
         self.binpack.write_bytes(encode_file(games[:2] + games))
-        self.keys = [
+        self.keys: list[list[int]] = [
             decode(read_chunk(self.binpack, chunk)).keys.tolist()
             for chunk in chunk_index(self.binpack)
         ]
 
-    def pools(self, count, *, protected=(), seed=126):
+    def pools(
+        self,
+        count: int,
+        *,
+        protected: Sequence[int] | NDArray[np.uint64] = (),
+        seed: int = 126,
+    ) -> list[list[int]]:
         source = stream(
             self.binpack,
             np.array(protected, dtype=np.uint64),
@@ -58,7 +66,7 @@ class StreamTest(unittest.TestCase):
             line.split("\t")
             for line in (self.directory / "engine.tsv").read_text().splitlines()
         ]
-        expected = {}
+        expected: dict[tuple[int, ...], int] = {}
         for chunk in chunk_index(self.binpack)[:3]:
             samples = decode(read_chunk(self.binpack, chunk))
             for pieces, score in zip(samples.pieces, samples.scores, strict=True):

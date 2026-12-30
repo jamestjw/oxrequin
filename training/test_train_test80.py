@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from collections.abc import Iterable
 from itertools import repeat
 from pathlib import Path
 
@@ -10,11 +11,12 @@ from binpack import Samples
 from export_test80 import fit_multiplier, read_model, write
 from model import Model, dense
 from network import CENTIPAWN_SCALE, INPUTS, features, load
+from numpy.typing import NDArray
 from report import probability
 from train_test80 import Settings, train
 
 
-def padded(fens):
+def padded(fens: Iterable[str]) -> NDArray[np.int16]:
     rows = [features(fen) for fen in fens]
     return np.array([row + [INPUTS] * (32 - len(row)) for row in rows], dtype=np.int16)
 
@@ -77,7 +79,7 @@ class ExportTest(unittest.TestCase):
             torch.manual_seed(126)
             model = Model(width, squared=True, phased=True)
             with torch.no_grad():
-                model.output.bias += 0.25
+                model.output.bias.add_(0.25)
                 expected = model(dense(torch.from_numpy(padded(fens)))).numpy()
             torch.save(model.state_dict(), self.checkpoint)
             for multiplier in (1.0, 2.0):

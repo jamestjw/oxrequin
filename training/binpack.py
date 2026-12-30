@@ -3,9 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from attacks import bit_length, first_square, nth_square, popcount
+from attacks import bit_length, first_square, kernel, nth_square, popcount
 from network import INPUTS
-from numba import njit
 from numpy.typing import NDArray
 from position import (
     BLACK,
@@ -17,6 +16,7 @@ from position import (
     PAWN,
     POSITION,
     ROOK,
+    Position,
     clear,
     in_check,
     move_type,
@@ -56,21 +56,21 @@ def zobrist_key(features: list[int]) -> np.uint64:
     return np.bitwise_xor.reduce(ZOBRIST[features])
 
 
-@njit
-def read_big_endian(data, offset, size):
+@kernel
+def read_big_endian(data: NDArray[np.uint8], offset: int, size: int) -> int:
     value = 0
     for byte in data[offset : offset + size]:
         value = (value << 8) | byte
     return value
 
 
-@njit
-def unzigzag(value):
+@kernel
+def unzigzag(value: int) -> int:
     return (value >> 1) ^ -(value & 1)
 
 
-@njit
-def read_position(data, offset, position):
+@kernel
+def read_position(data: NDArray[np.uint8], offset: int, position: Position) -> None:
     clear(position)
     occupied = read_big_endian(data, offset, 8)
     if popcount(occupied) > 32:
@@ -95,8 +95,10 @@ def read_position(data, offset, position):
     validate(position)
 
 
-@njit
-def read_stem_move(data, offset, position):
+@kernel
+def read_stem_move(
+    data: NDArray[np.uint8], offset: int, position: Position
+) -> tuple[int, int, int]:
     packed = read_big_endian(data, offset, 2)
     origin, target = (packed >> 8) & 63, (packed >> 2) & 63
     if not (position.colors[position.turn] >> origin) & 1:
@@ -111,15 +113,15 @@ def read_stem_move(data, offset, position):
     return origin, target, KNIGHT + (packed & 3)
 
 
-@njit
-def read_bits(data, cursor, count):
+@kernel
+def read_bits(data: NDArray[np.uint8], cursor: int, count: int) -> tuple[int, int]:
     window = (data[cursor >> 3] << 8) | data[(cursor >> 3) + 1]
     bits = window >> (16 - (cursor & 7) - count)
     return bits & ((1 << count) - 1), cursor + count
 
 
-@njit
-def read_index(data, cursor, size):
+@kernel
+def read_index(data: NDArray[np.uint8], cursor: int, size: int) -> tuple[int, int]:
     if size == 0:
         raise ValueError("piece without moves")
     index, cursor = read_bits(data, cursor, bit_length(size - 1))
@@ -128,8 +130,10 @@ def read_index(data, cursor, size):
     return index, cursor
 
 
-@njit
-def read_move(data, cursor, position):
+@kernel
+def read_move(
+    data: NDArray[np.uint8], cursor: int, position: Position
+) -> tuple[int, int, int, int]:
     ours = position.colors[position.turn]
     index, cursor = read_index(data, cursor, popcount(ours))
     origin = nth_square(ours, index)
@@ -146,8 +150,8 @@ def read_move(data, cursor, position):
     return origin, nth_square(rooks, index - count), PAWN, cursor
 
 
-@njit
-def read_score(data, cursor, previous):
+@kernel
+def read_score(data: NDArray[np.uint8], cursor: int, previous: int) -> tuple[int, int]:
     value = 0
     for shift in range(0, 16, SCORE_BITS):
         block, cursor = read_bits(data, cursor, SCORE_BITS + 1)
@@ -158,8 +162,10 @@ def read_score(data, cursor, previous):
     raise ValueError("score outside 16 bits")
 
 
-@njit
-def is_quiet(position, origin, target, score, ply):
+@kernel
+def is_quiet(
+    position: Position, origin: int, target: int, score: int, ply: int
+) -> bool:
     kind = move_type(position, origin, target)
     return (
         ply >= 16
@@ -170,8 +176,8 @@ def is_quiet(position, origin, target, score, ply):
     )
 
 
-@njit
-def write_features(position, pieces):
+@kernel
+def write_features(position: Position, pieces: NDArray[np.int16]) -> np.uint64:
     occupied = occupancy(position)
     turn = position.turn
     key = np.uint64(0)
@@ -179,7 +185,7 @@ def write_features(position, pieces):
     for slot in range(popcount(occupied)):
         square = first_square(occupied)
         occupied &= occupied - 1
-        piece = position.squares[square]
+        piece: int = position.squares[square]
         plane = (piece >> 1) + 6 * ((piece & 1) != turn)
         feature = 64 * plane + (square ^ (56 * turn))
         pieces[slot] = feature
@@ -187,9 +193,16 @@ def write_features(position, pieces):
     return key
 
 
-@njit(nogil=True)
-def decode_chains(data, size, board, pieces, scores, keys):
-    position = board[0]
+@kernel
+def decode_chains(
+    data: NDArray[np.uint8],
+    size: int,
+    board: NDArray[np.void],
+    pieces: NDArray[np.int16],
+    scores: NDArray[np.int16],
+    keys: NDArray[np.uint64],
+) -> int:
+    position: Position = board[0]
     offset = 0
     kept = 0
     while offset < size:
@@ -228,7 +241,7 @@ def decode(chunk: bytes) -> Samples:
 
 
 def chunk_index(path: Path) -> list[Chunk]:
-    chunks = []
+    chunks: list[Chunk] = []
     offset, end = 0, path.stat().st_size
     with path.open("rb") as stream:
         while offset < end:

@@ -1,3 +1,7 @@
+from pathlib import Path
+from typing import cast
+
+import numpy as np
 import torch
 from network import (
     BUCKETS,
@@ -8,10 +12,11 @@ from network import (
     phase,
     reverse,
 )
-from torch import nn
+from numpy.typing import NDArray
+from torch import Tensor, nn
 
 
-def dense(pieces):
+def dense(pieces: Tensor) -> Tensor:
     us = torch.zeros(
         len(pieces), INPUTS + 1, dtype=torch.uint8, device=pieces.device
     ).scatter_(1, pieces.long(), 1)
@@ -19,8 +24,14 @@ def dense(pieces):
     return torch.stack([us[:, :INPUTS], us[:, them]], dim=1)
 
 
+def array(parameter: Tensor) -> NDArray[np.float32]:
+    return cast(NDArray[np.float32], parameter.detach().cpu().numpy())
+
+
 class Model(nn.Module):
-    def __init__(self, width=WIDTH, *, squared=False, phased=False):
+    def __init__(
+        self, width: int = WIDTH, *, squared: bool = False, phased: bool = False
+    ) -> None:
         super().__init__()
         if phased and not squared:
             raise ValueError("phase buckets require SCReLU")
@@ -45,7 +56,7 @@ class Model(nn.Module):
                 self.output.weight.copy_(shared.weight)
                 self.output.bias.copy_(shared.bias)
 
-    def forward(self, x):
+    def forward(self, x: Tensor) -> Tensor:
         sums = self.hidden(x.float()).clamp(0, 1)
         if self.squared:
             sums = sums.square()
@@ -55,17 +66,17 @@ class Model(nn.Module):
             scores = scores.gather(1, bucket[:, None])
         return scores.squeeze(1)
 
-    def save(self, path):
+    def save(self, path: Path) -> None:
         export(
             path,
-            self.hidden.weight.detach().cpu().numpy().T,
-            self.hidden.bias.detach().cpu().numpy(),
-            self.output.weight.detach().cpu().numpy(),
-            self.output.bias.detach().cpu().numpy(),
+            array(self.hidden.weight).T,
+            array(self.hidden.bias),
+            array(self.output.weight),
+            array(self.output.bias),
             squared=self.squared,
             phased=self.phased,
         )
 
 
-def loss(model, x, target):
+def loss(model: Model, x: Tensor, target: Tensor) -> Tensor:
     return (model(x).sigmoid() - target).square().mean()

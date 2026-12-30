@@ -3,15 +3,19 @@ import struct
 import tempfile
 import unittest
 from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 
 import chess
-from binpack import chunk_index, decode, read_chunk, zobrist_key
+from binpack import Samples, chunk_index, decode, read_chunk, zobrist_key
 from network import INPUTS, features
 
 MOVE_TYPES = {"normal": 0, "promotion": 1, "castling": 2, "en passant": 3}
+
+
+type Position = tuple[list[int], int]
 
 
 @dataclass(frozen=True)
@@ -22,24 +26,24 @@ class Entry:
 
 
 class Bits:
-    def __init__(self):
+    def __init__(self) -> None:
         self.text = ""
 
-    def append(self, value, size):
+    def append(self, value: int, size: int) -> None:
         width = (size - 1).bit_length()
         self.text += f"{value:0{width}b}" if width else ""
 
-    def to_bytes(self):
+    def to_bytes(self) -> bytes:
         text = self.text + "0" * (-len(self.text) % 8)
         return bytes(int(text[i : i + 8], 2) for i in range(0, len(text), 8))
 
 
-def zigzag(score):
+def zigzag(score: int) -> int:
     wrapped = (score + 32768) % 65536 - 32768
     return 2 * wrapped if wrapped >= 0 else -2 * wrapped - 1
 
 
-def kind_of(board, move):
+def kind_of(board: chess.Board, move: chess.Move) -> str:
     if board.is_castling(move):
         return "castling"
     if board.is_en_passant(move):
@@ -47,22 +51,23 @@ def kind_of(board, move):
     return "promotion" if move.promotion else "normal"
 
 
-def rook_square(board, move):
+def rook_square(board: chess.Board, move: chess.Move) -> int:
     file = 7 if move.to_square > move.from_square else 0
     return move.from_square // 8 * 8 + file
 
 
-def nibble(board, square):
+def nibble(board: chess.Board, square: chess.Square) -> int:
     piece = board.piece_at(square)
+    assert piece
     code = 2 * (piece.piece_type - 1) + (not piece.color)
     if board.castling_rights >> square & 1:
         return 13 if piece.color else 14
-    if board.has_legal_en_passant() and square == board.ep_square ^ 8:
+    if board.has_legal_en_passant() and square ^ 8 == board.ep_square:
         return 12
     return 15 if code == 11 and not board.turn else code
 
 
-def encode_stem(entry, ply, moves):
+def encode_stem(entry: Entry, ply: int, moves: int) -> bytes:
     board, move = entry.board, entry.move
     nibbles = [nibble(board, square) for square in chess.SquareSet(board.occupied)]
     nibbles += [0] * (32 - len(nibbles))
@@ -77,7 +82,7 @@ def encode_stem(entry, ply, moves):
     )
 
 
-def encode_move(bits, board, move):
+def encode_move(bits: Bits, board: chess.Board, move: chess.Move) -> None:
     ours = list(chess.SquareSet(board.occupied_co[board.turn]))
     bits.append(ours.index(move.from_square), len(ours))
     kind = board.piece_type_at(move.from_square)
@@ -106,7 +111,7 @@ def encode_move(bits, board, move):
     bits.append(index, len(targets) + len(rooks))
 
 
-def encode_score(bits, delta):
+def encode_score(bits: Bits, delta: int) -> None:
     value = zigzag(delta)
     while value > 15:
         bits.append(value & 15 | 16, 32)
@@ -114,7 +119,7 @@ def encode_score(bits, delta):
     bits.append(value, 32)
 
 
-def encode_chain(entries, ply):
+def encode_chain(entries: Sequence[Entry], ply: int) -> bytes:
     bits = Bits()
     for previous, entry in pairwise(entries):
         encode_move(bits, entry.board, entry.move)
@@ -122,20 +127,22 @@ def encode_chain(entries, ply):
     return encode_stem(entries[0], ply, len(entries) - 1) + bits.to_bytes()
 
 
-def encode_file(chunks):
+def encode_file(chunks: Iterable[bytes]) -> bytes:
     return b"".join(struct.pack("<4sI", b"BINP", len(c)) + c for c in chunks)
 
 
-def play(board, moves, scores):
-    entries = []
-    for move, score in zip(moves, scores, strict=True):
-        move = chess.Move.from_uci(move)
+def play(
+    board: chess.Board, moves: Iterable[str], scores: Iterable[int]
+) -> list[Entry]:
+    entries: list[Entry] = []
+    for text, score in zip(moves, scores, strict=True):
+        move = chess.Move.from_uci(text)
         entries.append(Entry(board=board.copy(stack=False), move=move, score=score))
         board.push(move)
     return entries
 
 
-def mirror(entries):
+def mirror(entries: Iterable[Entry]) -> list[Entry]:
     return [
         Entry(
             board=entry.board.mirror(),
@@ -149,9 +156,9 @@ def mirror(entries):
     ]
 
 
-def random_game(rng, limit=200):
+def random_game(rng: random.Random, limit: int = 200) -> list[Entry]:
     board = chess.Board()
-    entries = []
+    entries: list[Entry] = []
     while len(entries) < limit and not board.is_game_over():
         moves = list(board.legal_moves)
         special = [move for move in moves if kind_of(board, move) != "normal"]
@@ -163,15 +170,15 @@ def random_game(rng, limit=200):
     return entries
 
 
-def stem(fen, move):
+def stem(fen: str, move: str) -> bytes:
     return encode_chain(play(chess.Board(fen), [move], [0]), 20)
 
 
-def patch(data, offset, replacement):
+def patch(data: bytes, offset: int, replacement: bytes) -> bytes:
     return data[:offset] + replacement + data[offset + len(replacement) :]
 
 
-def is_quiet(entry, ply):
+def is_quiet(entry: Entry, ply: int) -> bool:
     board, move = entry.board, entry.move
     return (
         ply >= 16
@@ -183,7 +190,7 @@ def is_quiet(entry, ply):
     )
 
 
-def expected(entries, ply):
+def expected(entries: Iterable[Entry], ply: int) -> list[Position]:
     return [
         (sorted(features(entry.board.fen())), entry.score)
         for ply, entry in enumerate(entries, ply)
@@ -191,7 +198,7 @@ def expected(entries, ply):
     ]
 
 
-def decoded(samples):
+def decoded(samples: Samples) -> list[Position]:
     return [
         (sorted(row[row < INPUTS].tolist()), score)
         for row, score in zip(samples.pieces, samples.scores.tolist(), strict=True)
@@ -199,15 +206,18 @@ def decoded(samples):
 
 
 class BinpackTest(unittest.TestCase):
-    def assert_round_trip(self, entries, ply=20):
+    def assert_round_trip(
+        self, entries: Sequence[Entry], ply: int = 20
+    ) -> list[Position]:
         rows = decoded(decode(encode_chain(entries, ply)))
         self.assertEqual(rows, expected(entries, ply))
         return rows
 
     def test_random_games_round_trip(self):
         rng = random.Random(126)
-        seen = Counter()
-        chunk, rows = b"", []
+        seen: Counter[tuple[str, bool, int]] = Counter()
+        chunk = b""
+        rows: list[Position] = []
         for _ in range(60):
             game = random_game(rng)
             for entry in game:

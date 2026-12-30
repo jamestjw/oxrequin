@@ -26,8 +26,8 @@ def write(model: Model, path: Path, multiplier: float) -> None:
         raise ValueError("expected a positive, finite multiplier")
     scaled = copy.deepcopy(model)
     with torch.no_grad():
-        scaled.output.weight *= multiplier
-        scaled.output.bias *= multiplier
+        scaled.output.weight.mul_(multiplier)
+        scaled.output.bias.mul_(multiplier)
     with TemporaryDirectory() as directory:
         phased = Path(directory) / "phased.nnue"
         scaled.save(phased)

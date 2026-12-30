@@ -35,7 +35,7 @@ class Settings:
 
 
 def protected_keys(directory: Path) -> NDArray[np.uint64]:
-    keys = []
+    keys: list[np.uint64] = []
     for split in HELD_OUT:
         with (directory / f"{split}.tsv").open() as rows:
             keys.extend(zobrist_key(features(row.split("\t")[0])) for row in rows)
@@ -52,7 +52,7 @@ def batches(
         pieces = torch.from_numpy(pool.pieces).to(device)
         scores = torch.from_numpy(pool.scores).to(device)
         order = torch.randperm(len(scores), device=device)
-        for batch in order[: count * size].split(size):
+        for batch in torch.split(order[: count * size], size):
             yield pieces[batch], scores[batch]
 
 
@@ -74,7 +74,7 @@ def train(
         optimizer, max(1, settings.superbatches - 1), settings.final_rate
     )
     source = batches(pools, settings.batch_size, device)
-    history = []
+    history: list[dict[str, float]] = []
     for superbatch in range(1, settings.superbatches + 1):
         total = torch.zeros((), device=device, dtype=torch.float64)
         for pieces, scores in islice(source, settings.batches):
