@@ -182,9 +182,9 @@ the full reports, the commands, and the scripts.
 | November | 128 | SCReLU | 27 | 3,009,026 | `fcc078b9b596` |
 | December | 128 | SCReLU | 27 | 5,126,662 | `7fdd6a4285b5` |
 
-These matches came before the ones in [Changes that worked](#changes-that-worked). Classical is
-the hand-written evaluation at `98a3880`. All of them passed their SPRT except the first, which ended
-undecided.
+The table below lists the matches up to October. Later matches are in
+[Changes that worked](#changes-that-worked). Classical is the hand-written evaluation at `98a3880`.
+The first match reached its game limit without a decision. The others passed their SPRT.
 
 | Match | Time control | Games | Elo (95%) | Ptnml(0-2) |
 | --- | --- | ---: | ---: | --- |
