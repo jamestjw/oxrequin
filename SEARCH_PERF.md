@@ -55,8 +55,8 @@ After the change, use the same shell and compiler switch:
 opam exec -- dune runtest
 opam exec -- dune build --profile release bin/bench.exe bin/perft.exe
 _build/default/bin/perft.exe suite 4
-python3 bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/main"
-python3 bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/rule50" --rule50
+uv run bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/main"
+uv run bin/compare_bench.py "$baseline/bench.exe" _build/default/bin/bench.exe "$baseline/rule50" --rule50
 ```
 
 The script runs six pairs and swaps the run order after each pair. It saves
@@ -140,7 +140,7 @@ improvement.
 Compare two committed revisions from the repository root:
 
 ```sh
-opam exec -- uv run --with chess==1.11.2 bin/tactics.py analysis/experiments/tactics-1 \
+opam exec -- uv run bin/tactics.py analysis/experiments/tactics-1 \
   --base origin/main --candidate HEAD --suite all --depth 7
 ```
 
@@ -165,9 +165,9 @@ positions to investigate. This small suite cannot estimate Elo.
 ## Run a complete experiment
 
 ```sh
-opam exec -- uv run --with chess==1.11.2 bin/experiment.py run analysis/experiments/run-1 \
+opam exec -- uv run bin/experiment.py run analysis/experiments/run-1 \
   --base origin/main --candidate HEAD --depth 7 --repeats 3 --preset smoke --pairs 4
-python3 bin/experiment.py history analysis/experiments
+uv run bin/experiment.py history analysis/experiments
 ```
 
 `run` uses the Fastchess requirements and options below, including optional
@@ -186,7 +186,7 @@ test (SPRT). Compare runs with the same suite, limits, and machine.
 
 ## Fastchess matches
 
-On Linux or macOS, use Python 3.10+, Git, tar, the project's opam switch and
+On Linux or macOS, use [uv](https://docs.astral.sh/uv/), Git, tar, the project's opam switch and
 [Fastchess v1.8.3-alpha](https://github.com/Disservin/fastchess/releases/tag/v1.8.3-alpha).
 Put the binary on `PATH` or pass `--fastchess /absolute/path/to/fastchess`
 on both `start` and `resume`. Run from the repository root. Only use trusted
@@ -194,7 +194,7 @@ revisions and match directories: builds and Fastchess configurations run code.
 
 ```sh
 git fetch origin main
-opam exec -- python3 bin/experiment.py start analysis/experiments/check-1 \
+opam exec -- uv run bin/experiment.py start analysis/experiments/check-1 \
   --base origin/main --candidate HEAD --preset smoke --pairs 4 --jobs 2
 ```
 
@@ -266,7 +266,7 @@ the Elo error margins and the SPRT use these counts.
 ### Run a sequential test
 
 ```sh
-opam exec -- python3 bin/experiment.py start analysis/experiments/search-1 \
+opam exec -- uv run bin/experiment.py start analysis/experiments/search-1 \
   --base origin/main --candidate HEAD --preset stc --jobs 4 \
   --pairs 1500 --sprt gain
 ```
@@ -282,7 +282,7 @@ Press Ctrl-C once and let Fastchess save. An interrupted run can exit
 nonzero. When `resume.json` exists, continue in the same directory:
 
 ```sh
-python3 bin/experiment.py resume analysis/experiments/search-1
+uv run bin/experiment.py resume analysis/experiments/search-1
 ```
 
 Keep the directory intact. The launcher checks the Fastchess executable,
@@ -331,7 +331,7 @@ also reproduces on `8ceae1c` and `e829e1d`. Commit `2525505` fixed
 Compare two commits at depth 10 using the [Fastchess setup](#fastchess-matches):
 
 ```sh
-opam exec -- python3 bin/experiment.py start analysis/experiments/depth-1 \
+opam exec -- uv run bin/experiment.py start analysis/experiments/depth-1 \
   --base origin/main --candidate HEAD --preset depth --pairs 100 --seed 126
 ```
 

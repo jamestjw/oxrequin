@@ -1,198 +1,304 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["chess==1.*", "pydantic==2.*"]
+# ///
 import argparse
 import json
 import subprocess
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
-FIXTURES = Path(__file__).resolve().parents[1] / "test/fixtures"
+import chess
+from builds import ROOT, build, engine_env, resolve
+from records import (
+    Effort,
+    Iteration,
+    Record,
+    Score,
+    Search,
+    Side,
+    Sides,
+    TacticalReport,
+    TacticalResult,
+    TacticalSummary,
+)
+
+SUITE = ROOT / "test/fixtures/tactics.epd"
 
 
-def load(suite):
-    import chess
+@dataclass(frozen=True, kw_only=True)
+class Case:
+    name: str
+    board: chess.Board
+    expected: list[str]
 
-    cases = {}
-    path = FIXTURES / "tactics.epd" if suite == "all" else Path(suite)
+    def position(self) -> str:
+        fen = self.board.root().fen(en_passant="fen")
+        moves = " ".join(move.uci() for move in self.board.move_stack)
+        return f"position fen {fen}" + (f" moves {moves}" if moves else "")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Limit:
+    kind: Literal["depth", "movetime"]
+    value: int
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.value}"
+
+    def timeout(self) -> float:
+        return 300 + (self.value / 1000 if self.kind == "movetime" else 0)
+
+
+class SuiteOptions(Record):
+    suite: str
+    depth: int | None
+    movetime: int | None
+
+    def limit(self) -> Limit:
+        if self.movetime:
+            return Limit(kind="movetime", value=self.movetime)
+        return Limit(kind="depth", value=self.depth or 7)
+
+
+class Options(SuiteOptions):
+    directory: Path
+    base: str
+    candidate: str
+
+
+def replay(history: str) -> chess.Board:
+    board = chess.Board()
+    for move in history.split():
+        board.push_uci(move)
+    return board
+
+
+def read_case(line: str, fallback: str) -> Case:
+    board, operations = chess.Board.from_epd(line)
+    name = operations.get("id", fallback)
+    best = operations.get("bm")
+    history = operations.get("history")
+    if (
+        not board.is_valid()
+        or not isinstance(name, str)
+        or not isinstance(history, str | None)
+        or not (best and isinstance(best, list))
+    ):
+        raise ValueError("need a valid position, bm moves, and text id and history")
+    if history:
+        replayed = replay(history)
+        if replayed.epd() != board.epd():
+            raise ValueError("history does not reach position")
+        board = replayed
+    return Case(name=name, board=board, expected=[move.uci() for move in best])
+
+
+def load(suite: str) -> list[Case]:
+    cases: dict[str, Case] = {}
+    path = SUITE if suite == "all" else Path(suite)
     for number, line in enumerate(path.read_text().splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        board, ops = chess.Board.from_epd(line)
-        name = ops.get("id", f"{path.stem}:{number}")
-        if not board.is_valid() or not ops.get("bm") or name in cases:
-            raise ValueError(f"{path}:{number}: need valid position, bm and unique id")
-        if "history" in ops:
-            replay = chess.Board()
-            for move in ops["history"].split():
-                replay.push_uci(move)
-            if replay.epd() != board.epd():
-                raise ValueError(f"{path}:{number}: history does not reach position")
-            board = replay
-        cases[name] = (board, [move.uci() for move in ops["bm"]])
+        try:
+            case = read_case(line, f"{path.stem}:{number}")
+        except ValueError as error:
+            raise ValueError(f"{path}:{number}: {error}") from error
+        if case.name in cases:
+            raise ValueError(f"{path}:{number}: repeated id {case.name}")
+        cases[case.name] = case
     if not cases:
         raise ValueError(f"Empty suite: {path}")
-    return cases
+    return list(cases.values())
 
 
-def iteration(fields, board, expected):
-    def value(key):
-        return int(fields[fields.index(key) + 1])
-
-    pv = fields[fields.index("pv") + 1 :]
-    pos = board.copy()
-    past_draw = False
-    for move in pv:
-        if pos.is_repetition(3):
-            past_draw = True
-        pos.push_uci(move)
-    score = fields.index("score") + 1
-    nodes = value("nodes")
-    return {
-        "depth": value("depth"),
-        "seldepth": value("seldepth") if "seldepth" in fields else None,
-        "nodes": nodes,
-        "cpu_ms": 1000 * nodes / value("nps"),
-        "score": " ".join(fields[score : score + 2]),
-        "pv": pv,
-        "past_threefold": past_draw,
-        "hit": pv[0] in expected,
-    }
+def leaves_threefold(board: chess.Board, moves: Sequence[str]) -> bool:
+    position = board.copy()
+    past = False
+    for move in moves:
+        past = past or position.is_repetition(3)
+        position.push_uci(move)
+    return past
 
 
-def parse(text, board, expected, depth):
-    rows = []
+def read_iteration(line: str, case: Case) -> Iteration:
+    fields = line.split()
+
+    def after(key: str) -> int:
+        return fields.index(key) + 1
+
+    nodes = int(fields[after("nodes")])
+    score = after("score")
+    pv = fields[after("pv") :]
+    return Iteration(
+        depth=int(fields[after("depth")]),
+        seldepth=int(fields[after("seldepth")]) if "seldepth" in fields else None,
+        nodes=nodes,
+        cpu_ms=1000 * nodes / int(fields[after("nps")]),
+        score=Score.parse(" ".join(fields[score : score + 2])),
+        pv=pv,
+        past_threefold=leaves_threefold(case.board, pv),
+        hit=pv[0] in case.expected,
+    )
+
+
+def read_search(text: str, case: Case, limit: Limit) -> Search:
+    iterations: list[Iteration] = []
     best = None
     for line in text.splitlines():
-        fields = line.split()
         if line.startswith("bestmove "):
-            best = fields[1]
+            best = line.split()[1]
         elif line.startswith("info depth "):
-            rows.append(iteration(fields, board, expected))
+            iterations.append(read_iteration(line, case))
         elif line.startswith("info string"):
             raise ValueError(line)
-    if not rows or best != rows[-1]["pv"][0]:
+    if best is None or not iterations or best != iterations[-1].pv[0]:
         raise ValueError(f"Missing or inconsistent search result: {text}")
+    last = iterations[-1]
     if (
-        depth
-        and rows[-1]["depth"] != depth
-        and not rows[-1]["score"].startswith("mate ")
+        limit.kind == "depth"
+        and last.depth != limit.value
+        and last.score.kind != "mate"
     ):
         raise ValueError(f"Incomplete search: {text}")
-    first = next((row for row in rows if row["hit"]), None)
     stable = None
-    for row in reversed(rows):
-        if not row["hit"]:
+    for iteration in reversed(iterations):
+        if not iteration.hit:
             break
-        stable = row
-    maximum = max(
-        (r["seldepth"] for r in rows if r["seldepth"] is not None), default=None
+        stable = iteration
+    depths = [row.seldepth for row in iterations if row.seldepth is not None]
+    return Search(
+        best=best,
+        solved=best in case.expected,
+        first=next((row for row in iterations if row.hit), None),
+        max_seldepth=max(depths, default=None),
+        stable=stable,
+        iterations=iterations,
     )
-    return {
-        "best": best,
-        "solved": best in expected,
-        "first": first,
-        "max_seldepth": maximum,
-        "stable": stable,
-        "iterations": rows,
-    }
 
 
-def compare(directory, cases, depth, movetime, *, candidate_net=None, env=None):
-    if not movetime and depth is None:
-        depth = 7
-    limit = f"movetime {movetime}" if movetime else f"depth {depth}"
-    results = {}
-    totals = {"baseline": 0, "candidate": 0}
-    gains, losses = [], []
-    for name, (board, expected) in cases.items():
-        position = "position fen " + board.root().fen(en_passant="fen")
-        if board.move_stack:
-            position += " moves " + " ".join(m.uci() for m in board.move_stack)
-        case = {"position": position, "expected": expected}
-        for label in totals:
-            command = [directory.resolve() / label]
-            if candidate_net and label == "candidate":
-                command.extend(["--eval-file", candidate_net])
-            text = subprocess.check_output(
-                command,
-                env=env,
-                input=f"{position}\ngo {limit}\nquit\n",
-                text=True,
-                timeout=300 + (movetime or 0) / 1000,
-            )
-            case[label] = parse(text, board, expected, depth)
-            totals[label] += case[label]["solved"]
-        old, new = case["baseline"], case["candidate"]
-        if old["solved"] != new["solved"]:
-            (gains if new["solved"] else losses).append(name)
-        results[name] = case
+def effort(searches: Sequence[Search]) -> Effort:
+    stable = [search.stable for search in searches if search.stable]
+    return Effort(
+        nodes=sum(row.nodes for row in stable),
+        cpu_ms=sum(row.cpu_ms for row in stable),
+    )
+
+
+def summarize(results: dict[str, TacticalResult], limit: Limit) -> TacticalSummary:
+    def past_threefold(searches: dict[str, Search]) -> list[str]:
+        return [
+            name
+            for name, search in searches.items()
+            if any(row.past_threefold for row in search.iterations)
+        ]
+
+    searches = Sides(
+        baseline={name: result.baseline for name, result in results.items()},
+        candidate={name: result.candidate for name, result in results.items()},
+    )
+    solved = searches.map(
+        lambda found: {name for name, search in found.items() if search.solved}
+    )
+    common = solved.baseline & solved.candidate
+    gains = solved.candidate - common
+    regressions = solved.baseline - common
+    return TacticalSummary(
+        limit=str(limit),
+        positions=len(results),
+        solved=solved.map(len),
+        common_solves=len(common),
+        to_stable=searches.map(
+            lambda found: effort([found[name] for name in results if name in common])
+        ),
+        gains=[name for name in results if name in gains],
+        regressions=[name for name in results if name in regressions],
+        past_threefold=searches.map(past_threefold),
+    )
+
+
+def compare(
+    directory: Path,
+    cases: Sequence[Case],
+    limit: Limit,
+    *,
+    candidate_net: Path | None = None,
+) -> TacticalSummary:
+    env = engine_env()
+
+    def search(side: Side, case: Case) -> Search:
+        command: list[str | Path] = [directory.resolve() / side]
+        if candidate_net and side == "candidate":
+            command += ["--eval-file", candidate_net]
+        text = subprocess.check_output(
+            command,
+            env=env,
+            input=f"{case.position()}\ngo {limit}\nquit\n",
+            text=True,
+            timeout=limit.timeout(),
+        )
+        return read_search(text, case, limit)
+
+    def describe(search: Search) -> str:
+        stable = search.stable.depth if search.stable else "-"
+        return f"{search.best} stable={stable} nodes={search.iterations[-1].nodes}"
+
+    results: dict[str, TacticalResult] = {}
+    for case in cases:
+        result = TacticalResult(
+            position=case.position(),
+            expected=case.expected,
+            baseline=search("baseline", case),
+            candidate=search("candidate", case),
+        )
+        results[case.name] = result
         print(
-            name,
-            *(
-                f"{r['best']} stable={r['stable']['depth'] if r['stable'] else '-'} nodes={r['iterations'][-1]['nodes']}"
-                for r in (old, new)
-            ),
+            case.name,
+            describe(result.baseline),
+            describe(result.candidate),
             flush=True,
         )
-    common = [
-        case for case in results.values() if all(case[k]["solved"] for k in totals)
-    ]
-    effort = {
-        k: {
-            metric: sum(case[k]["stable"][metric] for case in common)
-            for metric in ("nodes", "cpu_ms")
-        }
-        for k in totals
-    }
-    summary = {
-        "limit": limit,
-        "positions": len(cases),
-        "solved": totals,
-        "common_solves": len(common),
-        "to_stable": effort,
-        "gains": gains,
-        "regressions": losses,
-        "past_threefold": {
-            k: [
-                name
-                for name, case in results.items()
-                if any(row["past_threefold"] for row in case[k]["iterations"])
-            ]
-            for k in totals
-        },
-    }
-    print(json.dumps(summary))
-    (directory / "tactics.json").write_text(
-        json.dumps({"summary": summary, "cases": results}, indent=2) + "\n"
-    )
+    summary = summarize(results, limit)
+    print(summary.to_json(indent=None))
+    report = TacticalReport(summary=summary, cases=results)
+    (directory / "tactics.json").write_text(report.to_json() + "\n")
     return summary
 
 
-def arguments(parser, positive):
+def positive(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return number
+
+
+def add_suite_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--suite", default="all", help="all or path to a bm EPD")
     limit = parser.add_mutually_exclusive_group()
     limit.add_argument("--depth", type=positive)
     limit.add_argument("--movetime", type=positive, help="milliseconds per position")
 
 
-def main():
-    import experiment
-
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("--base", required=True)
     parser.add_argument("--candidate", default="HEAD")
-    arguments(parser, experiment.positive)
-    args = parser.parse_args()
-    cases = load(args.suite)
-    commits = {
-        "baseline": experiment.resolve(args.base),
-        "candidate": experiment.resolve(args.candidate),
-    }
-    args.directory.mkdir(parents=True)
-    for label, commit in commits.items():
-        experiment.build(commit, args.directory / label)
-    (args.directory / "manifest.json").write_text(
-        json.dumps({"commits": commits}, indent=2) + "\n"
+    add_suite_arguments(parser)
+    options = Options.model_validate(vars(parser.parse_args()))
+    cases = load(options.suite)
+    commits = Sides(
+        baseline=resolve(options.base), candidate=resolve(options.candidate)
     )
-    compare(args.directory, cases, args.depth, args.movetime, env=experiment.engine_env())
+    options.directory.mkdir(parents=True)
+    for side, commit in commits:
+        build(commit, options.directory, side)
+    (options.directory / "manifest.json").write_text(
+        json.dumps({"commits": asdict(commits)}, indent=2) + "\n"
+    )
+    compare(options.directory, cases, options.limit())
 
 
 if __name__ == "__main__":
