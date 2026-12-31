@@ -338,10 +338,21 @@ let%test_unit "move history lasts between searches until a new game or evaluator
   restarted "setoption name EvalFile value <empty>"
 ;;
 
-let%test_unit "thread changes and new games keep one move history per worker" =
+let%test_unit "workers keep their own move history and share corrections" =
   let command state line =
     let state : Uci.t = Uci.handle_line ~send:ignore state line |> Option.value_exn in
     [%test_eq: int] (Array.length state.histories) (Search_pool.size state.pool);
+    let corrections = Array.map state.histories ~f:History.correction in
+    let correct table = Correction.apply (Some table) Position.Position.from_start_pos 0 in
+    assert (Array.for_all corrections ~f:(fun table -> correct table = 0));
+    Correction.update
+      corrections.(0)
+      Position.Position.from_start_pos
+      ~depth:7
+      ~raw:0
+      ~score:128
+      ~bound:Transposition_table.BOUND_EXACT;
+    assert (Array.for_all corrections ~f:(fun table -> correct table > 0));
     state
   in
   let state = command Uci.initial_state "setoption name Threads value 2" in

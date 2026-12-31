@@ -6,7 +6,7 @@ type previous_move [@@immediate]
 val no_previous_move : previous_move
 val after_move : previous_move -> Types.move -> Types.piece -> previous_move
 val after_null_move : previous_move -> previous_move
-val mk : unit -> t
+val mk : ?correction:Correction.t -> unit -> t
 val correction : t -> Correction.t
 val get : t -> previous:previous_move -> Types.move -> Types.piece -> int
 val update : t -> previous:previous_move -> Types.move -> int -> Types.piece -> unit

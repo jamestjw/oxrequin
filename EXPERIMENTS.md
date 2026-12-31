@@ -79,10 +79,10 @@ and used `v0.1.27` for the matches involving November.
 | 2026-12-30 | Test80 256 against Test80 128 | 5+0.05 | 546 | +119 ± 21 | [5, 20, 86, 114, 48] | #55 |
 | 2026-12-30 | Test80 128 against December | 5+0.05 | 706 | +96 ± 23 | [19, 49, 101, 90, 94] | #55 |
 | 2026-12-30 | [Subtract 40 cp from every network score](#lowering-the-network-score), on `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | #54 |
-| 2026-12-30 | [Correct the evaluation from earlier search results](#correcting-the-evaluation-from-search-results), against `v0.1.36`, held-out openings | 10+0.1 | 1,000 | +14 ± 12 | [10, 93, 259, 122, 16] | #63 |
-| 2026-12-31 | The same evaluation correction, with two threads | 5+0.05 | 2,000 | +7 ± 9 | [25, 216, 479, 254, 26] | #63 |
-| 2026-12-30 | The same evaluation correction, with four threads | 3+0.03 | 400 | -15 ± 19 | [6, 49, 102, 42, 1] | #63 |
-| 2026-12-31 | The same evaluation correction, against `524a9c2`, which includes #61 | 5+0.05 | 1,000 | +21 ± 12 | [9, 91, 250, 131, 19] | #63 |
+| 2026-12-31 | [Correct the evaluation from earlier search results](#correcting-the-evaluation-from-search-results), with two threads, against `524a9c2` | 5+0.05 | 4,000 | +11 ± 6 | [42, 381, 1057, 453, 67] | #63 |
+| 2026-12-31 | The same evaluation correction, with four threads | 3+0.03 | 3,000 | +7 ± 7 | [35, 307, 767, 344, 47] | #63 |
+| 2026-12-31 | The same evaluation correction, with one thread | 5+0.05 | 1,000 | +21 ± 12 | [9, 91, 250, 131, 19] | #63 |
+| 2026-12-30 | The same evaluation correction, with one thread, against `v0.1.36`, held-out openings | 10+0.1 | 1,000 | +14 ± 12 | [10, 93, 259, 122, 16] | #63 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
 December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
@@ -115,11 +115,25 @@ pieces. A first match, with Test80 512 (Bullet) on both sides, scored +16 ± 14 
 5+0.05, with Ptnml [6, 74, 192, 94, 14] and no tablebases. The later matches used the bundled Test80
 512 and Syzygy tables. With December, the change took 10% more CPU time at depth 12.
 
-The gain with one thread is confirmed. With two threads, the range includes 0. We had decided before
-that match to accept the change if the lower end stayed above -5 Elo. The live bot uses two threads.
-With four threads, the score was below 0, but 400 games are too few to be sure. We think each thread
-learns too little, because every thread keeps its own corrections. Before the bots use more threads,
-try one set of corrections for all threads.
+At first, each thread kept its own corrections. That version did not show a clear gain with more
+threads:
+
+| Date | Threads | Opponent | Time control | Games | Elo (95%) | Ptnml(0-2) |
+| --- | ---: | --- | --- | ---: | ---: | --- |
+| 2026-12-30 | 4 | `v0.1.36` | 3+0.03 | 400 | -15 ± 19 | [6, 49, 102, 42, 1] |
+| 2026-12-31 | 2 | `v0.1.36` | 5+0.05 | 2,000 | +7 ± 9 | [25, 216, 479, 254, 26] |
+| 2026-12-31 | 4 | `v0.1.36`, held-out openings | 3+0.03 | 1,000 | +6 ± 12 | [14, 94, 268, 109, 15] |
+| 2026-12-31 | 1 | `v0.1.36`, held-out openings | 3+0.03 | 1,000 | +11 ± 13 | [12, 104, 244, 121, 19] |
+
+The threads share the hash table. A thread that finds another thread's result there skips a search,
+so it never learned the correction from it. With four threads, the corrections changed about 15% fewer
+pruning decisions. Now all threads share one set of corrections, as in Stockfish. With one thread, the
+two versions search the same tree.
+
+Before we played the shared version, we decided what it had to score. With two threads, the setting of
+the live bot, the whole range had to be above 0. With four threads, the score had to be above 0 and the
+lower end above -5 Elo. Both matches passed. The gain with four threads is not proven, because the range
+includes 0. We did not play the two versions against each other.
 
 ## Lowering the network score
 

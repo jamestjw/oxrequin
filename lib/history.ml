@@ -107,12 +107,12 @@ let no_previous_move = Previous.none
 let after_move = Previous.after_move
 let after_null_move = Previous.after_null_move
 
-let mk () =
+let mk ?(correction = Correction.create ()) () =
   { by_move = By_move.mk ()
   ; by_reply = Continuation.mk ()
   ; by_follow_up = Continuation.mk ()
   ; by_capture = By_capture.mk ()
-  ; correction = Correction.create ()
+  ; correction
   }
 ;;
 

@@ -1101,7 +1101,10 @@ let run_worker search ~history_tbl role =
   | exception Stop.Out_of_time -> !best_so_far
 ;;
 
-let fresh_histories pool = Array.init (Search_pool.size pool) ~f:(fun _ -> History.mk ())
+let fresh_histories pool =
+  let correction = Correction.create () in
+  Array.init (Search_pool.size pool) ~f:(fun _ -> History.mk ~correction ())
+;;
 
 let get_best_move
       ?network
