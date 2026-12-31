@@ -9,24 +9,21 @@ type bench_case =
   ; depth : int
   }
 
-let format_counts labels counts =
+let format_counts ?(first = 0) label counts =
   Array.to_list counts
-  |> List.mapi ~f:(fun idx count -> idx, count)
-  |> List.filter ~f:(fun (_, count) -> count > 0)
-  |> List.map ~f:(fun (idx, count) -> Printf.sprintf "%s=%d" (labels idx) count)
+  |> List.filter_mapi ~f:(fun idx count ->
+    if idx < first || count <= 0
+    then None
+    else Some (Printf.sprintf "%s=%d" (label idx) count))
   |> String.concat ~sep:","
 ;;
 
-let format_depth_counts counts =
-  Array.to_list counts
-  |> List.mapi ~f:(fun depth count -> depth, count)
-  |> List.filter ~f:(fun (depth, count) -> depth > 0 && count > 0)
-  |> List.map ~f:(fun (depth, count) -> Printf.sprintf "d%d=%d" depth count)
-  |> String.concat ~sep:","
-;;
+let format_depth_counts = format_counts ~first:1 (Printf.sprintf "d%d")
 
-let add_counts_into acc counts =
-  Array.iteri counts ~f:(fun idx count -> acc.(idx) <- acc.(idx) + count)
+let add_counts previous counts =
+  if Array.is_empty previous
+  then Array.copy counts
+  else Array.map2_exn previous counts ~f:( + )
 ;;
 
 let bench_cases =
@@ -213,13 +210,6 @@ let () =
   let totals =
     List.fold cases ~init ~f:(fun acc case ->
       let info, elapsed = run_case ?network case in
-      let add_counts previous counts =
-        if Array.length previous = 0
-        then Array.copy counts
-        else (
-          add_counts_into previous counts;
-          previous)
-      in
       { nodes = acc.nodes + info.nodes
       ; main_nodes = acc.main_nodes + info.main_nodes
       ; qnodes = acc.qnodes + info.qnodes
