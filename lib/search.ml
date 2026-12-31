@@ -65,7 +65,7 @@ let history_lmr_adjustment history_score =
     ~max:max_history_lmr_adjustment
 ;;
 
-let late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth ~idx =
+let late_move_reduction ~is_pv pos move ~history_score ~remaining_depth ~idx =
   let is_late_quiet =
     remaining_depth >= lmr_depth_threshold
     && idx >= lmr_move_threshold
@@ -74,14 +74,11 @@ let late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth 
   in
   if not is_late_quiet
   then 0
-  else (
-    let history_score =
-      History.get history_tbl ~previous move (P.moved_piece_exn pos move)
-    in
+  else
     lmr_reduction remaining_depth idx
     - history_lmr_adjustment history_score
     - Bool.to_int is_pv
-    |> Int.clamp_exn ~min:0 ~max:(remaining_depth - 1))
+    |> Int.clamp_exn ~min:0 ~max:(remaining_depth - 1)
 ;;
 
 let lmp_move_threshold = function
@@ -570,12 +567,12 @@ let rec pv_search
           ~history_tbl
           ~previous:(History.after_move previous move (P.moved_piece_exn pos move))
     in
-    let[@inline] search_late_move move ~idx ~alpha ~beta =
+    let[@inline] search_late_move move ~history_score ~idx ~alpha ~beta =
       let search_null_window extra_ply =
         search_with_ply move alpha (alpha + 1) extra_ply ~is_null_window:true ~is_pv:false
       in
       let reduction =
-        late_move_reduction ~history_tbl ~previous ~is_pv pos move ~remaining_depth ~idx
+        late_move_reduction ~is_pv pos move ~history_score ~remaining_depth ~idx
       in
       let score =
         if reduction = 0
@@ -615,15 +612,23 @@ let rec pv_search
     let may_skip_futile_quiets =
       (not is_pv) && (not is_in_check) && remaining_depth <= futility_max_depth
     in
-    let is_futile move ~idx ~alpha =
+    let is_futile_quiet { alpha; idx; _ } =
       let reduced_depth = depth_after_reduction remaining_depth idx in
-      reduced_depth <= futility_max_reduced_depth
-      && eval_value
-         + futility_margin
-             reduced_depth
-             (History.get history_tbl ~previous move (P.moved_piece_exn pos move))
-         <= alpha
-      && not (P.gives_check pos move)
+      let may_be_futile =
+        may_skip_futile_quiets
+        && idx > 0
+        && alpha > T.value_tb_loss_in_max_ply
+        && reduced_depth <= futility_max_reduced_depth
+      in
+      fun move ~history_score ->
+        may_be_futile
+        && eval_value + futility_margin reduced_depth history_score <= alpha
+        && not (P.gives_check pos move)
+    in
+    let should_drop_quiet progress =
+      let is_futile = is_futile_quiet progress in
+      fun move ~history_score ->
+        is_futile move ~history_score && not (T.is_promotion move)
     in
     let store_in_tt move value bound =
       TT.store
@@ -635,14 +640,20 @@ let rec pv_search
         ~value:(value_to_tt value ply)
         ~bound
     in
-    let do_move ({ alpha; best_move; idx; quiet_moves; captures } as progress) stage move =
+    let do_move
+          ({ alpha; best_move; idx; quiet_moves; captures } as progress)
+          stage
+          move
+          ~history_score
+      =
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
       let can_skip =
         (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
+        || (is_quiet && is_futile_quiet progress move ~history_score)
         || (idx > 0
             && alpha > T.value_tb_loss_in_max_ply
-            && ((may_skip_futile_quiets && is_quiet && is_futile move ~idx ~alpha)
-                || (may_skip_losing_moves && loses_material stage move ~is_quiet)))
+            && may_skip_losing_moves
+            && loses_material stage move ~is_quiet)
       in
       if can_skip
       then Continue_or_stop.Continue { progress with idx = idx + 1 }
@@ -650,7 +661,7 @@ let rec pv_search
         let score =
           if idx = 0
           then search_with_ply move alpha beta 0 ~is_null_window:false ~is_pv
-          else search_late_move move ~idx ~alpha ~beta
+          else search_late_move move ~history_score ~idx ~alpha ~beta
         in
         if score >= beta
         then (
@@ -754,6 +765,7 @@ let rec pv_search
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
             ~init:{ alpha; best_move = None; idx = 0; quiet_moves = []; captures = [] }
+            ~should_drop_quiet
             ~f:do_move
             ~finish)
 ;;
@@ -871,11 +883,15 @@ let search_root worker ~depth ~alpha ~beta moves =
         then 0
         else
           late_move_reduction
-            ~history_tbl
-            ~previous:History.no_previous_move
             ~is_pv:true
             search.root
             move
+            ~history_score:
+              (History.get
+                 history_tbl
+                 ~previous:History.no_previous_move
+                 move
+                 (P.moved_piece_exn search.root move))
             ~remaining_depth:depth
             ~idx
       in

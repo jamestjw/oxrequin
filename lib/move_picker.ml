@@ -73,26 +73,39 @@ module Scored_move = struct
   let move_bits = 16
   let create (T.Move move) ~score = (score lsl move_bits) lor move
   let score scored = scored asr move_bits
+  let has_lower_score scored ~than = scored < than land lnot ((1 lsl move_bits) - 1)
   let move scored = T.Move (scored land ((1 lsl move_bits) - 1))
 end
 
-let insertion_sort_by_score moves ~score =
-  let sorted = Array.create ~len:(List.length moves) 0 in
+let insertion_sort_by_score scored_moves =
+  let sorted = Array.create ~len:(List.length scored_moves) 0 in
   let rec insert i scored =
-    if i > 0 && Scored_move.score sorted.(i - 1) < Scored_move.score scored
+    if i > 0 && Scored_move.has_lower_score sorted.(i - 1) ~than:scored
     then (
       sorted.(i) <- sorted.(i - 1);
       insert (i - 1) scored)
     else sorted.(i) <- scored
   in
-  List.iteri moves ~f:(fun i move ->
-    insert i (Scored_move.create move ~score:(score move)));
+  List.iteri scored_moves ~f:insert;
   sorted
 ;;
 
-let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~finish =
-  let visit stage moves init ~finish =
-    List.fold_until moves ~init ~f:(fun acc move -> f acc stage move) ~finish
+let fold_until
+      pos
+      ~history_tbl
+      ~previous
+      ~hash_move
+      ~killer_moves
+      ~init
+      ~should_drop_quiet
+      ~f
+      ~finish
+  =
+  let history_score = History.get history_tbl ~previous in
+  let history move = history_score move (P.moved_piece_exn pos move) in
+  let visit ?(history_score = Fn.const 0) stage moves init ~finish =
+    List.fold_until moves ~init ~finish ~f:(fun acc move ->
+      f acc stage move ~history_score:(history_score move))
   in
   let is_hash move = Option.exists hash_move ~f:(T.equal_move move) in
   let capture_score move =
@@ -111,9 +124,6 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
     | _ -> ordered_moves_by_score moves ~score:capture_score
   in
   let good_capture move = T.is_promotion move || P.see_ge pos move 0 in
-  let history move =
-    History.get history_tbl ~previous move (P.moved_piece_exn pos move)
-  in
   let evasion_score move =
     if P.is_capture pos move
     then (if good_capture move then 2000000 else -2000000) + capture_score move
@@ -133,7 +143,9 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
   let visit_quiets scored_moves init ~finish =
     Array.fold_until scored_moves ~init ~finish ~f:(fun acc scored ->
       let move = Scored_move.move scored in
-      if already_visited move then Continue acc else f acc Quiets move)
+      if already_visited move
+      then Continue acc
+      else f acc Quiets move ~history_score:(Scored_move.score scored))
   in
   let ( let* ) stage finish = stage ~finish in
   let* acc = visit Hash (Option.to_list hash_move) init in
@@ -156,9 +168,18 @@ let fold_until pos ~history_tbl ~previous ~hash_move ~killer_moves ~init ~f ~fin
         else good, move :: bad)
     in
     let* acc = visit Good_captures (order_captures good) acc in
-    let* acc = visit Killers (List.filter killer_moves ~f:usable_killer) acc in
+    let* acc =
+      visit Killers (List.filter killer_moves ~f:usable_killer) acc ~history_score:history
+    in
     let quiets =
-      M.generate_legal_for M.QUIETS pos |> insertion_sort_by_score ~score:history
+      let should_drop = should_drop_quiet acc in
+      M.generate_legal_for M.QUIETS pos
+      |> List.filter_map ~f:(fun move ->
+        let score = history move in
+        if should_drop move ~history_score:score
+        then None
+        else Some (Scored_move.create move ~score))
+      |> insertion_sort_by_score
     in
     let* acc = visit_quiets quiets acc in
     visit Bad_captures (order_captures bad) acc ~finish)
