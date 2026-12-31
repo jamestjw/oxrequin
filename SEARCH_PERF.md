@@ -1,12 +1,20 @@
-# OxRequin search performance
+# Measure search speed and playing strength
 
-Before you start an experiment, search the [experiment log](EXPERIMENTS.md) for the idea. The
-log lists what we tried and how it went. Try one change at a time, and take a new CPU profile
-before you work on speed.
+Check the [experiment log](EXPERIMENTS.md) and open pull requests for earlier attempts.
+Test one change at a time. For speed work, take a fresh CPU profile first.
 
-## How to decide whether to keep a change
+| Question | Check |
+| --- | --- |
+| Does the same search run faster? | [Compare release builds](#compare-release-builds) |
+| Does the engine still find the right moves? | [Run the tactical suite](#tactical-regression-suite) |
+| Does the engine play better? | [Play paired games](#fastchess-matches) |
+| Can I run all the checks on two commits? | [Run a complete experiment](#run-a-complete-experiment) |
 
-Run these commands from the project root. Save the baseline before editing.
+## Compare release builds
+
+Use the [local build environment](README.md#build-the-engine-locally) and
+[uv](https://docs.astral.sh/uv/). Run these commands from the repository root.
+Save the baseline before you edit the engine.
 
 ```sh
 opam exec -- dune build --profile release bin/bench.exe
@@ -44,8 +52,13 @@ count changes. Use it when a change should preserve the search tree.
 
 ## Read the benchmark output
 
-The 22-position suite mixes tactical and quiet middlegames, endgames,
-promotions, and positions where a side is in check.
+The [benchmark suite](bin/bench.ml) covers middlegames, endgames, promotions,
+and positions where a side is in check. Run it with classical evaluation or Test80:
+
+```sh
+opam exec -- dune exec --profile release bin/bench.exe
+opam exec -- dune exec --profile release bin/bench.exe -- --eval-file networks/oxrequin.nnue
+```
 
 - `depth` is the actual completed depth. `requested_depth` is the configured
   limit. Forced mates can finish before that limit.
@@ -112,6 +125,9 @@ excess PV moves independently of move accuracy. Treat gains and losses as
 positions to investigate. This small suite cannot estimate Elo.
 
 ## Run a complete experiment
+
+Install [Fastchess](#fastchess-matches) first. Commit the candidate and choose
+a new output directory. The launcher excludes uncommitted changes.
 
 ```sh
 opam exec -- uv run bin/experiment.py run analysis/experiments/run-1 \
@@ -195,7 +211,7 @@ at depth 10. Each start has a unique pawn structure. Its legal continuations
 through two plies share no position with those of any other opening in
 the book. Later transpositions remain possible.
 
-### Score pairs, not single games
+### Score opening pairs
 
 Always judge a match by its pentanomial result. Both games of a pair share an
 opening, so they are not independent. An opening that favors White often gives

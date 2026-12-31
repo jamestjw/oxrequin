@@ -2,10 +2,12 @@
 
 OxRequin is a chess engine written in OxCaml. These pages describe it:
 
-- [README.md](README.md): how to build, test, and run the engine
-- [SEARCH_FLOW.md](SEARCH_FLOW.md): how the search works
-- [SEARCH_PERF.md](SEARCH_PERF.md): how to measure speed and strength
-- [EXPERIMENTS.md](EXPERIMENTS.md): what we tried and how it went
+- [Build and run the engine](README.md)
+- [Run the engine and Python checks](CONTRIBUTING.md)
+- [Configure the engine](UCI.md)
+- [Trace a search](SEARCH_FLOW.md)
+- [Measure speed and strength](SEARCH_PERF.md)
+- [Check previous experiments](EXPERIMENTS.md)
 
 ## Record every experiment
 

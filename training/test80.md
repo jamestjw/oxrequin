@@ -22,8 +22,9 @@ To train the networks yourself, follow
 ## Match results
 
 Test80 512 scored **79.50%** against December in 400 games at `10+0.1`.
-The estimated gain is **+235 ± 32 Elo**. It is as strong as Test80 512 (Bullet): the
-difference over 3,000 games was +0.6 ± 7.5 Elo.
+The estimated gain was **+235 ± 32 Elo**. The 3,000-game match against
+Test80 512 (Bullet) showed no clear difference in strength. The estimate
+was +0.6 ± 7.5 Elo. See [how to read the paired scores](../SEARCH_PERF.md#score-opening-pairs).
 
 | Candidate vs control | Clock | Openings | Wins | Losses | Draws | Conventional Elo (95%) | Ptnml(0-2) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -54,8 +55,8 @@ The openings come from [`balanced-2000.epd`](../bin/balanced-2000.epd):
 - **Held out.** These matches used the last 500 openings, with seeds 602,
   503, 504, 505, and 502. We fixed the number of games before each match started. A network
   passed if its whole 95% interval was above zero.
-- **All.** The match between the two 512-unit networks used all 2,000 openings, with
-  seed 601. We fixed its length at 3,000 games. The Python network passed if its whole
+- **All.** The match between the two 512-unit networks drew 1,500 opening pairs
+  from the full pool of 2,000 openings with seed 601. The Python network passed if its whole
   95% interval was above -15 Elo.
 
 We planned 400 pairs for the `10+0.1` match of Test80 512 (Bullet) against December.
@@ -166,7 +167,7 @@ offset.
 The [exporter](export_test80.py) [quantizes](network.py) the weights and
 interpolates the eight outputs to 27. All four
 [`OXNNUE04` files](binary-format.md) use accumulator scale 512. The accumulator bound
-adds the bias and the 32 largest absolute input weights of a neuron. It must be at
+adds the absolute bias and the 32 largest absolute input weights of a neuron. It must be at
 most 32,767.
 
 | Network | Multiplier | Final standard deviation | Accumulator bound | File size in bytes |

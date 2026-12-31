@@ -11,7 +11,8 @@ flowchart TD
     Go["Uci.dispatch: go"] --> Thread["Start a thread for Uci.handle_go"]
     Thread --> Setup["Search.get_best_move: generate legal root moves"]
     Setup -->|No moves| None["Return 0000"]
-    Setup -->|Moves| Pool["Search_pool.run"]
+    Setup -->|Moves| Filter["Keep the best tablebase moves if available"]
+    Filter --> Pool["Search_pool.run"]
     Pool -->|One worker| Main["run_main → run_worker Main"]
     Pool -->|Multiple workers| Job["start_job: publish the job and wake helpers"]
     Job --> Main
@@ -76,41 +77,42 @@ flowchart TD
 
 ### Follow depth 3 from the starting position
 
-Run the [release build](README.md#build-the-engine-locally) with a fresh
-table and one worker to reproduce this example:
+This example uses classical evaluation, a fresh hash table, and one worker.
+Run the [local build](README.md#build-the-engine-locally) from the repository root:
 
 ```sh
-printf 'position startpos\ngo depth 3\nquit\n' | _build/default/bin/main.exe
+printf 'position startpos\ngo depth 3\nquit\n' | env -u OXREQUIN_EVAL_FILE _build/default/bin/main.exe
 ```
 
 1. **Choose a window.** Depth 1 used the full score range. Depth 2 finished
-   at +11 centipawns with `e2e4` first. For depth 3,
-   [`search_depth`](lib/search.ml) tries `11 ± 100`, so `alpha = -89`
-   and `beta = 111`. The main worker advances the TT
+   at `score cp 11` with `e2e4` first. For depth 3,
+   [`search_depth`](lib/search.ml) sets `alpha` and `beta` 120 internal units
+   below and above the previous score. The [UCI output](lib/uci.ml) converts
+   scores to centipawns only for display. The main worker advances the TT
    age at the start of each attempt, separate from the pool's job number.
 2. **Score the first move.** [`search_root`](lib/search.ml) plays `e2e4`
    before calling [`pv_search`](lib/search.ml). That spends one ply,
    leaving `depth - 1 = 2`. Black is now to move, so the child gets the
-   reversed, negated window `[-111, 89]`. Negating the returned score gives
+   reversed, negated window `[-beta, -alpha]`. Negating the returned score gives
    White's score. At the depth limit, [`qsearch`](lib/search.ml) searches
    captures and other tactical moves before it returns a score.
 3. **Challenge the leader.** `search_root` probes each remaining move with the
    narrow window `[best_score, best_score + 1]`. The probe shows whether the
    move can beat the leader. If it can and `beta - best_score > 1`,
    `search_root` searches the move again with a wider window. Ties keep the
-   earlier move. Here, `d2d4` takes the lead.
+   earlier move. Here, `e2e4` keeps the lead.
 
    From depth 3, quiet moves late in the list can get a shallower probe first.
    [`late_move_reduction`](lib/search.ml) decides how many plies to skip. If
    the shallower probe beats the leader, `search_root` probes the move again at
    full depth.
-4. **Accept or retry.** The best score, +34, lies strictly inside `[-89, 111]`.
+4. **Accept or retry.** The best score, reported as `score cp 30`, falls inside the window.
    A score at or beyond either bound would repeat **all root moves** at
    depth 3 in the original order with the full window. Both attempts count
    toward nodes, but only the completed depth produces an `info` line.
 5. **Report and decide.** [`report_depth`](lib/search.ml) uses the main
    worker's move and follows cached replies to build the principal variation:
-   `d2d4 d7d5 c1g5`. The requested depth is 3, so the move is `bestmove d2d4`.
+   `e2e4 d7d5 b1c3`. The search ends with `bestmove e2e4 ponder d7d5`.
    With more depth available, a stable sort puts higher scores first for
    the next iteration.
 

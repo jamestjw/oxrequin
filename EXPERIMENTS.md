@@ -1,11 +1,18 @@
 # Experiment log
 
-This page records the experiments that tried to make OxRequin stronger or faster,
-including the ones that failed. To run a match, follow [SEARCH_PERF.md](SEARCH_PERF.md).
+Use this log to check whether a change has already been tested.
+See [how to run a match](SEARCH_PERF.md#fastchess-matches) for the test procedure.
+
+| Topic | Results |
+| --- | --- |
+| Playing strength | [Gains](#changes-that-worked) and [search changes with no clear gain](#search-changes-that-showed-no-gain) |
+| Networks | [Test80](training/test80.md), [earlier networks](#networks-before-test80), and [training changes](#training-changes-that-showed-no-gain) |
+| Speed | [Speedups](#speed-changes-that-worked) and [unsuccessful changes](#speed-changes-that-showed-no-gain) |
+| Endgames | [Bishop and knight](#bishop-and-knight-against-a-lone-king) and [distance tables](#distance-tables-for-won-endings) |
 
 ## Use this log
 
-Before you start an experiment, search this page for the idea. Repeat an old
+Before you start an experiment, search this page and open pull requests for the idea. Repeat an old
 experiment only if something relevant has changed, such as the network, a margin,
 or a related search rule. Say what changed in the new entry.
 
@@ -23,7 +30,8 @@ If you have no evidence for a reason, write "Not known". Start a guess with "We 
 
 ## Read the results
 
-`Ptnml(0-2)` counts game pairs by the candidate's score, from two losses to two wins.
+`Ptnml(0-2)` counts [opening pairs](SEARCH_PERF.md#score-opening-pairs) by the
+candidate's total points in both games, in order from 0 to 2 in half-point steps.
 
 If the Elo range includes 0, the match did not show a difference. The idea can still
 have a small effect. An 800-game match can miss a gain of about 15 Elo.
@@ -479,8 +487,9 @@ and garbage collection as major costs.
 
 After `3.Nxg2` in `8/8/2KB4/7k/8/4N3/6p1/8 w - - 0 3`, the engine
 could keep a winning position without making progress toward mate.
-The bundled Syzygy files report win, draw or loss. They give no distance
-to mate, and we skip these probes once the halfmove clock is positive.
+At the time, the image included only win, draw, and loss tables. The engine
+skipped those probes once the halfmove clock was positive. Later builds added
+[distance tables](#distance-tables-for-won-endings).
 
 For these four pieces only, the static evaluator starts from the bishop
 and knight values. It rewards driving the lone king toward a corner of
@@ -570,9 +579,9 @@ reached 31 halfmoves without a capture or pawn move.
   positions where the bot had blundered, and turned off one pruning rule at a time. The
   unchanged engine played 13 bad moves. The variants played between 11 and 18. Each
   search ran for 3 seconds with one thread and the November network.
-- **The bot does not lose because it runs out of time.** In its lost games, it had about
-  a quarter of its clock left at the end.
-- **A larger hash table does not reduce the search at the bots' usual node counts.** On
+- **Time remaining in losses.** In the losses we reviewed, the bot had about
+  a quarter of its time left at the end.
+- **A larger hash table showed no clear reduction in node count.** On
   2026-12-28 we searched 20 positions to depth 18 with one thread and the December network
   (median 6.5 million nodes). Compared with the default 24 MB, 256 MB changed the node count
   by +2% [-4%, +9%] and took 18% longer. We did not test reuse between moves or a match.

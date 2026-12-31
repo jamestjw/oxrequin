@@ -1,7 +1,8 @@
 # Train an OxRequin network
 
-Follow these steps to train and export the [Test80 networks](test80.md). The Docker image
-contains the one with 512 hidden units. These pages explain more:
+Use the Python trainer to export Test80 networks with 128, 256, or 512 hidden units.
+The Docker image includes the 512-unit network. The published results for the
+smaller networks came from a separate Bullet training run.
 
 - [Test80 results](test80.md): the data, the settings, and the matches
 - [Architecture](architecture.md): how the engine turns a position into a score
@@ -9,8 +10,14 @@ contains the one with 512 hidden units. These pages explain more:
 - [Networks before Test80](../EXPERIMENTS.md#networks-before-test80): what we learned from the
   older networks
 
-You need Linux, an NVIDIA GPU, Python 3.12, `uv`, and the project's OxCaml switch. The data
-file takes 11 GB. Run every command from the repository root.
+## Requirements
+
+Use Linux, an NVIDIA GPU, Python 3.12, `uv`, and the [OxCaml switch](../README.md#build-the-engine-locally).
+The data file takes 11 GB. You also need the December validation and test
+samples described [below](#train-and-export). Check that you have them before
+you download the data. Run all commands in one shell from the repository root.
+
+For [CPU tests](../CONTRIBUTING.md#check-the-python-tools), skip the training setup.
 
 ## Prepare the tools and the data
 
@@ -40,11 +47,10 @@ sha256sum -c <<SUMS
 SUMS
 ```
 
-To run only the tests, you do not need a GPU. Install `training/requirements.txt` instead.
-
 ## Train and export
 
-The two evaluation samples are not in this repository.
+The repository excludes both evaluation samples. The December sample is required.
+The bot sample is optional.
 
 1. Put the December sample in `analysis/december.jsonl`. Use only the labels from the December
    archive. To make the sample again, follow the

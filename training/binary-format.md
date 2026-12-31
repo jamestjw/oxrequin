@@ -83,7 +83,18 @@ With `W = 512` and `B = 27`, each row takes 1,024 bytes.
 
 The starting position has 32 pieces, so it uses output 26. Its `us` and
 `them` rows start at bytes 840,732 and 841,756. Its bias starts at byte
-842,884 and decodes to 93,956.
+842,884 and decodes to 138,002. To check the file size and the last bias,
+run this command from the repository root:
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+from struct import unpack_from
+
+data = Path("networks/oxrequin.nnue").read_bytes()
+print(len(data), unpack_from("<i", data, 842884)[0])
+PY
+```
 
 The [scoring path](architecture.md) clips each accumulator to `[0, S]`
 and squares it before multiplying by the output weights. The resulting

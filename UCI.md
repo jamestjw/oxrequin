@@ -1,5 +1,21 @@
 # OxRequin UCI reference
 
+Send `uci` to list the options and their startup values. The engine ends the
+list with `uciok`. Send `isready` and wait for `readyok` before the first search.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| [`EvalFile`](#evaluation) | `<empty>` locally, `/app/networks/oxrequin.nnue` in Docker | Select the evaluation network. |
+| [`Threads`](#parallel-search) | `1` | Set the number of search workers. |
+| [`Hash`](#hash-table) | `24` | Set the transposition table size in MB. |
+| [`Move Overhead`](#time-control) | `30` | Reserve time in milliseconds for communication. |
+| [`Ponder`](#pondering) | `false` | Advertise support for `go ponder`. |
+| [`SyzygyPath`](#syzygypath) | `<empty>` locally, `/app/syzygy` in Docker | Select tablebase directories. |
+| `UCI_ShowWDL` | `false` | The engine advertises this option but ignores it. Search output omits win, draw, and loss estimates. |
+
+The Docker image sets both paths through environment variables. If you copy
+the engine and data out of the image, set both paths to their new locations.
+
 ## Evaluation
 
 The Docker image sets `OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue`
@@ -69,7 +85,7 @@ step-by-step example of iterative deepening.
 | `movestogo` | Moves until the next time control. The default is 20. The engine limits the value to 1 through 50. |
 | `movetime` | Time for this move. It takes precedence over the clocks. |
 | `depth` | Optional depth limit in plies, up to 128. |
-| `infinite` | Search to 128 plies and send `bestmove` only after `stop`. A `go` command without a depth, a clock or a `movetime` does the same. |
+| `infinite` | Search up to 128 plies and wait for `stop` before reporting the move. A bare `go` does the same. |
 
 An `infinite` search also stops when the engine reads a command that waits for
 the search, such as `position` or `quit`, and at the end of the input. The
@@ -159,7 +175,7 @@ safe wins count as equal. After that, OxRequin searches only the moves that reac
 capture, a pawn move, or mate soonest. It does not probe below that root, so the
 search can tell a short mate from a long one.
 
-Without the DTZ table, the search chooses the root move. It probes the WDL tables
+Without the DTZ table, the search chooses the root move. It probes the win, draw, and loss (WDL) tables
 below the root when the halfmove clock is zero and neither side has castling rights.
 If a table is missing, the search continues.
 
@@ -171,9 +187,9 @@ Without the DTZ table, a winning score does not guarantee progress toward a win.
 
 The [Dockerfile](Dockerfile) links [Fathom](https://github.com/jdart1/Fathom/blob/c9c6fef0dddc05d2e242c183acf5833149ab676d/LICENSE)
 statically under the MIT license. OxRequin uses GPL-3.0-only.
-The tables come from the image `ghcr.io/jamestjw/oxrequin-syzygy`, so an engine build does
-not download them from Lichess. They are 378 MiB of [WDL tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/)
-and 27 MiB of [DTZ tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/).
+The image `ghcr.io/jamestjw/oxrequin-syzygy` supplies all 145
+[WDL tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/) for three to five pieces
+and a subset of the [DTZ tables](https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/).
 CI checks each file against [the SHA-256 manifest](deploy/syzygy.sha256).
 
 The 40 DTZ tables cover every ending with three or four pieces. They also cover rook
@@ -184,7 +200,7 @@ When you add a DTZ table to the manifest, also add the table of every ending tha
 capture or a promotion can reach. Without those tables, the engine can enter a won
 ending and not finish it.
 
-`wc -l < deploy/syzygy.sha256` reports the number of tables in the image.
+Count the WDL and DTZ files by extension with `cut -d. -f2 deploy/syzygy.sha256 | sort | uniq -c`.
 
 To change the tables:
 
@@ -193,3 +209,39 @@ To change the tables:
    verifies them, and publishes a new image.
 2. Copy the image name and digest from the summary of that workflow run into the first
    line of the `Dockerfile`.
+
+### Check tablebase probes in Docker
+
+Run a promotion search without a network connection.
+Use the [current image](README.md#run-the-engine-with-docker).
+
+```sh
+printf 'position fen 7k/P7/8/8/8/8/8/4K3 w - - 0 1\ngo depth 1\nquit\n' |
+	docker run --rm -i --network none ghcr.io/jamestjw/oxrequin:latest
+```
+
+Look for `tbhits` followed by a positive number in the `info` line.
+The engine omits `tbhits` when no probe succeeds.
+
+To add six-piece tables, mount their directory at `/extra` with read-only
+access and set the environment variable `OXREQUIN_SYZYGY_PATH=/app/syzygy:/extra`.
+
+### Enable Syzygy in a local build
+
+The default [local build](README.md#build-the-engine-locally) skips Fathom. To enable probes on Linux:
+
+1. Build [Fathom](https://github.com/jdart1/Fathom) and download the
+   [WDL files](https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/).
+2. If Fathom is outside the system search paths, set `C_INCLUDE_PATH` to the
+   directory with `tbprobe.h` and `tbconfig.h`. Set `LIBRARY_PATH` to the
+   directory with `libfathom`. For a shared library, add that directory to
+   `LD_LIBRARY_PATH` too.
+3. Build the engine and start it with the directory that contains your table files.
+
+   ```sh
+   OXREQUIN_FATHOM=1 opam exec -- dune build --profile release
+   OXREQUIN_SYZYGY_PATH=/path/to/tables _build/default/bin/main.exe
+   ```
+
+To change the directory or disable probes during a session, use
+[`SyzygyPath`](UCI.md#syzygypath).

@@ -14,8 +14,8 @@ flowchart TB
     convert --> table["27 precomputed outputs<br/>6 through 32 pieces"]
 ```
 
-The engine evaluates each position once, unless it has a cached score. It uses one of the 27
-outputs.
+When the engine needs a static score and has no cached value, it selects one
+output based on the number of pieces on the board.
 
 ```mermaid
 flowchart TB
@@ -26,7 +26,7 @@ flowchart TB
     black --> shared
     shared --> wa["White accumulator<br/>512 signed 16-bit sums"]
     shared --> ba["Black accumulator<br/>512 signed 16-bit sums"]
-    wa --> act["SCReLU on each sum<br/>Clip to 0…F, then square"]
+    wa --> act["SCReLU on each sum<br/>Clip to 0…S, then square"]
     ba --> act
     act --> order["1,024 activations<br/>Side to move first, opponent second"]
     order --> dot["One linear output<br/>Two 512-term dot products + bias"]
@@ -68,13 +68,13 @@ output, because training began at six. A change of output does not change the ac
 
 ## How the score reaches search
 
-The [network header](binary-format.md#header) gives the accumulator scale `F`, which is 512
-for the bundled network. For each sum `x`, the engine computes `a(x) = clamp(x, 0, F)²`.
+The [network header](binary-format.md#header) gives the accumulator scale `S`, which is 512
+for the bundled network. For each sum `x`, the engine computes `a(x) = clamp(x, 0, S)²`.
 The engine uses wide integers to compute the score:
 
 ```text
-raw = F × output_bias + dot(a(us), weights_us) + dot(a(them), weights_them)
-cp  = round(200 × raw / (F² × 4096))
+raw = S × output_bias + dot(a(us), weights_us) + dot(a(them), weights_them)
+cp  = round(200 × raw / (S² × 4096))
 ```
 
 Ties round away from zero. The engine converts 100 centipawns to 208 internal units and caps the magnitude below the tablebase win range. The position cache stores a White-relative score. Search reads it from the side to move's perspective. Training compares scores after a sigmoid. The engine does not apply one.
