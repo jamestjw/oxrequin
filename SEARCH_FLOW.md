@@ -46,8 +46,8 @@ helper 2 and publishes its counters to `helper_progress.(1)`.
 | Lifetime | What to look for |
 | --- | --- |
 | Between moves | [`worker_loop`](lib/search_pool.ml) sleeps in `await_job`. `pool.ready` wakes it to check `pool.command`. `last_generation` prevents a second run of the same job. |
-| One `go` | [`search`](lib/search.ml) holds the root moves, limits, cancellation flag, helper progress slots and a reference to the shared transposition table (TT). The TT itself survives between moves, and so does each worker's move history. |
-| One worker in that search | [`worker`](lib/search.ml) owns its counters, killer moves and a reference to its own move history. Workers never share a move history. A helper publishes snapshots after each depth and every 2,048 search ticks from depth 2 onward. |
+| One `go` | [`search`](lib/search.ml) holds the root moves, limits, cancellation flag, helper progress slots and a reference to the shared transposition table (TT). The TT itself survives between moves, and so do each worker's move history and the shared evaluation corrections. |
+| One worker in that search | [`worker`](lib/search.ml) owns its counters, killer moves and a reference to its own move history. Workers never share a move history, but they all update the same evaluation corrections. A helper publishes snapshots after each depth and every 2,048 search ticks from depth 2 onward. |
 | End of the job | [`finish_worker`](lib/search_pool.ml) decrements `remaining`. The last helper signals `pool.finished`. The pool returns the main result or re-raises a saved exception after cleanup. |
 
 ## One iteration of `iterative_deepening`

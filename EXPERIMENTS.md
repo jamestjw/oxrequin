@@ -79,6 +79,10 @@ and used `v0.1.27` for the matches involving November.
 | 2026-12-30 | Test80 256 against Test80 128 | 5+0.05 | 546 | +119 ± 21 | [5, 20, 86, 114, 48] | #55 |
 | 2026-12-30 | Test80 128 against December | 5+0.05 | 706 | +96 ± 23 | [19, 49, 101, 90, 94] | #55 |
 | 2026-12-30 | [Subtract 40 cp from every network score](#lowering-the-network-score), on `v0.1.35` | 10+0.1 | 800 | +17 [+3, +30] | [7, 80, 194, 106, 13] | #54 |
+| 2026-12-31 | [Correct the evaluation from earlier search results](#correcting-the-evaluation-from-search-results), with two threads, against `524a9c2` | 5+0.05 | 4,000 | +11 ± 6 | [42, 381, 1057, 453, 67] | #63 |
+| 2026-12-31 | The same evaluation correction, with four threads | 3+0.03 | 3,000 | +7 ± 7 | [35, 307, 767, 344, 47] | #63 |
+| 2026-12-31 | The same evaluation correction, with one thread | 5+0.05 | 1,000 | +21 ± 12 | [9, 91, 250, 131, 19] | #63 |
+| 2026-12-30 | The same evaluation correction, with one thread, against `v0.1.36`, held-out openings | 10+0.1 | 1,000 | +14 ± 12 | [10, 93, 259, 122, 16] | #63 |
 
 The pondering match compared the same engine with and without pondering, on `c82b9c9` with the
 December network and no Syzygy tables. Fastchess cannot ponder, so a small script played the games
@@ -97,6 +101,39 @@ December. Tune them again with Test80.
 
 PR #37 made the search about 30% faster and kept its results the same. For the
 older networks, read [Networks before Test80](#networks-before-test80).
+
+## Correcting the evaluation from search results
+
+The search often finds that the network's score for a position was too high or too low. The engine now
+remembers these errors and corrects the score of similar positions. Two positions are similar if they
+have the same side to move and the same pawns, or the same other pieces of one side. The correction is
+at most one pawn. It shrinks to zero between scores of 5 and 10 pawns.
+
+We tried this on `f370c49` with pawns only, and two matches
+[did not confirm the gain](#with-an-nnue-network). This version also learns from each side's other
+pieces. A first match, with Test80 512 (Bullet) on both sides, scored +16 ± 14 over 760 games at
+5+0.05, with Ptnml [6, 74, 192, 94, 14] and no tablebases. The later matches used the bundled Test80
+512 and Syzygy tables. With December, the change took 10% more CPU time at depth 12.
+
+At first, each thread kept its own corrections. That version did not show a clear gain with more
+threads:
+
+| Date | Threads | Opponent | Time control | Games | Elo (95%) | Ptnml(0-2) |
+| --- | ---: | --- | --- | ---: | ---: | --- |
+| 2026-12-30 | 4 | `v0.1.36` | 3+0.03 | 400 | -15 ± 19 | [6, 49, 102, 42, 1] |
+| 2026-12-31 | 2 | `v0.1.36` | 5+0.05 | 2,000 | +7 ± 9 | [25, 216, 479, 254, 26] |
+| 2026-12-31 | 4 | `v0.1.36`, held-out openings | 3+0.03 | 1,000 | +6 ± 12 | [14, 94, 268, 109, 15] |
+| 2026-12-31 | 1 | `v0.1.36`, held-out openings | 3+0.03 | 1,000 | +11 ± 13 | [12, 104, 244, 121, 19] |
+
+The threads share the hash table. A thread that finds another thread's result there skips a search,
+so it never learned the correction from it. With four threads, the corrections changed about 15% fewer
+pruning decisions. Now all threads share one set of corrections, as in Stockfish. With one thread, the
+two versions search the same tree.
+
+Before we played the shared version, we decided what it had to score. With two threads, the setting of
+the live bot, the whole range had to be above 0. With four threads, the score had to be above 0 and the
+lower end above -5 Elo. Both matches passed. The gain with four threads is not proven, because the range
+includes 0. We did not play the two versions against each other.
 
 ## Lowering the network score
 
@@ -227,6 +264,14 @@ plays better. Compare losses only within one row, because the rows use different
 | --- | --- | ---: | ---: | --- | --- |
 | 2026-12-27 | Train November for 120 epochs instead of 60 on `v0.1.27` at 5+0.05 | 2000 | +0.17 [−10.95, +11.30] | [71, 237, 381, 242, 69] | Not known. Test loss fell 1.65%. Retry if a larger dataset still gives the lowest validation loss at the last epoch. |
 | 2026-12-28 | Replace 450,000 November training positions with quiet positions after two random moves | 0 | No match | No match | We stopped after validation. The upper 95% bounds on the increase in loss exceeded the 1% limit at both seeds. The bounds were 1.69% for seed 126 and 1.50% for seed 127. Retry with positions from search. |
+| 2026-12-30 | Mix 10% of the game result into the Test80 target, `v0.1.36` at 5+0.05 | 3,000 | -12 ± 8 | [67, 378, 686, 332, 37] | See below. The SPRT was undecided, but the range is below 0. |
+| 2026-12-30 | Mix 30% of the game result into the Test80 target, `v0.1.36` at 5+0.05 | 2,026 | -20 ± 9 | [57, 255, 476, 199, 26] | See below. The SPRT rejected the change. |
+
+For the two game-result networks, we trained Test80 512 again with the same recipe and seed. The
+target was the sigmoid of the score plus a share of the result (win 1, draw 0.5, loss 0). The
+opponent was the bundled network, and both sides used Syzygy tables. We think the result of a whole
+game adds noise, because later moves often decide it. We trained one network per share. Retry with
+data whose scores come from a shallower search, or raise the share only for late positions.
 
 On 2026-12-28 we tried a 500-node Stockfish search to skip positions
 where the best move was a capture or promotion. On 2,048 positions from
@@ -569,12 +614,6 @@ reached 31 halfmoves without a capture or pawn move.
 
 ## Other findings
 
-- **Correcting the evaluation from earlier search results may help, but we have not confirmed it.** On
-  2026-12-30 we tested the idea again with one change. The correction now learns from each side's
-  other pieces as well as from pawn structure. It scored +16 ± 14 Elo over 760 games at 5+0.05, with
-  Ptnml [6, 74, 192, 94, 14]. Both sides used Test80 512 (Bullet) and no tablebases. The SPRT was undecided at
-  the planned length. With December, the change took 10% more CPU time at depth 12. Before you merge
-  commit `92eb188`, confirm it at 10+0.1 on held-out openings.
 - **No single pruning rule explains the remaining blunders.** On 2026-12-27 we took 31
   positions where the bot had blundered, and turned off one pruning rule at a time. The
   unchanged engine played 13 bad moves. The variants played between 11 and 18. Each
