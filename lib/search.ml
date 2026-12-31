@@ -81,10 +81,7 @@ let late_move_reduction ~is_pv pos move ~history_score ~remaining_depth ~idx =
     |> Int.clamp_exn ~min:0 ~max:(remaining_depth - 1)
 ;;
 
-let lmp_move_threshold = function
-  | 2 -> 4
-  | _ -> Int.max_value
-;;
+let lmp_move_threshold = 4
 
 (* TODO: Tune aspiration window size based on fail rate. *)
 let aspiration_window = 120
@@ -609,26 +606,24 @@ let rec pv_search
            (P.gives_check pos move
             && P.see_ge pos move (see_check_threshold remaining_depth))
     in
+    let can_prune_by_eval { alpha; idx; _ } =
+      idx > 0 && alpha > T.value_tb_loss_in_max_ply
+    in
     let may_skip_futile_quiets =
       (not is_pv) && (not is_in_check) && remaining_depth <= futility_max_depth
     in
-    let is_futile_quiet { alpha; idx; _ } =
+    let is_futile_quiet ({ alpha; idx; _ } as progress) =
       let reduced_depth = depth_after_reduction remaining_depth idx in
       let may_be_futile =
         may_skip_futile_quiets
-        && idx > 0
-        && alpha > T.value_tb_loss_in_max_ply
+        && can_prune_by_eval progress
         && reduced_depth <= futility_max_reduced_depth
       in
       fun move ~history_score ->
         may_be_futile
         && eval_value + futility_margin reduced_depth history_score <= alpha
+        && (not (T.is_promotion move))
         && not (P.gives_check pos move)
-    in
-    let should_drop_quiet progress =
-      let is_futile = is_futile_quiet progress in
-      fun move ~history_score ->
-        is_futile move ~history_score && not (T.is_promotion move)
     in
     let store_in_tt move value bound =
       TT.store
@@ -640,6 +635,29 @@ let rec pv_search
         ~value:(value_to_tt value ply)
         ~bound
     in
+    let update_cutoff_history { quiet_moves; captures; _ } move ~is_quiet =
+      let adjust_quiet adjust move =
+        adjust history_tbl ~previous move remaining_depth (P.moved_piece_exn pos move)
+      in
+      let adjust_capture adjust move =
+        adjust
+          history_tbl
+          move
+          remaining_depth
+          (P.moved_piece_exn pos move)
+          ~victim:(P.piece_on pos (T.move_dst move))
+      in
+      if T.move_is_ok move
+      then (
+        if is_quiet
+        then (
+          if not (T.equal_move_type (T.get_move_type move) T.CASTLING)
+          then K.add_killer killers ply move;
+          adjust_quiet History.update move;
+          List.iter quiet_moves ~f:(adjust_quiet History.penalize))
+        else adjust_capture History.update_capture move);
+      List.iter captures ~f:(adjust_capture History.penalize_capture)
+    in
     let do_move
           ({ alpha; best_move; idx; quiet_moves; captures } as progress)
           stage
@@ -648,11 +666,11 @@ let rec pv_search
       =
       let is_quiet = not (P.is_capture pos move || T.is_promotion move) in
       let can_skip =
-        (may_skip_late_quiets && is_quiet && idx >= lmp_move_threshold remaining_depth)
-        || (is_quiet && is_futile_quiet progress move ~history_score)
-        || (idx > 0
-            && alpha > T.value_tb_loss_in_max_ply
-            && may_skip_losing_moves
+        (is_quiet
+         && ((may_skip_late_quiets && idx >= lmp_move_threshold)
+             || is_futile_quiet progress move ~history_score))
+        || (may_skip_losing_moves
+            && can_prune_by_eval progress
             && loses_material stage move ~is_quiet)
       in
       if can_skip
@@ -667,34 +685,7 @@ let rec pv_search
         then (
           stats.cutoffs <- stats.cutoffs + 1;
           record_search_fail_high stats stage idx remaining_depth;
-          if T.move_is_ok move && is_quiet
-          then (
-            if not (T.equal_move_type (T.get_move_type move) T.CASTLING)
-            then K.add_killer killers ply move;
-            History.update
-              history_tbl
-              ~previous
-              move
-              remaining_depth
-              (P.moved_piece_exn pos move);
-            List.iter quiet_moves ~f:(fun quiet_move ->
-              History.penalize
-                history_tbl
-                ~previous
-                quiet_move
-                remaining_depth
-                (P.moved_piece_exn pos quiet_move)));
-          let adjust_capture adjust move =
-            adjust
-              history_tbl
-              move
-              remaining_depth
-              (P.moved_piece_exn pos move)
-              ~victim:(P.piece_on pos (T.move_dst move))
-          in
-          if T.move_is_ok move && not is_quiet
-          then adjust_capture History.update_capture move;
-          List.iter captures ~f:(adjust_capture History.penalize_capture);
+          update_cutoff_history progress move ~is_quiet;
           store_in_tt move score TT.BOUND_LOWER;
           Continue_or_stop.Stop beta)
         else
@@ -765,7 +756,7 @@ let rec pv_search
             ~hash_move
             ~killer_moves:(K.get_killers killers ply)
             ~init:{ alpha; best_move = None; idx = 0; quiet_moves = []; captures = [] }
-            ~should_drop_quiet
+            ~should_drop_quiet:is_futile_quiet
             ~f:do_move
             ~finish)
 ;;
@@ -841,6 +832,7 @@ type root_result =
 
 let search_root worker ~depth ~alpha ~beta moves =
   let { search; stats; killers; history_tbl; _ } = worker in
+  let root_history = History.get history_tbl ~previous:History.no_previous_move in
   let search_move ?(reduction = 0) move ~alpha ~beta ~is_pv =
     -pv_search
        (P.do_move' search.root move)
@@ -886,12 +878,7 @@ let search_root worker ~depth ~alpha ~beta moves =
             ~is_pv:true
             search.root
             move
-            ~history_score:
-              (History.get
-                 history_tbl
-                 ~previous:History.no_previous_move
-                 move
-                 (P.moved_piece_exn search.root move))
+            ~history_score:(root_history move (P.moved_piece_exn search.root move))
             ~remaining_depth:depth
             ~idx
       in

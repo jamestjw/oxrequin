@@ -20,16 +20,18 @@ let budget clock ~white_to_move ~move_overhead_ms =
     let ms = Int.max 1 (movetime - move_overhead_ms) in
     Some { soft_ms = ms; hard_ms = ms }
   | None ->
-    let time, inc =
+    let time, increment_ms =
       if white_to_move then clock.wtime, clock.winc else clock.btime, clock.binc
     in
     Option.map time ~f:(fun time ->
-      let avail = Int.max 1 (time - move_overhead_ms) in
-      let mtg =
+      let available_ms = Int.max 1 (time - move_overhead_ms) in
+      let moves_to_go =
         Option.value_map clock.movestogo ~default:20 ~f:(Int.clamp_exn ~min:1 ~max:50)
       in
-      let soft_ms = Int.max 1 (Int.min ((avail / mtg) + (inc * 3 / 4)) (avail / 2)) in
-      let hard_ms = Int.max soft_ms (Int.min (soft_ms * 4) (avail / 2)) in
+      let half_time_cap_ms = available_ms / 2 in
+      let target_ms = (available_ms / moves_to_go) + (increment_ms * 3 / 4) in
+      let soft_ms = Int.max 1 (Int.min target_ms half_time_cap_ms) in
+      let hard_ms = Int.max soft_ms (Int.min (soft_ms * 4) half_time_cap_ms) in
       { soft_ms; hard_ms })
 ;;
 

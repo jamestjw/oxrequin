@@ -6,6 +6,29 @@ module T = Types.Types
 
 let keep_every_quiet _ _ ~history_score:_ = false
 
+let picked_moves
+      ?(history_tbl = History.mk ())
+      ?hash_move
+      ?(killer_moves = [])
+      ?(should_drop_quiet = keep_every_quiet)
+      pos
+  =
+  Move_picker.fold_until
+    pos
+    ~history_tbl
+    ~previous:History.no_previous_move
+    ~hash_move
+    ~killer_moves
+    ~init:[]
+    ~should_drop_quiet
+    ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
+    ~finish:List.rev
+;;
+
+let sorted_names moves =
+  List.map moves ~f:T.show_move |> List.sort ~compare:String.compare
+;;
+
 let%test_unit "quiescence selects safe direct checks" =
   let checks fen =
     P.from_fen fen
@@ -24,23 +47,13 @@ let%test_unit "a hash move that is also a killer is searched first and only once
   let pos = P.from_start_pos in
   let hash = T.mk_move T.E4 T.E2 in
   let killer = T.mk_move T.D4 T.D2 in
-  let moves =
-    Move_picker.fold_until
-      pos
-      ~history_tbl:(History.mk ())
-      ~previous:History.no_previous_move
-      ~hash_move:(Some hash)
-      ~killer_moves:[ hash; killer ]
-      ~init:[]
-      ~should_drop_quiet:keep_every_quiet
-      ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
-      ~finish:List.rev
-  in
+  let moves = picked_moves pos ~hash_move:hash ~killer_moves:[ hash; killer ] in
   [%test_result: string list]
     (List.take moves 2 |> List.map ~f:T.show_move)
     ~expect:[ "e2e4"; "d2d4" ];
-  let names moves = List.map moves ~f:T.show_move |> List.sort ~compare:String.compare in
-  [%test_result: string list] (names moves) ~expect:(names (M.generate_legal pos))
+  [%test_result: string list]
+    (sorted_names moves)
+    ~expect:(sorted_names (M.generate_legal pos))
 ;;
 
 let%test_unit "quiet moves retain generation order on equal history scores" =
@@ -58,18 +71,7 @@ let%test_unit "quiet moves retain generation order on equal history scores" =
   let expected =
     List.stable_sort moves ~compare:(fun a b -> Int.compare (score b) (score a))
   in
-  let actual =
-    Move_picker.fold_until
-      pos
-      ~history_tbl
-      ~previous
-      ~hash_move:None
-      ~killer_moves:[]
-      ~init:[]
-      ~should_drop_quiet:keep_every_quiet
-      ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
-      ~finish:List.rev
-  in
+  let actual = picked_moves pos ~history_tbl in
   assert (List.equal T.equal_move expected actual)
 ;;
 
@@ -84,22 +86,13 @@ let%test_unit "every legal move is searched once" =
     ~f:(fun fen ->
       let pos = P.from_fen fen |> Stdlib.Result.get_ok in
       let legal = M.generate_legal pos in
-      let names moves =
-        List.map moves ~f:T.show_move |> List.sort ~compare:String.compare
-      in
       let searched =
-        Move_picker.fold_until
-          pos
-          ~history_tbl:(History.mk ())
-          ~previous:History.no_previous_move
-          ~hash_move:(List.last legal)
-          ~killer_moves:(List.take legal 2)
-          ~init:[]
-          ~should_drop_quiet:keep_every_quiet
-          ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
-          ~finish:Fn.id
+        picked_moves pos ?hash_move:(List.last legal) ~killer_moves:(List.take legal 2)
       in
-      [%test_result: string list] ~message:fen (names searched) ~expect:(names legal))
+      [%test_result: string list]
+        ~message:fen
+        (sorted_names searched)
+        ~expect:(sorted_names legal))
 ;;
 
 let%test_unit "a cutoff skips the remaining moves and the exhaustion handler" =
@@ -123,18 +116,7 @@ let%test_unit "history orders rewarded quiet moves first and penalized ones last
   let previous = History.no_previous_move in
   History.update history_tbl ~previous (T.mk_move T.A3 T.A2) 4 T.W_PAWN;
   History.penalize history_tbl ~previous (T.mk_move T.E4 T.E2) 4 T.W_PAWN;
-  let moves =
-    Move_picker.fold_until
-      P.from_start_pos
-      ~history_tbl
-      ~previous
-      ~hash_move:None
-      ~killer_moves:[]
-      ~init:[]
-      ~should_drop_quiet:keep_every_quiet
-      ~f:(fun acc _ move ~history_score:_ -> Continue (T.show_move move :: acc))
-      ~finish:List.rev
-  in
+  let moves = picked_moves P.from_start_pos ~history_tbl |> List.map ~f:T.show_move in
   [%test_result: string] (List.hd_exn moves) ~expect:"a2a3";
   [%test_result: string] (List.last_exn moves) ~expect:"e2e4"
 ;;
@@ -218,19 +200,13 @@ let%test_unit "a dropped quiet move is not visited but killers and captures are"
   in
   let killer = T.mk_move T.D4 T.D2 in
   let moves =
-    Move_picker.fold_until
+    picked_moves
       pos
-      ~history_tbl:(History.mk ())
-      ~previous:History.no_previous_move
-      ~hash_move:None
       ~killer_moves:[ killer ]
-      ~init:[]
       ~should_drop_quiet:(fun _ move ~history_score:_ ->
         not (T.equal_square (T.move_dst move) T.A3))
-      ~f:(fun acc _ move ~history_score:_ -> Continue (move :: acc))
-      ~finish:List.rev
   in
   [%test_result: string list]
-    (List.map moves ~f:T.show_move |> List.sort ~compare:String.compare)
+    (sorted_names moves)
     ~expect:(List.sort ~compare:String.compare [ "e4d5"; "d2d4"; "a2a3"; "b1a3" ])
 ;;
