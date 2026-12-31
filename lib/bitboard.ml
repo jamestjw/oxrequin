@@ -269,29 +269,7 @@ end = struct
   ;;
 
   let show bb =
-    let res =
-      List.fold
-        ~init:"+---+---+---+---+---+---+---+---+\n"
-        ~f:(fun acc rank ->
-          let res =
-            List.fold
-              ~init:acc
-              ~f:(fun acc file ->
-                let to_add =
-                  if bb_not_zero @@ bb_and_sq bb (Types.mk_square ~file ~rank)
-                  then "| X "
-                  else "|   "
-                in
-                acc ^ to_add)
-              Types.all_files
-          in
-          res
-          ^ Printf.sprintf
-              "| %d\n\n+---+---+---+---+---+---+---+---+\n"
-              (Types.rank_to_enum rank + 1))
-        (List.rev Types.all_ranks)
-    in
-    res ^ "  a   b   c   d   e   f   g   h\n"
+    Types.show_board ~cell:(fun sq -> if contains bb sq then "X" else " ")
   ;;
 
   (* Initialisation of bitboards *)

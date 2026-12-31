@@ -591,6 +591,21 @@ module Types = struct
     Int.shift_left (rank_to_enum rank) 3 + file_to_enum file |> square_of_enum_exn
   ;;
 
+  let show_board ~cell =
+    let border = "+---+---+---+---+---+---+---+---+\n" in
+    let row rank =
+      let squares =
+        List.map all_files ~f:(fun file ->
+          Printf.sprintf "| %s " (cell (mk_square ~file ~rank)))
+        |> String.concat
+      in
+      Printf.sprintf "%s| %d\n\n%s" squares (rank_to_enum rank + 1) border
+    in
+    border
+    ^ String.concat (List.rev_map all_ranks ~f:row)
+    ^ "  a   b   c   d   e   f   g   h\n"
+  ;;
+
   let file_of_sq sq =
     (* The 3 lower bits completely determine the rank of the square *)
     Int.bit_and (square_to_enum sq) 0b111 |> file_of_enum_exn

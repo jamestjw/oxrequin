@@ -118,29 +118,10 @@ module Position = struct
   let piece_at board sq = Types.piece_of_enum (Char.to_int (piece_code board sq))
 
   let show { board; _ } =
-    let res =
-      List.fold
-        ~init:"+---+---+---+---+---+---+---+---+\n"
-        ~f:(fun acc rank ->
-          let res =
-            List.fold
-              ~init:acc
-              ~f:(fun acc file ->
-                let to_add =
-                  match piece_at board (Types.mk_square ~file ~rank) with
-                  | Some piece -> Printf.sprintf "| %s " (Types.short_piece_name piece)
-                  | None -> "|   "
-                in
-                acc ^ to_add)
-              Types.all_files
-          in
-          res
-          ^ Printf.sprintf
-              "| %d\n\n+---+---+---+---+---+---+---+---+\n"
-              (Types.rank_to_enum rank + 1))
-        (List.rev Types.all_ranks)
-    in
-    res ^ "  a   b   c   d   e   f   g   h\n"
+    Types.show_board ~cell:(fun sq ->
+      match piece_at board sq with
+      | Some piece -> Types.short_piece_name piece
+      | None -> " ")
   ;;
 
   let side_to_move { side_to_move; _ } = side_to_move
