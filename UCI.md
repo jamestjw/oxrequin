@@ -16,6 +16,17 @@ list with `uciok`. Send `isready` and wait for `readyok` before the first search
 The Docker image sets both paths through environment variables. If you copy
 the engine and data out of the image, set both paths to their new locations.
 
+## golichess
+
+The [golichess Compose setup](https://github.com/jamestjw/golichess/blob/main/deploy/compose.yaml)
+copies `/app` to `/engines/oxrequin`. Set these values under `engine.uci_options`
+for the OxRequin account:
+
+```yaml
+EvalFile: /engines/oxrequin/networks/oxrequin.nnue
+SyzygyPath: /engines/oxrequin/syzygy
+```
+
 ## Evaluation
 
 The Docker image sets `OXREQUIN_EVAL_FILE=/app/networks/oxrequin.nnue`

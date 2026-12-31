@@ -55,8 +55,8 @@ Local builds default to classical evaluation. To enable endgame probes,
 [build with Fathom](UCI.md#enable-syzygy-in-a-local-build).
 
 For Lichess, use [golichess](https://github.com/jamestjw/golichess) to manage
-the bot account and opening books. See the [bot setup notes](deploy/MIGRATING.md)
-for Test80 paths and instructions for replacing the old systemd service.
+the bot account and opening books. For Docker Compose, use the
+[golichess paths for Test80 and Syzygy](UCI.md#golichess).
 
 ## Documentation
 
